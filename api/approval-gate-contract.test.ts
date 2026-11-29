@@ -104,9 +104,13 @@ describe("admin approval gate — source contract pins", () => {
   });
 
   it("GIS returns approval_pending/approval_rejected codes on every session path", () => {
-    const gisCount = (googleAuth.match(/error: err\.gate === "pending" \? "approval_pending" : "approval_rejected"/g) ?? []).length;
-    // by-googleId + by-email (issueSessionForUser callers) — both catch the gate error
-    expect(gisCount).toBe(2);
+    // 2026-11-29 refactor: the gate-error mapping is centralized in the
+    // issueSessionResponse helper - BOTH session paths (by-email link at
+    // ~711 and by-googleId sign-in at ~821) route through it, so every
+    // session path still categorizes identically.
+    expect(googleAuth).toContain('error: err.gate === "pending" ? "approval_pending" : "approval_rejected"');
+    const sessionCallCount = (googleAuth.match(/return issueSessionResponse\(/g) ?? []).length;
+    expect(sessionCallCount).toBe(2);
   });
 
   it("OAuth callback gates BEFORE createToken and redirects the marker to /login", () => {
@@ -192,8 +196,14 @@ describe("admin approval gate — source contract pins", () => {
 
   it("the shield exempts /api/approval/action from the host gate (clicks survive any host)", () => {
     const shield = src("./middleware/shield.ts");
-    expect(shield).toContain('c.req.path.startsWith("/api/approval/action")');
-    expect(shield).toContain("!isApprovalAction");
+    // 2026-11-29 refactor: exemption checks extracted into isHostGateExempt
+    // (path/host params instead of c.req.path) - the approval-action
+    // exemption itself is unchanged.
+    expect(shield).toContain('path.startsWith("/api/approval/action")');
+    // exemption coverage: isApprovalAction is part of the isHostGateExempt
+    // result and the exemption short-circuits the gate before enforcement.
+    expect(shield).toContain("isYtSyncIngest || isApprovalAction");
+    expect(shield).toContain('if (isHostGateExempt(path, host0, getHeader)) return { action: "allow" };')
   });
 
   it("db_error on the email action is an honest retry page — never a fake 'already decided'", () => {

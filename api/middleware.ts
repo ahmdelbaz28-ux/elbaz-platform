@@ -55,7 +55,7 @@ function authRateLimit(action: import("./lib/rate-limiter").RateLimitAction) {
   });
 }
 
-const requireAuth = t.middleware(async (opts) => {
+const requireAuth = t.middleware((opts) => {
   // Human-readable message — clients that surface error.message verbatim
   // (instead of mapping the code) show something actionable, not "UNAUTHORIZED".
   if (!opts.ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: "Your session has expired. Please log in again." });
@@ -63,7 +63,7 @@ const requireAuth = t.middleware(async (opts) => {
 });
 
 function requireRole(role: string) {
-  return t.middleware(async (opts) => {
+  return t.middleware((opts) => {
     if (opts.ctx.user?.role !== role) {
       // ✅ SECURITY FIX (audit run-3, audit-role-denials-observable): FORBIDDEN
       // probes by authenticated non-admins were previously recorded nowhere

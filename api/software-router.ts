@@ -8,7 +8,7 @@ import { getDb } from "./queries/connection";
 export const softwareRouter = createRouter({
   list: publicQuery.query(async () => {
     const db = getDb();
-    return db
+    return await db
       .select()
       .from(softwareDownloads)
       .where(eq(softwareDownloads.isActive, true))

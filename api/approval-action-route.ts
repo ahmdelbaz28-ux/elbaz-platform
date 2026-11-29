@@ -61,8 +61,18 @@ setInterval(() => {
 // ── Styled bilingual result pages ────────────────────────────────────────────
 
 function page(title: string, bodyAr: string, bodyEn: string, tone: "ok" | "bad" | "neutral"): string {
-  const color = tone === "ok" ? "#10b981" : tone === "bad" ? "#ef4444" : "#f59e0b";
-  const icon = tone === "ok" ? "✓" : tone === "bad" ? "✕" : "⏳";
+  let color: string;
+  let icon: string;
+  if (tone === "ok") {
+    color = "#10b981";
+    icon = "✓";
+  } else if (tone === "bad") {
+    color = "#ef4444";
+    icon = "✕";
+  } else {
+    color = "#f59e0b";
+    icon = "⏳";
+  }
   return `<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>

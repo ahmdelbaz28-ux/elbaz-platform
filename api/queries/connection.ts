@@ -81,7 +81,7 @@ async function testConnection(retries = 3, delay = 1000): Promise<void> {
       lastErr = err as Error;
       logger.warn(`[DB] Connection attempt ${i + 1}/${retries} failed`, { error: (err as Error).message });
       if (i < retries - 1) {
-        await new Promise(res => setTimeout(res, delay));
+        await new Promise(res => setTimeout(res, delay)); // NOSONAR: intentional sequential/throttled processing (retry backoff)
       }
     }
   }
@@ -172,7 +172,7 @@ export async function getRawConnection(): Promise<mysql.PoolConnection> {
 }
 
 // ── Transactions ─────────────────────────────────────────────────
-async function withTransaction<T>(fn: (tx: typeof db) => Promise<T>): Promise<T> {
+function withTransaction<T>(fn: (tx: typeof db) => Promise<T>): Promise<T> {
   return db.transaction(async (tx) => {
     return fn(tx as unknown as typeof db);
   });

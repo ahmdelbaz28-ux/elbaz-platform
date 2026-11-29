@@ -12,6 +12,7 @@ import {
   type PlacedElement,
   placeElements,
   rectsOverlap,
+  type SldElement,
   type SldSpec,
   textWidth,
 } from "./types";
@@ -76,20 +77,46 @@ export function lintSpec(spec: SldSpec): LintResult {
   const placed = placeElements({ ...spec, elements });
 
   // 1) structure
+  const ids = checkStructure(elements, findings);
+
+  // 2) bounds + grid sanity
+  const { width, height } = sheetSize(spec);
+  checkBounds(placed, width, height, findings);
+
+  // 3) overlap — bodies must not intersect (pad 2px, mirroring the 5mm rule)
+  checkOverlaps(placed, findings);
+
+  // 4) connections reference real ids; dedupe
+  checkConnections(spec, ids, findings);
+
+  // 5) advisory: grid alignment (warn only — SLDs tolerate half-off layouts)
+  checkGridAlignment(placed, findings);
+
+  return {
+    ok: !findings.some((f) => f.level === "error"),
+    findings,
+    placed,
+    width,
+    height,
+  };
+}
+
+function checkStructure(elements: SldElement[], findings: Finding[]): Set<string> {
+  const ids = new Set<string>();
   if (elements.length === 0) {
     findings.push({ level: "error", rule: "empty", detail: "spec has no elements" });
   }
-  const ids = new Set<string>();
   for (const el of elements) {
     if (!el.id || !/^[A-Za-z]\w{0,11}$/.test(el.id)) {
-      findings.push({ level: "error", rule: "id-format", detail: `bad id "${el.id}" (need [A-Za-z]\\w{0,11})` });
+      findings.push({ level: "error", rule: "id-format", detail: String.raw`bad id "${el.id}" (need [A-Za-z]\w{0,11})` });
     }
     if (ids.has(el.id)) findings.push({ level: "error", rule: "id-duplicate", detail: `duplicate id "${el.id}"` });
     ids.add(el.id);
   }
+  return ids;
+}
 
-  // 2) bounds + grid sanity
-  const { width, height } = sheetSize(spec);
+function checkBounds(placed: PlacedElement[], width: number, height: number, findings: Finding[]): void {
   for (const p of placed) {
     const { el, bbox } = p;
     if (!Number.isFinite(el.x) || !Number.isFinite(el.y) || el.x < 0 || el.y < 0) {
@@ -100,8 +127,9 @@ export function lintSpec(spec: SldSpec): LintResult {
       findings.push({ level: "error", rule: "bounds", detail: `${el.id} outside the sheet bounds` });
     }
   }
+}
 
-  // 3) overlap — bodies must not intersect (pad 2px, mirroring the 5mm rule)
+function checkOverlaps(placed: PlacedElement[], findings: Finding[]): void {
   for (let i = 0; i < placed.length; i++) {
     for (let j = i + 1; j < placed.length; j++) {
       if (rectsOverlap(placed[i].bbox, placed[j].bbox, 2)) {
@@ -113,8 +141,9 @@ export function lintSpec(spec: SldSpec): LintResult {
       }
     }
   }
+}
 
-  // 4) connections reference real ids; dedupe
+function checkConnections(spec: SldSpec, ids: Set<string>, findings: Finding[]): void {
   const seen = new Set<string>();
   for (const [a, b] of Array.isArray(spec.connections) ? spec.connections : []) {
     if (!ids.has(a) || !ids.has(b)) {
@@ -126,19 +155,12 @@ export function lintSpec(spec: SldSpec): LintResult {
     if (seen.has(key)) findings.push({ level: "warn", rule: "duplicate-wire", detail: key });
     seen.add(key);
   }
+}
 
-  // 5) advisory: grid alignment (warn only — SLDs tolerate half-off layouts)
+function checkGridAlignment(placed: PlacedElement[], findings: Finding[]): void {
   for (const p of placed) {
     if (p.el.type !== "busbar" && (p.el.x % 1 !== 0 || p.el.y % 1 !== 0)) {
       findings.push({ level: "warn", rule: "off-grid", detail: `${p.el.id} is off the ${CELL}px grid` });
     }
   }
-
-  return {
-    ok: !findings.some((f) => f.level === "error"),
-    findings,
-    placed,
-    width,
-    height,
-  };
 }

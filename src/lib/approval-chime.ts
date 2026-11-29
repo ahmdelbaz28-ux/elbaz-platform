@@ -19,7 +19,7 @@ function getAudioContext(): AudioContext | null {
   try {
     const AC = globalThis.AudioContext ?? (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AC) return null;
-    if (!ctx) ctx = new AC();
+    ctx ??= new AC();
     if (ctx.state === "suspended") void ctx.resume().catch(() => {});
     return ctx;
   } catch {

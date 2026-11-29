@@ -223,6 +223,20 @@ export async function readImageViaVisionModels(
   return result;
 }
 
+/** Accept a reader reply only when it survives cleaning + the length floor. */
+function acceptVisionReply(reply: string | null | undefined, model: string): VisionReadResult | null {
+  const cleaned = stripThinkBlocks(reply ?? "");
+  if (cleaned && cleaned.trim().length >= MIN_DESCRIPTION_CHARS) {
+    logger.info(`[Chatbot/Vision] image read by ${model}`);
+    return {
+      ok: true,
+      description: cleaned.trim().slice(0, MAX_DESCRIPTION_CHARS),
+      visionModel: model,
+    };
+  }
+  return null;
+}
+
 async function performVisionRead(
   messages: ChatApiMessage[],
   language?: string,
@@ -236,19 +250,6 @@ async function performVisionRead(
     !abortSignal?.aborted
     && Date.now() - startedAt + VISION_STAGE_MIN_REMAINING_MS < VISION_READ_BUDGET_MS;
 
-  const accept = (reply: string | null | undefined, model: string): VisionReadResult | null => {
-    const cleaned = stripThinkBlocks(reply ?? "");
-    if (cleaned && cleaned.trim().length >= MIN_DESCRIPTION_CHARS) {
-      logger.info(`[Chatbot/Vision] image read by ${model}`);
-      return {
-        ok: true,
-        description: cleaned.trim().slice(0, MAX_DESCRIPTION_CHARS),
-        visionModel: model,
-      };
-    }
-    return null;
-  };
-
   // 1) Dynamic pool — vision-capable models across every configured provider.
   //    The primary reader is hoisted via preferredModelId (group-scoped, so
   //    the kilo lane stays first): live-verified 2026-10-24 on the real
@@ -256,57 +257,90 @@ async function performVisionRead(
   //    and writes a complete 447-char Arabic description in ~18s with
   //    max_tokens 1500, while the text flagship 404s on image input and the
   //    nano-omni reader needs >120s (unusable inside any budget).
-  try {
-    if (stageFits()) {
-      const routed = await routeChatCompletion({
-        messages,
-        systemPrompt,
-        mode: "thinking",
-        vision: true,
-        preferredModelId: VISION_PRIMARY_READER,
-        allowReasoningText: true,
-        gen: { temperature: 0.1, maxTokens: 1500, attemptTimeoutMs: VISION_READ_TIMEOUT_MS, globalBudgetMs: 35_000 },
-        // ✅ ROOT-CURE (2026-11-13): PASS-1 honors the caller's disconnect —
-        // a gone client (or hard-cap abort) must not keep burning vision
-        // provider quota for up to 45s (same contract as PASS 2).
-        abortSignal,
-      });
-      if (routed.ok) {
-        const hit = accept(routed.result.reply, routed.result.model);
-        if (hit) return hit;
-      }
-    }
-  } catch (err) {
-    logger.warn("[Chatbot/Vision] dynamic vision read failed — trying legacy chain", { error: String(err) });
-  }
+  const pooled = await tryDynamicVisionPool(messages, systemPrompt, abortSignal, stageFits);
+  if (pooled) return pooled;
 
   // 2) Legacy chain — one Groq Scout attempt, then the OpenRouter VL sweep.
   //    (The second Scout attempt doubled the worst-case read to ~50s and blew
   //    the instant persistence deadline — removed: one scout + VL sweep is
   //    enough redundancy alongside the dynamic pool.)
-  if (GROQ_API_KEY && isDiscoveredModelId("groq", GROQ_VISION_MODEL) && stageFits()) {
-    // Scout dialing is additionally gated by the live discovery registry —
-    // when Groq rotates the model out (2026-10-23: 404), the read skips the
-    // dead attempt and moves straight to the OpenRouter VL sweep.
-    try {
-      const r1 = await tryGroq(messages, systemPrompt, GROQ_VISION_MODEL, VISION_READ_TIMEOUT_MS, undefined, abortSignal);
-      const hit1 = r1 ? accept(r1.reply, `groq/${GROQ_VISION_MODEL}`) : null;
-      if (hit1) return hit1;
-    } catch (err) {
-      logger.warn("[Chatbot/Vision] Groq scout read failed", { error: String(err) });
+  const legacy = await tryLegacyVisionChain(messages, systemPrompt, abortSignal, stageFits);
+  if (legacy) return legacy;
+
+  logger.error("[Chatbot/Vision] ALL vision readers failed — continuing with the honesty note");
+  return { ok: false };
+}
+
+/** PASS 1 — the preferred vision-capable reader across every configured provider. */
+async function tryDynamicVisionPool(
+  messages: ChatApiMessage[],
+  systemPrompt: string,
+  abortSignal: AbortSignal | undefined,
+  stageFits: () => boolean,
+): Promise<VisionReadResult | null> {
+  try {
+    if (!stageFits()) return null;
+    const routed = await routeChatCompletion({
+      messages,
+      systemPrompt,
+      mode: "thinking",
+      vision: true,
+      preferredModelId: VISION_PRIMARY_READER,
+      allowReasoningText: true,
+      gen: { temperature: 0.1, maxTokens: 1500, attemptTimeoutMs: VISION_READ_TIMEOUT_MS, globalBudgetMs: 35_000 },
+      // ✅ ROOT-CURE (2026-11-13): PASS-1 honors the caller's disconnect —
+      // a gone client (or hard-cap abort) must not keep burning vision
+      // provider quota for up to 45s (same contract as PASS 2).
+      abortSignal,
+    });
+    if (routed.ok) {
+      const hit = acceptVisionReply(routed.result.reply, routed.result.model);
+      if (hit) return hit;
     }
+  } catch (err) {
+    logger.warn("[Chatbot/Vision] dynamic vision read failed — trying legacy chain", { error: String(err) });
   }
+  return null;
+}
+
+/** One Groq Scout attempt, gated by the live discovery registry — when Groq
+ *  rotates the model out (2026-10-23: 404), the read skips the dead attempt
+ *  and moves straight to the OpenRouter VL sweep. */
+async function tryGroqScout(
+  messages: ChatApiMessage[],
+  systemPrompt: string,
+  abortSignal: AbortSignal | undefined,
+  stageFits: () => boolean,
+): Promise<VisionReadResult | null> {
+  if (!(GROQ_API_KEY && isDiscoveredModelId("groq", GROQ_VISION_MODEL) && stageFits())) return null;
+  try {
+    const r1 = await tryGroq(messages, systemPrompt, GROQ_VISION_MODEL, VISION_READ_TIMEOUT_MS, undefined, abortSignal);
+    const hit1 = r1 ? acceptVisionReply(r1.reply, `groq/${GROQ_VISION_MODEL}`) : null;
+    if (hit1) return hit1;
+  } catch (err) {
+    logger.warn("[Chatbot/Vision] Groq scout read failed", { error: String(err) });
+  }
+  return null;
+}
+
+/** PASS 2 — legacy chain: one Groq Scout attempt, then the OpenRouter VL sweep. */
+async function tryLegacyVisionChain(
+  messages: ChatApiMessage[],
+  systemPrompt: string,
+  abortSignal: AbortSignal | undefined,
+  stageFits: () => boolean,
+): Promise<VisionReadResult | null> {
+  const scout = await tryGroqScout(messages, systemPrompt, abortSignal, stageFits);
+  if (scout) return scout;
 
   if (stageFits()) {
     try {
       const or = await tryOpenRouterVision(messages, systemPrompt, 15_000, undefined, abortSignal);
-      const hit = or ? accept(or.reply, or.model) : null;
+      const hit = or ? acceptVisionReply(or.reply, or.model) : null;
       if (hit) return hit;
     } catch (err) {
       logger.warn("[Chatbot/Vision] OpenRouter VL read failed", { error: String(err) });
     }
   }
-
-  logger.error("[Chatbot/Vision] ALL vision readers failed — continuing with the honesty note");
-  return { ok: false };
+  return null;
 }

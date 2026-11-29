@@ -39,7 +39,7 @@ export function getClientIpFromHeaders(headers: Headers): string {
     // every rate-limit bucket). The last entry is the closest-trusted-proxy
     // view of the peer.
     const entries = forwarded.split(",").map((s) => s.trim()).filter(Boolean);
-    const last = entries[entries.length - 1];
+    const last = entries.at(-1);
     if (last) return last;
   }
 
@@ -63,7 +63,7 @@ export function getClientIpFromHono(c: { req: { header: (name: string) => string
   if (forwarded) {
     // ✅ SECURITY FIX (audit run-1): rightmost XFF entry — see getClientIpFromHeaders.
     const entries = forwarded.split(",").map((s) => s.trim()).filter(Boolean);
-    const last = entries[entries.length - 1];
+    const last = entries.at(-1);
     if (last) return last;
   }
 

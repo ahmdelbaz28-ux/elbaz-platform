@@ -175,7 +175,7 @@ export const certificateRouter = createRouter({
   // ✅ SECURITY FIX: Uses authedQuery — no manual token parsing
   myCertificates: authedQuery.query(async ({ ctx }) => {
     const db = getDb();
-    return db
+    return await db
       .select({
         id: certificates.id,
         certificateNumber: certificates.certificateNumber,

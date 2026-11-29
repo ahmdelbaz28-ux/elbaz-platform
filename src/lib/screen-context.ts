@@ -187,7 +187,7 @@ const trail: string[] = [];
 export function pushTrail(pathname: string): void {
   const path = sanitizeScreenText(pathname, CAPS.trailEntry);
   if (!path) return;
-  if (trail[trail.length - 1] === path) return; // same page — no duplicate
+  if (trail.at(-1) === path) return; // same page — no duplicate
   trail.push(path);
   while (trail.length > CAPS.trailEntries) trail.shift();
 }

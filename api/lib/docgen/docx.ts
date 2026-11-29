@@ -12,7 +12,7 @@
  * style reference can never exist. Deterministic output.
  */
 
-import type { DocSpec, NormalizedDocSpec } from "./spec.js";
+import type { NormalizedDocSpec } from "./spec.js";
 import { buildZip, type ZipEntry } from "./zip.js";
 
 const ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
@@ -102,8 +102,7 @@ export function renderDocx(spec: NormalizedDocSpec): Uint8Array {
     for (const p of s.paragraphs ?? []) body.push(para(p));
     for (const b of s.bullets ?? []) body.push(bulletXml(b));
     if (s.table) {
-      body.push(tableXml(s.table));
-      body.push(para("", { halfPt: 12, spacingAfter: 120 }));
+      body.push(tableXml(s.table), para("", { halfPt: 12, spacingAfter: 120 }));
     }
   }
 
@@ -131,4 +130,4 @@ export function renderDocx(spec: NormalizedDocSpec): Uint8Array {
   return buildZip(entries);
 }
 
-export type { DocSpec };
+export type { DocSpec } from "./spec.js";

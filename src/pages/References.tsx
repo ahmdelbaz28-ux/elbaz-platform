@@ -88,8 +88,9 @@ interface FileCardProps {
 }
 
 function FileCard({ item, lang, isAdmin, isDownloading, onDownload, onDelete, cvClass }: FileCardProps) {
+  const cvSuffix = cvClass ? ` ${cvClass}` : "";
   return (
-    <div className={`group relative flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-background p-5 transition-all hover:border-accent-secondary/40 hover:bg-primary hover:shadow-lg hover:shadow-accent-secondary/5${cvClass ? ` ${cvClass}` : ""}`}>
+    <div className={`group relative flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-background p-5 transition-all hover:border-accent-secondary/40 hover:bg-primary hover:shadow-lg hover:shadow-accent-secondary/5${cvSuffix}`}>
       {/* File icon + extension badge */}
       <div className="mb-3 flex items-start justify-between">
         <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary">

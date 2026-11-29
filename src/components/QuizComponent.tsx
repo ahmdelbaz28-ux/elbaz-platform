@@ -74,7 +74,7 @@ export default function QuizComponent({ lessonId }: QuizComponentProps) {
     }
   };
 
-  const handleFinish = async () => {
+  const handleFinish = () => {
     if (answers.length === 0) return;
     // ✅ Track quiz submission in Clarity
     trackLearning("quiz_submitted", { lessonId, answersCount: answers.length });

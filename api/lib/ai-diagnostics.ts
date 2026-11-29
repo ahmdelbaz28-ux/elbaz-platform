@@ -26,7 +26,7 @@ const DEDUP_TTL_MS = 6 * 60 * 60 * 1000; // same signature → analyze once per 
 
 /** Very-light redaction: values that look like tokens/keys/passwords never leave. */
 const SENSITIVE_PATTERNS: RegExp[] = [
-  /(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi,
+  /(Bearer\s+)[A-Z0-9._~+/=-]+/gi,
   /(api[_-]?key|token|password|passwd|secret|authorization)\s*[:=]\s*\S+/gi,
 ];
 

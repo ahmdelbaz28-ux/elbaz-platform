@@ -266,7 +266,7 @@ describe("describePushState — browser notifications row (silent-failure fix)",
 
 describe("validateVapidPublicKey — catch server key rot BEFORE the browser sees it", () => {
   it("accepts the real 65-byte uncompressed P-256 key (production shape)", () => {
-    expect(VALID_KEY.length).toBe(87);
+    expect(VALID_KEY).toHaveLength(87);
     expect(validateVapidPublicKey(VALID_KEY)).toBe(true);
   });
 

@@ -10,7 +10,7 @@ import { getDb } from "./queries/connection";
 export const sessionsRouter = createRouter({
   list: authQuery.query(async ({ ctx }) => {
     const db = getDb();
-    return db
+    return await db
       .select()
       .from(userSessions)
       .where(and(eq(userSessions.userId, ctx.user.id), eq(userSessions.isRevoked, false)))

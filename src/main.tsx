@@ -172,14 +172,13 @@ try {
   // Never block boot on the purge.
 }
 
-void waitForEntryStylesheet().then(() => {
-  createRoot(document.getElementById('root')!).render(
-    <StrictMode>
-      <BrowserRouter>
-        <TRPCProvider>
-          <App />
-        </TRPCProvider>
-      </BrowserRouter>
-    </StrictMode>,
-  );
-});
+await waitForEntryStylesheet();
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <BrowserRouter>
+      <TRPCProvider>
+        <App />
+      </TRPCProvider>
+    </BrowserRouter>
+  </StrictMode>,
+);

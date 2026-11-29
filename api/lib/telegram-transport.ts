@@ -25,7 +25,10 @@
 export function telegramApiBase(): string {
   const raw = (process.env.TELEGRAM_API_BASE ?? "").trim();
   if (!raw) return "https://api.telegram.org";
-  return raw.replace(/\/+$/, "");
+  // `.replace(/\/+$/, "")` without the super-linear regex (S8786): strips every trailing "/".
+  let end = raw.length;
+  while (end > 0 && raw[end - 1] === "/") end--;
+  return raw.slice(0, end);
 }
 
 /** Extra headers the transport requires (relay shared secret when configured). */

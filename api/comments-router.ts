@@ -86,7 +86,7 @@ export const commentsRouter = createRouter({
         .from(lessons)
         .where(eq(lessons.id, input.lessonId))
         .limit(1);
-      if (!lesson || !lesson.isPublished) {
+      if (!lesson?.isPublished) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Lesson not found" });
       }
       const [course] = await db
@@ -94,7 +94,7 @@ export const commentsRouter = createRouter({
         .from(courses)
         .where(eq(courses.id, lesson.courseId))
         .limit(1);
-      if (!course || !course.isPublished) {
+      if (!course?.isPublished) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Lesson not found" });
       }
       if (course.isPremium) {

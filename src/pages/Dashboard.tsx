@@ -16,6 +16,64 @@ import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
 import { trpc } from "@/providers/trpc";
 
+function DashboardStatCards({ lang, t, enrolledCoursesCount, watchTimeLabel, certificatesCount, totalSpent }: {
+  readonly lang: "ar" | "en";
+  readonly t: (key: string) => string;
+  readonly enrolledCoursesCount: number;
+  readonly watchTimeLabel: string;
+  readonly certificatesCount: number;
+  readonly totalSpent: number;
+}) {
+  return (
+    <div className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {[
+        // ✅ UX FIX (pre-launch audit): stat cards had cursor-pointer + hover
+        // motion but were not clickable (false affordance). Now each card
+        // navigates to the section it summarizes.
+        { icon: <GraduationCap className="h-5 w-5" />, label: lang === "en" ? "Enrolled Courses" : "الكورسات المسجل بها", value: enrolledCoursesCount, to: "/dashboard#my-courses" },
+        { icon: <Clock className="h-5 w-5" />, label: lang === "en" ? "Total Watch Time" : "إجمالي وقت المشاهدة", value: watchTimeLabel, to: "/journey" },
+        { icon: <Award className="h-5 w-5" />, label: t("myCertificates"), value: certificatesCount, to: "/dashboard#certificates" },
+        { icon: <TrendingUp className="h-5 w-5" />, label: lang === "en" ? "Total Spent" : "إجمالي المدفوع", value: `${totalSpent.toLocaleString()} ${lang === "ar" ? "ج.م" : "EGP"}`, to: "/dashboard#payments" },
+      ].map((stat, i) => (
+        <motion.div key={stat.label} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.1, type: "spring", stiffness: 200, damping: 20 }} whileHover={{ y: -4, scale: 1.02, boxShadow: "0 8px 30px rgba(6,182,212,0.12)" }} whileTap={{ scale: 0.98 }}>
+          <Link to={stat.to} className="block rounded-xl border border-border bg-primary p-5 cursor-pointer">
+            <motion.div whileHover={{ rotate: [0, -8, 8, -4, 4, 0], scale: 1.1 }} transition={{ duration: 0.4 }} className="text-accent-secondary">
+              {stat.icon}
+            </motion.div>
+            <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mt-2 text-2xl font-bold text-foreground">{stat.value}</motion.p>
+            <p className="mt-1 text-xs text-text-muted">{stat.label}</p>
+          </Link>
+        </motion.div>
+      ))}
+    </div>
+  );
+}
+
+function DashboardQuickLinks({ lang, t }: { readonly lang: "ar" | "en"; readonly t: (key: string) => string }) {
+  return (
+    <div className="mt-8 grid gap-4 sm:grid-cols-3">
+      {[
+        // ✅ UX FIX (pre-launch audit): the "Certificates" card linked to
+        // /courses — a dead end (no certificates there). It now anchors to
+        // the certificates panel on this same dashboard.
+        { to: "/courses", icon: <GraduationCap className="h-6 w-6" />, title: t("exploreCourses"), desc: lang === "en" ? "Browse the catalog" : "تصفح القائمة" },
+        { to: "/support", icon: <Zap className="h-6 w-6" />, title: t("support"), desc: lang === "en" ? "Get help" : "احصل على مساعدة" },
+        { to: "/dashboard#certificates", icon: <Award className="h-6 w-6" />, title: t("certificates"), desc: lang === "en" ? "View your achievements" : "عرض إنجازاتك" },
+      ].map((item, i) => (
+        <motion.div key={item.title} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.5 + i * 0.1, type: "spring", stiffness: 200 }} whileHover={{ y: -4, scale: 1.02, borderColor: "rgba(6,182,212,0.4)" }} whileTap={{ scale: 0.98 }}>
+          <Link to={item.to} className="flex items-center gap-3 rounded-xl border border-border bg-primary p-5 transition-colors hover:border-accent-secondary">
+            <motion.div whileHover={{ rotate: [0, -15, 15, -8, 8, 0], scale: 1.15 }} transition={{ duration: 0.4 }} className="text-accent-secondary">{item.icon}</motion.div>
+            <div>
+              <p className="font-medium text-foreground">{item.title}</p>
+              <p className="text-xs text-text-muted">{item.desc}</p>
+            </div>
+          </Link>
+        </motion.div>
+      ))}
+    </div>
+  );
+}
+
 export default function Dashboard() {
   const { user, isAuthenticated, isLoading } = useAuth();
   const { t, lang } = useTranslation();
@@ -57,27 +115,7 @@ export default function Dashboard() {
           <p className="mt-1 text-sm text-text-muted">{lang === "en" ? "Welcome back," : "مرحباً بعودتك،"} {user?.name || user?.username}</p>
         </div>
 
-        <div className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {[
-            // ✅ UX FIX (pre-launch audit): stat cards had cursor-pointer + hover
-            // motion but were not clickable (false affordance). Now each card
-            // navigates to the section it summarizes.
-            { icon: <GraduationCap className="h-5 w-5" />, label: lang === "en" ? "Enrolled Courses" : "الكورسات المسجل بها", value: enrolledCoursesCount, to: "/dashboard#my-courses" },
-            { icon: <Clock className="h-5 w-5" />, label: lang === "en" ? "Total Watch Time" : "إجمالي وقت المشاهدة", value: watchTime?.formatted || "0m", to: "/journey" },
-            { icon: <Award className="h-5 w-5" />, label: t("myCertificates"), value: certificatesCount, to: "/dashboard#certificates" },
-            { icon: <TrendingUp className="h-5 w-5" />, label: lang === "en" ? "Total Spent" : "إجمالي المدفوع", value: `${totalSpent.toLocaleString()} ${lang === "ar" ? "ج.م" : "EGP"}`, to: "/dashboard#payments" },
-          ].map((stat, i) => (
-            <motion.div key={stat.label} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.1, type: "spring", stiffness: 200, damping: 20 }} whileHover={{ y: -4, scale: 1.02, boxShadow: "0 8px 30px rgba(6,182,212,0.12)" }} whileTap={{ scale: 0.98 }}>
-              <Link to={stat.to} className="block rounded-xl border border-border bg-primary p-5 cursor-pointer">
-                <motion.div whileHover={{ rotate: [0, -8, 8, -4, 4, 0], scale: 1.1 }} transition={{ duration: 0.4 }} className="text-accent-secondary">
-                  {stat.icon}
-                </motion.div>
-                <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mt-2 text-2xl font-bold text-foreground">{stat.value}</motion.p>
-                <p className="mt-1 text-xs text-text-muted">{stat.label}</p>
-              </Link>
-            </motion.div>
-          ))}
-        </div>
+        <DashboardStatCards lang={lang} t={t} enrolledCoursesCount={enrolledCoursesCount} watchTimeLabel={watchTime?.formatted || "0m"} certificatesCount={certificatesCount} totalSpent={totalSpent} />
 
         <div className="mb-8" id="my-courses">
           <div className="mb-4 flex items-center justify-between">
@@ -237,26 +275,7 @@ export default function Dashboard() {
           </motion.div>
         </div>
 
-        <div className="mt-8 grid gap-4 sm:grid-cols-3">
-          {[
-            // ✅ UX FIX (pre-launch audit): the "Certificates" card linked to
-            // /courses — a dead end (no certificates there). It now anchors to
-            // the certificates panel on this same dashboard.
-            { to: "/courses", icon: <GraduationCap className="h-6 w-6" />, title: t("exploreCourses"), desc: lang === "en" ? "Browse the catalog" : "تصفح القائمة" },
-            { to: "/support", icon: <Zap className="h-6 w-6" />, title: t("support"), desc: lang === "en" ? "Get help" : "احصل على مساعدة" },
-            { to: "/dashboard#certificates", icon: <Award className="h-6 w-6" />, title: t("certificates"), desc: lang === "en" ? "View your achievements" : "عرض إنجازاتك" },
-          ].map((item, i) => (
-            <motion.div key={item.title} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.5 + i * 0.1, type: "spring", stiffness: 200 }} whileHover={{ y: -4, scale: 1.02, borderColor: "rgba(6,182,212,0.4)" }} whileTap={{ scale: 0.98 }}>
-              <Link to={item.to} className="flex items-center gap-3 rounded-xl border border-border bg-primary p-5 transition-colors hover:border-accent-secondary">
-                <motion.div whileHover={{ rotate: [0, -15, 15, -8, 8, 0], scale: 1.15 }} transition={{ duration: 0.4 }} className="text-accent-secondary">{item.icon}</motion.div>
-                <div>
-                  <p className="font-medium text-foreground">{item.title}</p>
-                  <p className="text-xs text-text-muted">{item.desc}</p>
-                </div>
-              </Link>
-            </motion.div>
-          ))}
-        </div>
+        <DashboardQuickLinks lang={lang} t={t} />
       </div>
     </div>
   );

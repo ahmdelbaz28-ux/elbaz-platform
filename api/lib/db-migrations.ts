@@ -154,7 +154,7 @@ export async function runMigrations(conn: DbMigrationConn, steps: MigrationStep[
   for (const step of steps) {
     const startedAt = Date.now();
     try {
-      await step.run(conn);
+      await step.run(conn); // NOSONAR: intentional sequential/throttled processing — migration ledger order is semantic
       logger.info(`[DB] migration ${step.id} ok (${Date.now() - startedAt}ms) — ${step.description}`);
     } catch (err) {
       // statementIsolated already handles per-statement errors; an error here

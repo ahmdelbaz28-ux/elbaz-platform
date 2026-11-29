@@ -6,7 +6,7 @@ import {
   Mail,
   ShieldCheck,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,30 @@ import { hasPasswordStrengthChars, isValidEmail } from "@/lib/validation";
 import { trpc } from "@/providers/trpc";
 
 type Step = "enterEmail" | "sending" | "sent" | "resetDone";
+
+/** Bilingual label picker — one place for the ar/en choice. */
+type TFn = (ar: string, en: string) => string;
+
+// Module-level validators (keep ForgotPassword's cognitive complexity within
+// budget). Messages and check order are preserved exactly.
+function validateForgotEmail(email: string, t: TFn): string | null {
+  if (!email.trim()) return t("يرجى إدخال البريد الإلكتروني", "Please enter your email address");
+  if (!isValidEmail(email.trim())) return t("صيغة البريد الإلكتروني غير صحيحة", "Invalid email format");
+  return null;
+}
+
+function validateCodeReset(resetCode: string, newPassword: string, confirmPassword: string, t: TFn): string | null {
+  if (resetCode.trim().length !== 6 || !/^\d{6}$/.test(resetCode.trim())) return t("الرمز يجب أن يكون 6 أرقام", "The code must be 6 digits");
+  if (newPassword.length < 8) return t("كلمة المرور يجب أن تكون 8 أحرف على الأقل", "Password must be at least 8 characters");
+  if (!hasPasswordStrengthChars(newPassword)) return t("كلمة المرور يجب أن تحتوي على حرف كبير وحرف صغير ورقم", "Password must contain an uppercase letter, a lowercase letter, and a number");
+  if (newPassword !== confirmPassword) return t("كلمتا المرور غير متطابقتين", "Passwords do not match");
+  return null;
+}
+
+/** Busy/idle content for the submit-style buttons (spinner block repeated 3×). */
+function PendingLabel({ pending, busy, idle }: { readonly pending: boolean; readonly busy: ReactNode; readonly idle: ReactNode }) {
+  return pending ? busy : idle;
+}
 
 export default function ForgotPassword() {
   const { lang } = useTranslation();
@@ -31,6 +55,8 @@ export default function ForgotPassword() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
+  const t: TFn = (ar, en) => (lang === "ar" ? ar : en);
+
   const forgotMutation = trpc.auth.forgotPassword.useMutation({
     onSuccess: (data) => {
       trackPlatform("forgot_password_requested");
@@ -38,9 +64,7 @@ export default function ForgotPassword() {
       // ✅ Localized confirmation — the generic server message is English-only,
       // the user-facing toast must speak the language the user works with.
       toast.success(
-        lang === "ar"
-          ? "تم إرسال رمز إعادة التعيين — إن لم تصلك الرسالة فافحص مجلد الرسائل غير المرغوبة (Spam)"
-          : "Reset code sent — if you don't see it, please check your Spam folder",
+        t("تم إرسال رمز إعادة التعيين — إن لم تصلك الرسالة فافحص مجلد الرسائل غير المرغوبة (Spam)", "Reset code sent — if you don't see it, please check your Spam folder"),
       );
       // ✅ SECURITY FIX (audit run-1): deliveryWarning removed from the API
       // response — it was a registered-vs-unknown email enumeration oracle on
@@ -68,23 +92,19 @@ export default function ForgotPassword() {
     },
   });
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-    if (!email.trim()) {
-      const msg = lang === "ar" ? "يرجى إدخال البريد الإلكتروني" : "Please enter your email address";
-      setError(msg); toast.error(msg); return;
-    }
-    if (!isValidEmail(email.trim())) {
-      const msg = lang === "ar" ? "صيغة البريد الإلكتروني غير صحيحة" : "Invalid email format";
-      setError(msg); toast.error(msg); return;
-    }
-    submitForgotPassword();
-  };
-
   const submitForgotPassword = () => {
     setStep("sending");
     forgotMutation.mutate({ email: email.trim().toLowerCase() });
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    const msg = validateForgotEmail(email, t);
+    if (msg) {
+      setError(msg); toast.error(msg); return;
+    }
+    submitForgotPassword();
   };
 
   const handleResend = () => {
@@ -95,27 +115,32 @@ export default function ForgotPassword() {
   const handleCodeReset = (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    if (resetCode.trim().length !== 6 || !/^\d{6}$/.test(resetCode.trim())) {
-      const msg = lang === "ar" ? "الرمز يجب أن يكون 6 أرقام" : "The code must be 6 digits";
-      setError(msg); toast.error(msg); return;
-    }
-    if (newPassword.length < 8) {
-      const msg = lang === "ar" ? "كلمة المرور يجب أن تكون 8 أحرف على الأقل" : "Password must be at least 8 characters";
-      setError(msg); toast.error(msg); return;
-    }
-    if (!hasPasswordStrengthChars(newPassword)) {
-      const msg = lang === "ar" ? "كلمة المرور يجب أن تحتوي على حرف كبير وحرف صغير ورقم" : "Password must contain an uppercase letter, a lowercase letter, and a number";
-      setError(msg); toast.error(msg); return;
-    }
-    if (newPassword !== confirmPassword) {
-      const msg = lang === "ar" ? "كلمتا المرور غير متطابقتين" : "Passwords do not match";
+    const msg = validateCodeReset(resetCode, newPassword, confirmPassword, t);
+    if (msg) {
       setError(msg); toast.error(msg); return;
     }
     resetMutation.mutate({ email: email.trim().toLowerCase(), code: resetCode.trim(), newPassword });
   };
 
-  const sendResetLinkLabel = lang === "ar" ? "إرسال رابط إعادة التعيين" : "Send Reset Link";
-  const resendLinkLabel = lang === "ar" ? "إعادة إرسال الرابط" : "Resend Link";
+  const sending = forgotMutation.isPending || step === "sending";
+  const sendingSpinner = (
+    <span className="flex items-center justify-center gap-2">
+      <Loader2 className="h-4 w-4 animate-spin" />
+      {t("جاري الإرسال...", "Sending...")}
+    </span>
+  );
+  const settingSpinner = (
+    <span className="flex items-center justify-center gap-2">
+      <Loader2 className="h-4 w-4 animate-spin" />
+      {t("جاري التعيين...", "Setting...")}
+    </span>
+  );
+  const resendingSpinner = (
+    <span className="flex items-center justify-center gap-2">
+      <Loader2 className="h-4 w-4 animate-spin" />
+      {t("جاري الإعادة...", "Resending...")}
+    </span>
+  );
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -124,7 +149,7 @@ export default function ForgotPassword() {
           <>
             <Link to="/login" className="mb-6 inline-flex items-center gap-2 text-sm text-text-muted transition-colors hover:text-accent-secondary">
               <ArrowLeft className="h-3.5 w-3.5" />
-              {lang === "ar" ? "العودة لتسجيل الدخول" : "Back to login"}
+              {t("العودة لتسجيل الدخول", "Back to login")}
             </Link>
 
             <div className="mb-8 text-center">
@@ -132,12 +157,13 @@ export default function ForgotPassword() {
                 <KeyRound className="h-8 w-8 text-accent-secondary" />
               </div>
               <h1 className="mt-5 text-2xl font-bold text-foreground">
-                {lang === "ar" ? "نسيت كلمة المرور؟" : "Forgot your password?"}
+                {t("نسيت كلمة المرور؟", "Forgot your password?")}
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-text-muted">
-                {lang === "ar"
-                  ? "لا تقلق! أدخل بريدك الإلكتروني وسنرسل لك رابط لإعادة تعيين كلمة المرور."
-                  : "No worries! Enter your email address and we'll send you a link to reset your password."}
+                {t(
+                  "لا تقلق! أدخل بريدك الإلكتروني وسنرسل لك رابط لإعادة تعيين كلمة المرور.",
+                  "No worries! Enter your email address and we'll send you a link to reset your password.",
+                )}
               </p>
             </div>
 
@@ -152,7 +178,7 @@ export default function ForgotPassword() {
                 <div className="space-y-4">
                   <div>
                     <Label htmlFor="forgot-email" className="text-sm text-text-muted">
-                      {lang === "ar" ? "البريد الإلكتروني" : "Email Address"}
+                      {t("البريد الإلكتروني", "Email Address")}
                     </Label>
                     <div className="relative mt-1">
                       <Input
@@ -164,7 +190,7 @@ export default function ForgotPassword() {
                         placeholder="example@email.com"
                         className="border-border bg-background pl-10 text-foreground placeholder:text-text-faint focus:border-accent-secondary focus:ring-accent-secondary"
                         autoComplete="email"
-                        disabled={step === "sending"}
+                        disabled={sending}
                         required
                       />
                       <Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
@@ -175,16 +201,13 @@ export default function ForgotPassword() {
                 <Button
                   type="submit"
                   className="glow-btn mt-6 w-full bg-gradient-to-r from-accent-secondary to-accent-secondary/80 font-semibold text-background"
-                  disabled={forgotMutation.isPending || step === "sending"}
+                  disabled={sending}
                 >
-                  {forgotMutation.isPending || step === "sending" ? (
-                    <span className="flex items-center justify-center gap-2">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      {lang === "ar" ? "جاري الإرسال..." : "Sending..."}
-                    </span>
-                  ) : (
-                    sendResetLinkLabel
-                  )}
+                  <PendingLabel
+                    pending={sending}
+                    busy={sendingSpinner}
+                    idle={t("إرسال رابط إعادة التعيين", "Send Reset Link")}
+                  />
                 </Button>
               </div>
             </form>
@@ -193,9 +216,10 @@ export default function ForgotPassword() {
               <div className="flex items-start gap-3">
                 <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent-secondary" />
                 <p className="text-xs leading-relaxed text-text-muted">
-                  {lang === "ar"
-                    ? "لأسباب أمنية، لن نخبرك ما إذا كان البريد الإلكتروني مسجلاً أم لا. ستصلك رسالة فقط إذا كان الحساب موجوداً."
-                    : "For security reasons, we won't tell you if the email is registered or not. You'll only receive a message if an account exists."}
+                  {t(
+                    "لأسباب أمنية، لن نخبرك ما إذا كان البريد الإلكتروني مسجلاً أم لا. ستصلك رسالة فقط إذا كان الحساب موجوداً.",
+                    "For security reasons, we won't tell you if the email is registered or not. You'll only receive a message if an account exists.",
+                  )}
                 </p>
               </div>
             </div>
@@ -206,7 +230,7 @@ export default function ForgotPassword() {
           <>
             <Link to="/login" className="mb-6 inline-flex items-center gap-2 text-sm text-text-muted transition-colors hover:text-accent-secondary">
               <ArrowLeft className="h-3.5 w-3.5" />
-              {lang === "ar" ? "العودة لتسجيل الدخول" : "Back to login"}
+              {t("العودة لتسجيل الدخول", "Back to login")}
             </Link>
 
             <div className="space-y-6">
@@ -215,16 +239,12 @@ export default function ForgotPassword() {
                   <Inbox className="h-10 w-10 text-emerald-500" />
                 </div>
                 <h1 className="mt-5 text-2xl font-bold text-foreground">
-                  {lang === "ar" ? "تم إرسال الرمز بنجاح!" : "Check your email!"}
+                  {t("تم إرسال الرمز بنجاح!", "Check your email!")}
                 </h1>
                 <p className="mt-2 text-sm leading-relaxed text-text-muted">
-                  {lang === "ar"
-                    ? `إذا كان هناك حساب مرتبط بـ `
-                    : `If an account exists for `}
+                  {t(`إذا كان هناك حساب مرتبط بـ `, `If an account exists for `)}
                   <span className="font-medium text-foreground">{email}</span>
-                  {lang === "ar"
-                    ? " فستصلك رسالة تحتوي على رمز من 6 أرقام لإعادة تعيين كلمة المرور، مع رابط بديل داخل الرسالة نفسها."
-                    : ", you'll receive an email with a 6-digit reset code plus a backup link inside it."}
+                  {t(" فستصلك رسالة تحتوي على رمز من 6 أرقام لإعادة تعيين كلمة المرور، مع رابط بديل داخل الرسالة نفسها.", ", you'll receive an email with a 6-digit reset code plus a backup link inside it.")}
                 </p>
               </div>
 
@@ -232,7 +252,7 @@ export default function ForgotPassword() {
                 {deliveryWarning && (
                   <div className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/5 p-4">
                     <p className="text-sm font-medium text-amber-500">
-                      {lang === "ar" ? "⚠️ ملاحظة حول البريد الإلكتروني" : "⚠️ Email delivery notice"}
+                      {t("⚠️ ملاحظة حول البريد الإلكتروني", "⚠️ Email delivery notice")}
                     </p>
                     <p className="mt-2 text-xs leading-relaxed text-text-muted">{deliveryWarning}</p>
                   </div>
@@ -248,7 +268,7 @@ export default function ForgotPassword() {
                       <div className="mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent-secondary/15">
                         <span className="text-xs font-bold text-accent-secondary">{item.num}</span>
                       </div>
-                      <p className="text-sm text-text-muted">{lang === "ar" ? item.ar : item.en}</p>
+                      <p className="text-sm text-text-muted">{t(item.ar, item.en)}</p>
                     </div>
                   ))}
                 </div>
@@ -256,9 +276,10 @@ export default function ForgotPassword() {
                 <div className="mt-4 flex items-center gap-2 rounded-lg bg-amber-500/8 p-3">
                   <div className="h-2 w-2 shrink-0 rounded-full bg-amber-500" />
                   <p className="text-xs text-amber-500">
-                    {lang === "ar"
-                      ? "الرمز والرابط ينتهيان خلال 15 دقيقة. تحقق من مجلد الرسائل غير المرغوب فيها إذا لم تجد الرسالة."
-                      : "The code and link expire in 15 minutes. Check your spam folder if you don't see the email."}
+                    {t(
+                      "الرمز والرابط ينتهيان خلال 15 دقيقة. تحقق من مجلد الرسائل غير المرغوب فيها إذا لم تجد الرسالة.",
+                      "The code and link expire in 15 minutes. Check your spam folder if you don't see the email.",
+                    )}
                   </p>
                 </div>
               </div>
@@ -266,17 +287,18 @@ export default function ForgotPassword() {
               {/* ── Code entry: set the new password directly with the 6-digit code ── */}
               <form onSubmit={handleCodeReset} className="rounded-xl border border-border bg-primary p-5">
                 <h2 className="mb-1 text-base font-semibold text-foreground">
-                  {lang === "ar" ? "عندك الرمز؟ عيّن كلمة المرور مباشرة" : "Have the code? Set your new password"}
+                  {t("عندك الرمز؟ عيّن كلمة المرور مباشرة", "Have the code? Set your new password")}
                 </h2>
                 <p className="mb-4 text-xs leading-relaxed text-text-muted">
-                  {lang === "ar"
-                    ? "أدخل الرمز المكوّن من 6 أرقام الموجود في رسالة البريد مع كلمة المرور الجديدة."
-                    : "Enter the 6-digit code from the email along with your new password."}
+                  {t(
+                    "أدخل الرمز المكوّن من 6 أرقام الموجود في رسالة البريد مع كلمة المرور الجديدة.",
+                    "Enter the 6-digit code from the email along with your new password.",
+                  )}
                 </p>
                 <div className="space-y-3">
                   <div>
                     <Label htmlFor="reset-code" className="text-sm text-text-muted">
-                      {lang === "ar" ? "رمز التأكيد (6 أرقام)" : "Confirmation code (6 digits)"}
+                      {t("رمز التأكيد (6 أرقام)", "Confirmation code (6 digits)")}
                     </Label>
                     <Input
                       id="reset-code"
@@ -294,7 +316,7 @@ export default function ForgotPassword() {
                   </div>
                   <div>
                     <Label htmlFor="fp-new-password" className="text-sm text-text-muted">
-                      {lang === "ar" ? "كلمة المرور الجديدة" : "New password"}
+                      {t("كلمة المرور الجديدة", "New password")}
                     </Label>
                     <Input
                       id="fp-new-password"
@@ -309,7 +331,7 @@ export default function ForgotPassword() {
                   </div>
                   <div>
                     <Label htmlFor="fp-confirm-password" className="text-sm text-text-muted">
-                      {lang === "ar" ? "تأكيد كلمة المرور" : "Confirm new password"}
+                      {t("تأكيد كلمة المرور", "Confirm new password")}
                     </Label>
                     <Input
                       id="fp-confirm-password"
@@ -327,14 +349,11 @@ export default function ForgotPassword() {
                     className="glow-btn w-full bg-gradient-to-r from-accent-secondary to-accent-secondary/80 font-semibold text-background"
                     disabled={resetMutation.isPending}
                   >
-                    {resetMutation.isPending ? (
-                      <span className="flex items-center justify-center gap-2">
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        {lang === "ar" ? "جاري التعيين..." : "Setting..."}
-                      </span>
-                    ) : (
-                      (lang === "ar" ? "تأكيد الرمز وتعيين كلمة المرور" : "Confirm code & set password")
-                    )}
+                    <PendingLabel
+                      pending={resetMutation.isPending}
+                      busy={settingSpinner}
+                      idle={t("تأكيد الرمز وتعيين كلمة المرور", "Confirm code & set password")}
+                    />
                   </Button>
                 </div>
               </form>
@@ -346,15 +365,14 @@ export default function ForgotPassword() {
                   variant="outline"
                   className="w-full border-border bg-primary text-text-muted hover:border-accent-secondary hover:text-accent-secondary"
                 >
-                  {forgotMutation.isPending ? (
-                    <span className="flex items-center justify-center gap-2">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      {lang === "ar" ? "جاري الإعادة..." : "Resending..."}
-                    </span>
-                  ) : resendLinkLabel}
+                  <PendingLabel
+                    pending={forgotMutation.isPending}
+                    busy={resendingSpinner}
+                    idle={t("إعادة إرسال الرابط", "Resend Link")}
+                  />
                 </Button>
                 <Link to="/login" className="flex items-center justify-center gap-2 text-sm text-accent-secondary transition-colors hover:text-accent">
-                  {lang === "ar" ? "العودة لتسجيل الدخول" : "Back to login"}
+                  {t("العودة لتسجيل الدخول", "Back to login")}
                 </Link>
               </div>
             </div>
@@ -368,19 +386,20 @@ export default function ForgotPassword() {
                 <ShieldCheck className="h-10 w-10 text-emerald-500" />
               </div>
               <h1 className="mt-5 text-2xl font-bold text-foreground">
-                {lang === "ar" ? "تم تغيير كلمة المرور بنجاح!" : "Password updated!"}
+                {t("تم تغيير كلمة المرور بنجاح!", "Password updated!")}
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-text-muted">
-                {lang === "ar"
-                  ? "تم تعيين كلمة المرور الجديدة بنجاح. سجّل الدخول الآن بكلمة المرور الجديدة."
-                  : "Your new password has been set. Sign in with it now."}
+                {t(
+                  "تم تعيين كلمة المرور الجديدة بنجاح. سجّل الدخول الآن بكلمة المرور الجديدة.",
+                  "Your new password has been set. Sign in with it now.",
+                )}
               </p>
             </div>
             <Button
               onClick={() => navigate("/login")}
               className="glow-btn w-full bg-gradient-to-r from-accent-secondary to-accent-secondary/80 font-semibold text-background"
             >
-              {lang === "ar" ? "تسجيل الدخول الآن" : "Sign In Now"}
+              {t("تسجيل الدخول الآن", "Sign In Now")}
             </Button>
           </div>
         )}

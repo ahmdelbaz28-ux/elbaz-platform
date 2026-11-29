@@ -16,7 +16,7 @@
 import { randomUUID } from "node:crypto";
 import { users } from "@db/schema";
 import { eq } from "drizzle-orm";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 // ✅ ADMIN APPROVAL GATE (owner directive, 2026-11-24): Google sign-in is a
 // session-issuance path — pending/rejected accounts get NO session here.
 import { approvalGateVerdict, type GateUser, notifyAdminsOfRegistration } from "./lib/approval.js";
@@ -633,6 +633,134 @@ async function issueSessionForUser(c: any, user: { id: number; username: string;
  * Body: { idToken: string }
  * Response: { success: true, user: { id, username, name, email, role } }
  */
+type UserRow = typeof users.$inferSelect;
+type AppDb = ReturnType<typeof getDb>;
+
+/**
+ * Map a session-issuance gate refusal (TOTP enrollment / approval gate) to its
+ * client-facing response, or null when the error is not a gate error (caller
+ * rethrows to the outer handler).
+ */
+function gateErrorResponse(c: Context, err: unknown): Response | null {
+  if (err instanceof TotpRequiredError) {
+    return c.json({ success: false, error: "totp_required", message: "هذا الحساب مفعّل فيه التحقق بخطوتين — استخدم تسجيل الدخول بكلمة المرور" }, 403);
+  }
+  if (err instanceof ApprovalGateError) {
+    return c.json({ success: false, error: err.gate === "pending" ? "approval_pending" : "approval_rejected" }, 403);
+  }
+  return null;
+}
+
+/** Issue the session for a Google-auth user and build the success response;
+ *  gate refusals map to their client responses, everything else rethrows. */
+async function issueSessionResponse(c: Context, user: UserRow, logLabel: string): Promise<Response> {
+  try {
+    await issueSessionForUser(c, user, logLabel);
+  } catch (err) {
+    const gate = gateErrorResponse(c, err);
+    if (gate) return gate;
+    throw err;
+  }
+  return successResponse(c, buildUserResponseData(user));
+}
+
+/** Step 2 — link an existing local account to this Google id. Requires a
+ *  Google-attested (email_verified) address AND a local row whose email was
+ *  confirmed via a delivered verification mail. Returns the Response to send,
+ *  or null when no local account matches (caller continues to creation). */
+async function tryLinkByEmail(
+  c: Context,
+  db: AppDb,
+  googleId: string,
+  googleEmail: string,
+  googlePicture: string,
+  emailVerified: boolean,
+): Promise<Response | null> {
+  if (!emailVerified) {
+    // ✅ SECURITY FIX (audit run-1): require email_verified before linking —
+    // an unverified email claim is not proof of ownership of the account.
+    logger.warn("[GoogleAuth/GIS] Refused to link existing account: email_verified=false", { googleEmail });
+    return errorResponse(c, 403, "EMAIL_NOT_VERIFIED", "Google email is not verified — cannot link this account.");
+  }
+  const existingByEmail = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, googleEmail))
+    .limit(1);
+
+  if (existingByEmail.length === 0) return null;
+
+  const user = existingByEmail[0];
+  // ✅ SECURITY FIX (audit run-3, google-link-email-provenance): same
+  // delivered-provenance requirement as the OAuth callback branch.
+  if (user.emailVerificationSource !== "delivered") {
+    logger.warn("[GoogleAuth/GIS] Refused to link: local row email provenance is not delivered", {
+      googleEmail: maskEmail(googleEmail),
+      provenance: user.emailVerificationSource ?? "unknown",
+    });
+    return errorResponse(c, 403, "EMAIL_NOT_CONFIRMED", "هذا البريد غير مؤكَّد عبر رسالة تحقق — أكمل التحقق من البريد أولاً أو استخدم تسجيل الدخول بكلمة المرور.");
+  }
+  await db
+    .update(users)
+    .set({
+      googleId: googleId,
+      lastSignInAt: new Date(),
+      ...(googlePicture && !user.avatar && { avatar: googlePicture }),
+    })
+    .where(eq(users.id, user.id));
+  return issueSessionResponse(c, user, "Google auth — linked to existing account");
+}
+
+/** Step 3 — create the pending-approval account from the Google profile and
+ *  alert the owner best-effort. NO session for a pending account — the GIS
+ *  response mirrors the local-register contract (the client renders the
+ *  respectful "under review" panel). */
+async function createPendingGoogleUser(
+  c: Context,
+  db: AppDb,
+  profile: { googleId: string; googleEmail: string; googleName: string; googlePicture: string },
+): Promise<Response> {
+  let baseUsername = profile.googleEmail.split("@")[0].replaceAll(/\W/g, "_").toLowerCase();
+  if (baseUsername.length < 3) baseUsername = `user_${profile.googleId.slice(0, 6)}`;
+
+  const username = await ensureUniqueUsername(db, baseUsername);
+
+  const insertResult = await db.insert(users).values({
+    username: username,
+    passwordHash: null,
+    googleId: profile.googleId,
+    name: profile.googleName || username,
+    email: profile.googleEmail,
+    avatar: profile.googlePicture || null,
+    // ✅ ADMIN APPROVAL GATE: Google sign-ups join the same approval queue.
+    approvalStatus: "pending",
+  });
+
+  const resultArr = Array.isArray(insertResult) ? insertResult : [insertResult];
+  const userId = Number(resultArr[0]?.insertId);
+
+  if (!userId || userId === 0 || !Number.isFinite(userId)) {
+    logger.error("Google auth — insert succeeded but insertId invalid");
+    return c.json({ success: false, error: "Account creation failed" }, 500);
+  }
+
+  logger.info("Google auth — new user created (pending approval)", { userId, username, email: maskEmail(profile.googleEmail) });
+  void notifyAdminsOfRegistration({
+    userId,
+    username,
+    name: profile.googleName || username,
+    email: profile.googleEmail,
+    frontendUrl: env.FRONTEND_URL,
+  }).catch((notifyErr) => {
+    logger.warn("[GoogleAuth] admin approval notification failed (best-effort)", {
+      userId,
+      error: notifyErr instanceof Error ? notifyErr.message : String(notifyErr),
+    });
+  });
+
+  return c.json({ success: false, pendingApproval: true, error: "approval_pending" }, 403);
+}
+
 googleAuthRouter.post("/", async (c) => {
   try {
     const ip = getClientIp(c);
@@ -690,111 +818,17 @@ googleAuthRouter.post("/", async (c) => {
           ...(googlePicture && { avatar: googlePicture }),
         })
         .where(eq(users.id, user.id));
-      try {
-        await issueSessionForUser(c, user, "Google auth — existing user sign-in");
-      } catch (err) {
-        if (err instanceof TotpRequiredError) {
-          return c.json({ success: false, error: "totp_required", message: "هذا الحساب مفعّل فيه التحقق بخطوتين — استخدم تسجيل الدخول بكلمة المرور" }, 403);
-        }
-        if (err instanceof ApprovalGateError) {
-          return c.json({ success: false, error: err.gate === "pending" ? "approval_pending" : "approval_rejected" }, 403);
-        }
-        throw err;
-      }
-      return successResponse(c, buildUserResponseData(user));
+      return issueSessionResponse(c, user, "Google auth — existing user sign-in");
     }
 
     // ── Step 2: Check if a user with this email exists (link accounts) ──
     if (googleEmail) {
-      // ✅ SECURITY FIX (audit run-1): require email_verified before linking —
-      // an unverified email claim is not proof of ownership of the account.
-      if (!emailVerified) {
-        logger.warn("[GoogleAuth/GIS] Refused to link existing account: email_verified=false", { googleEmail });
-        return errorResponse(c, 403, "EMAIL_NOT_VERIFIED", "Google email is not verified — cannot link this account.");
-      }
-      const existingByEmail = await db
-        .select()
-        .from(users)
-        .where(eq(users.email, googleEmail))
-        .limit(1);
-
-      if (existingByEmail.length > 0) {
-        const user = existingByEmail[0];
-        // ✅ SECURITY FIX (audit run-3, google-link-email-provenance): same
-        // delivered-provenance requirement as the OAuth callback branch.
-        if (user.emailVerificationSource !== "delivered") {
-          logger.warn("[GoogleAuth/GIS] Refused to link: local row email provenance is not delivered", {
-            googleEmail: maskEmail(googleEmail),
-            provenance: user.emailVerificationSource ?? "unknown",
-          });
-          return errorResponse(c, 403, "EMAIL_NOT_CONFIRMED", "هذا البريد غير مؤكَّد عبر رسالة تحقق — أكمل التحقق من البريد أولاً أو استخدم تسجيل الدخول بكلمة المرور.");
-        }
-        await db
-          .update(users)
-          .set({
-            googleId: googleId,
-            lastSignInAt: new Date(),
-            ...(googlePicture && !user.avatar && { avatar: googlePicture }),
-          })
-          .where(eq(users.id, user.id));
-        try {
-          await issueSessionForUser(c, user, "Google auth — linked to existing account");
-        } catch (err) {
-          if (err instanceof TotpRequiredError) {
-            return c.json({ success: false, error: "totp_required", message: "هذا الحساب مفعّل فيه التحقق بخطوتين — استخدم تسجيل الدخول بكلمة المرور" }, 403);
-          }
-          if (err instanceof ApprovalGateError) {
-            return c.json({ success: false, error: err.gate === "pending" ? "approval_pending" : "approval_rejected" }, 403);
-          }
-          throw err;
-        }
-        return successResponse(c, buildUserResponseData(user));
-      }
+      const linked = await tryLinkByEmail(c, db, googleId, googleEmail, googlePicture, emailVerified);
+      if (linked) return linked;
     }
 
     // ── Step 3: Create a new user from Google ──
-    let baseUsername = googleEmail.split("@")[0].replaceAll(/\W/g, "_").toLowerCase();
-    if (baseUsername.length < 3) baseUsername = `user_${googleId.slice(0, 6)}`;
-
-    const username = await ensureUniqueUsername(db, baseUsername);
-
-    const insertResult = await db.insert(users).values({
-      username: username,
-      passwordHash: null,
-      googleId: googleId,
-      name: googleName || username,
-      email: googleEmail,
-      avatar: googlePicture || null,
-      // ✅ ADMIN APPROVAL GATE: Google sign-ups join the same approval queue.
-      approvalStatus: "pending",
-    });
-
-    const resultArr = Array.isArray(insertResult) ? insertResult : [insertResult];
-    const userId = Number(resultArr[0]?.insertId);
-
-    if (!userId || userId === 0 || !Number.isFinite(userId)) {
-      logger.error("Google auth — insert succeeded but insertId invalid");
-      return c.json({ success: false, error: "Account creation failed" }, 500);
-    }
-
-    // ✅ ADMIN APPROVAL GATE: NO session for a pending account — the GIS
-    // response mirrors the local-register contract (the client renders the
-    // respectful "under review" panel). The owner is alerted best-effort.
-    logger.info("Google auth — new user created (pending approval)", { userId, username, email: maskEmail(googleEmail) });
-    void notifyAdminsOfRegistration({
-      userId,
-      username,
-      name: googleName || username,
-      email: googleEmail,
-      frontendUrl: env.FRONTEND_URL,
-    }).catch((notifyErr) => {
-      logger.warn("[GoogleAuth] admin approval notification failed (best-effort)", {
-        userId,
-        error: notifyErr instanceof Error ? notifyErr.message : String(notifyErr),
-      });
-    });
-
-    return c.json({ success: false, pendingApproval: true, error: "approval_pending" }, 403);
+    return createPendingGoogleUser(c, db, { googleId, googleEmail, googleName, googlePicture });
   } catch (err) {
     logger.error("Google auth — unexpected error", { error: String(err) });
     return c.json({ success: false, error: "Internal server error" }, 500);

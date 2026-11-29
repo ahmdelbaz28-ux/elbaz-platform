@@ -43,9 +43,98 @@ export const securityMiddleware = createMiddleware(async (c, next) => {
     c.header("Vary", "Accept-Encoding");
   }
 
+  // CSP + Report-To (+ no-cache on the HTML branch). Returns the minted nonce
+  // when the nonce-based HTML CSP applied, null otherwise.
+  const cspNonce = applyCspHeaders((name, value) => c.header(name, value), isApi, !!isAsset, wantsHtml);
+  if (cspNonce) c.set("cspNonce", cspNonce);
+
+  if (env.NODE_ENV === "production") {
+    c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
+  }
+
+  const method = c.req.method;
+
+  if (isBlockedPath(path)) {
+    return c.json({ error: "Not Found" }, 404);
+  }
+
+  if (isBlockedMethod(method)) {
+    return c.json({ error: "Method Not Allowed" }, 405);
+  }
+
+  // ─── Same-origin gate for state-changing requests (audit run-1, CSRF fix) ──
+  // The session cookie is SameSite=None (Capacitor/webview + Google flows),
+  // so ambient-credential cross-site POSTs are not blocked by the browser.
+  // tRPC's multipart handler executes input-less mutations from form posts,
+  // so the chain needs explicit cross-origin evidence: when the browser sent
+  // Origin/Referer (it always does on cross-site form POSTs), they must match
+  // the configured allowlist. Requests WITHOUT Origin/Referer (server-to-
+  // server webhooks, curl, native apps using Bearer headers) pass through —
+  // they cannot carry the ambient cookie cross-site by themselves.
+  // Exemptions: /api/csp-report (anonymous telemetry; its JSON parse never
+  // sees ambient credentials) and Paymob webhook paths (HMAC-authenticated
+  // S2S, no cookies involved).
+  // ✅ SECURITY FIX (audit run-3, csrf-gate-covers-delete): DELETE is a
+  // state-changing method that the same-origin gate skipped — it was protected
+  // only by CORS preflight. Cross-site DELETEs carry Origin (browser-supplied)
+  // and DELETEs without Origin/Referer are S2S/native (no ambient cookie), so
+  // extending the gate is a pure defense-in-depth win with no behavior change
+  // for first-party callers. NOTE: the Content-Type allowlist below still
+  // covers only POST/PUT/PATCH — bodyless DELETEs legitimately omit
+  // Content-Type.
+  if (isCrossOriginRejected(method, path, (name) => c.req.header(name))) {
+    return c.json({ error: "Cross-origin request rejected" }, 403);
+  }
+
+  const contentType = c.req.header("Content-Type") ?? "";
+  if (isUnsupportedContentType(method, path, contentType)) {
+    return c.json({ error: "Unsupported Content-Type" }, 415);
+  }
+
+  c.header("X-Request-ID", c.get("requestId") ?? crypto.randomUUID());
+
+  await next();
+  return; // NOSONAR — S3626: explicit return needed for noImplicitReturns TypeScript strict mode
+});
+
+/** Sensitive-path probe guard — common scanner/probe targets get a flat 404. */
+const BLOCKED_PATH_PATTERNS: RegExp[] = [
+  /\.env/i,
+  /\.git/i,
+  /wp-admin/i,
+  /wp-login/i,
+  /phpmyadmin/i,
+  /adminer/i,
+  /\.bak$/i,
+  /\.sql$/i,
+  /\.log$/i,
+  /\/proc\//i,
+  /\/etc\//i,
+];
+
+function isBlockedPath(path: string): boolean {
+  return BLOCKED_PATH_PATTERNS.some((pattern) => pattern.test(path));
+}
+
+/** Trace-class methods are rejected outright (never used by the app). */
+function isBlockedMethod(method: string): boolean {
+  return method === "TRACE" || method === "TRACK" || method === "DEBUG";
+}
+
+/**
+ * Content-Security-Policy + Report-To for the response. The nonce-based CSP
+ * arms HTML pages; API/assets get the fallback CSP so CDN-cached HTML never
+ * breaks the site. Returns the minted nonce for the HTML branch (stored as
+ * the cspNonce variable for the SPA renderer), null otherwise.
+ */
+function applyCspHeaders(
+  header: (name: string, value: string) => void,
+  isApi: boolean,
+  isAsset: boolean,
+  wantsHtml: boolean,
+): string | null {
   if (wantsHtml && !isApi && !isAsset) {
     const nonce = randomBytes(16).toString("base64url");
-    c.set("cspNonce", nonce);
 
     const cspDirectives = [
       "default-src 'self'",
@@ -85,19 +174,22 @@ export const securityMiddleware = createMiddleware(async (c, next) => {
       "report-uri /api/csp-report",
     ].join("; ");
 
-    c.header("Content-Security-Policy", cspDirectives);
-    c.header("Report-To", JSON.stringify({
+    header("Content-Security-Policy", cspDirectives);
+    header("Report-To", JSON.stringify({
       group: "csp",
       max_age: 86400,
       endpoints: [{ url: "/api/csp-report" }],
     }));
 
     // Don't cache HTML pages (they contain dynamic nonces)
-    c.header("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
-    c.header("Surrogate-Control", "no-store");
-    c.header("Pragma", "no-cache");
-    c.header("Expires", "0");
-  } else if (!isApi) {
+    header("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    header("Surrogate-Control", "no-store");
+    header("Pragma", "no-cache");
+    header("Expires", "0");
+    return nonce;
+  }
+
+  if (!isApi) {
     // For API/assets, set a minimal CSP. Include 'unsafe-inline' in script-src
     // as a fallback for when Cloudflare CDN caches HTML responses (the cached
     // version may not have the per-request nonce). This is less secure than
@@ -131,116 +223,69 @@ export const securityMiddleware = createMiddleware(async (c, next) => {
       "report-uri /api/csp-report",
     ].join("; ");
 
-    c.header("Content-Security-Policy", cspDirectives);
-    c.header("Report-To", JSON.stringify({
+    header("Content-Security-Policy", cspDirectives);
+    header("Report-To", JSON.stringify({
       group: "csp",
       max_age: 86400,
       endpoints: [{ url: "/api/csp-report" }],
     }));
   }
 
-  if (env.NODE_ENV === "production") {
-    c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
-  }
+  return null;
+}
 
-  const method = c.req.method;
+/**
+ * Same-origin gate for state-changing requests: when the browser sent
+ * Origin/Referer evidence, it must match the configured allowlist exactly
+ * (✅ pre-launch audit: exact-origin comparison — the previous startsWith()
+ * prefix match let a sibling domain like `https://ahmedelbaz.qzz.io.evil.com`
+ * pass the gate). Unparseable evidence (e.g. the opaque "null" origin,
+ * explicitly NOT allowlisted anymore) is rejected.
+ */
+function isCrossOriginRejected(
+  method: string,
+  path: string,
+  getHeader: (name: string) => string | undefined,
+): boolean {
+  if (method !== "POST" && method !== "PUT" && method !== "PATCH" && method !== "DELETE") return false;
 
-  const blockedPatterns = [
-    /\.env/i,
-    /\.git/i,
-    /wp-admin/i,
-    /wp-login/i,
-    /phpmyadmin/i,
-    /adminer/i,
-    /\.bak$/i,
-    /\.sql$/i,
-    /\.log$/i,
-    /\/proc\//i,
-    /\/etc\//i,
-  ];
+  const isCsrfExempt =
+    path === "/api/csp-report" ||
+    path.includes("/paymob/webhook") ||
+    path.includes("/webhooks/paymob");
+  if (isCsrfExempt) return false;
 
-  for (const pattern of blockedPatterns) {
-    if (pattern.test(path)) {
-      return c.json({ error: "Not Found" }, 404);
+  const origin = getHeader("Origin");
+  const referer = getHeader("Referer");
+  const evidence = origin ?? referer;
+  if (!evidence) return false;
+
+  const allowed = getAllowedOrigins();
+  const matched = allowed.some((o) => {
+    try {
+      return new URL(evidence).origin === o;
+    } catch {
+      return evidence === o;
     }
-  }
+  });
+  return !matched;
+}
 
-  if (method === "TRACE" || method === "TRACK" || method === "DEBUG") {
-    return c.json({ error: "Method Not Allowed" }, 405);
-  }
+/** CSP violation reports use application/csp-report or application/reports+json. */
+const ALLOWED_CONTENT_TYPES = [
+  "application/json",
+  "multipart/form-data",
+  "application/x-www-form-urlencoded",
+  "application/csp-report",
+  "application/reports+json",
+];
 
-  // ─── Same-origin gate for state-changing requests (audit run-1, CSRF fix) ──
-  // The session cookie is SameSite=None (Capacitor/webview + Google flows),
-  // so ambient-credential cross-site POSTs are not blocked by the browser.
-  // tRPC's multipart handler executes input-less mutations from form posts,
-  // so the chain needs explicit cross-origin evidence: when the browser sent
-  // Origin/Referer (it always does on cross-site form POSTs), they must match
-  // the configured allowlist. Requests WITHOUT Origin/Referer (server-to-
-  // server webhooks, curl, native apps using Bearer headers) pass through —
-  // they cannot carry the ambient cookie cross-site by themselves.
-  // Exemptions: /api/csp-report (anonymous telemetry; its JSON parse never
-  // sees ambient credentials) and Paymob webhook paths (HMAC-authenticated
-  // S2S, no cookies involved).
-  // ✅ SECURITY FIX (audit run-3, csrf-gate-covers-delete): DELETE is a
-  // state-changing method that the same-origin gate skipped — it was protected
-  // only by CORS preflight. Cross-site DELETEs carry Origin (browser-supplied)
-  // and DELETEs without Origin/Referer are S2S/native (no ambient cookie), so
-  // extending the gate is a pure defense-in-depth win with no behavior change
-  // for first-party callers. NOTE: the Content-Type allowlist below still
-  // covers only POST/PUT/PATCH — bodyless DELETEs legitimately omit
-  // Content-Type.
-  if (method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE") {
-    const isCsrfExempt =
-      path === "/api/csp-report" ||
-      path.includes("/paymob/webhook") ||
-      path.includes("/webhooks/paymob");
-    if (!isCsrfExempt) {
-      const origin = c.req.header("Origin");
-      const referer = c.req.header("Referer");
-      const evidence = origin ?? referer;
-      if (evidence) {
-        const allowed = getAllowedOrigins();
-        // ✅ SECURITY FIX (pre-launch audit): exact-origin comparison.
-        // The previous startsWith() prefix match let a sibling domain like
-        // `https://ahmedelbaz.qzz.io.evil.com` pass the gate (the string
-        // starts with the allowlisted origin). Parse the evidence as a URL
-        // and compare origins exactly; unparseable evidence (e.g. the opaque
-        // "null" origin, explicitly NOT allowlisted anymore) is rejected.
-        const matched = allowed.some((o) => {
-          try {
-            return new URL(evidence).origin === o;
-          } catch {
-            return evidence === o;
-          }
-        });
-        if (!matched) {
-          return c.json({ error: "Cross-origin request rejected" }, 403);
-        }
-      }
-    }
-  }
-
-  const contentType = c.req.header("Content-Type") ?? "";
-  if (method === "POST" || method === "PUT" || method === "PATCH") {
-    // CSP violation reports use application/csp-report or application/reports+json
-    const isCspReport = path === "/api/csp-report";
-    const allowedContentTypes = [
-      "application/json",
-      "multipart/form-data",
-      "application/x-www-form-urlencoded",
-      "application/csp-report",
-      "application/reports+json",
-    ];
-    if (!isCspReport && !allowedContentTypes.some((t) => contentType.includes(t))) {
-      return c.json({ error: "Unsupported Content-Type" }, 415);
-    }
-  }
-
-  c.header("X-Request-ID", c.get("requestId") ?? crypto.randomUUID());
-
-  await next();
-  return; // NOSONAR — S3626: explicit return needed for noImplicitReturns TypeScript strict mode
-});
+/** POST/PUT/PATCH bodies must use an allowlisted Content-Type. */
+function isUnsupportedContentType(method: string, path: string, contentType: string): boolean {
+  if (method !== "POST" && method !== "PUT" && method !== "PATCH") return false;
+  const isCspReport = path === "/api/csp-report";
+  return !isCspReport && !ALLOWED_CONTENT_TYPES.some((t) => contentType.includes(t));
+}
 
 /** Origins allowed to send state-changing browser requests (CORS allowlist + FRONTEND_URL). */
 function getAllowedOrigins(): string[] {

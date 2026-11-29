@@ -127,7 +127,7 @@ export function useWatchTracker({
   }, [savedProgress]);
 
   // The core send function
-  const sendHeartbeat = useCallback(async () => {
+  const sendHeartbeat = useCallback(() => {
     if (!lessonIdRef.current || !mountedRef.current) return;
 
     const currentPosition = Math.floor(videoRef.current?.currentTime || 0);

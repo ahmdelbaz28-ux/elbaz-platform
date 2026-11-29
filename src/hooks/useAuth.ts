@@ -282,7 +282,7 @@ export function useAuth() {
       const doomed: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && k.startsWith("elbaz_chat_history:")) doomed.push(k);
+        if (k?.startsWith("elbaz_chat_history:")) doomed.push(k);
       }
       for (const k of doomed) localStorage.removeItem(k);
       localStorage.removeItem("elbaz_chat_history"); // pre-fix global key

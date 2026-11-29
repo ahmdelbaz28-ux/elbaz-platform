@@ -301,10 +301,14 @@ export async function releasePromoUsageForPayment(
   await dbx.delete(promoCodeUsage).where(and(eq(promoCodeUsage.paymentId, paymentId), eq(promoCodeUsage.userId, userId)));
   const counts = new Map<number, number>();
   for (const r of rows) counts.set(r.promoCodeId, (counts.get(r.promoCodeId) ?? 0) + 1);
-  for (const [promoCodeId, n] of counts) {
-    await dbx
-      .update(promoCodes)
-      .set({ usedCount: sql`GREATEST(${promoCodes.usedCount} - ${n}, 0)` })
-      .where(eq(promoCodes.id, promoCodeId));
-  }
+  // One independent quota decrement per promo code — rows are disjoint, so the
+  // updates fan out concurrently (both callers run this inside a transaction).
+  await Promise.all(
+    Array.from(counts.entries()).map(([promoCodeId, n]) =>
+      dbx
+        .update(promoCodes)
+        .set({ usedCount: sql`GREATEST(${promoCodes.usedCount} - ${n}, 0)` })
+        .where(eq(promoCodes.id, promoCodeId)),
+    ),
+  );
 }

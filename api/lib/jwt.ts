@@ -48,7 +48,7 @@ export async function createToken(payload: TokenPayload, fingerprint?: string): 
     .setSubject(`user:${payload.userId}`)
     .setExpirationTime(ACCESS_TOKEN_TTL);
   
-  return jwt.sign(getSecret());
+  return await jwt.sign(getSecret());
 }
 
 export async function verifyToken(token: string, expectedFingerprint?: string): Promise<TokenPayload | null> {
