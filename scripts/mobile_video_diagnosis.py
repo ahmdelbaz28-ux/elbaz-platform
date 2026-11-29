@@ -25,6 +25,7 @@ from _gate_unlock import unlock_subscribe_gate
 
 PROD = "https://ahmedelbaz.qzz.io"
 SLUG = "etap-complete-course"
+PLAYER_IFRAME_SEL = "[data-youtube-player] iframe"
 USER, PW = os.environ.get("PROBE_USER", ""), os.environ.get("PROBE_PASSWORD", "")  # scrubbed (audit run-3, committed-prod-probe-credentials): read from env  # committed test account (free-enroll harness)
 OUT = "/home/z/my-project/work/elbaz-platform/scripts/shots_mobile_video"
 subprocess.run(["mkdir", "-p", OUT], check=True)
@@ -125,12 +126,12 @@ with sync_playwright() as p:
 
     # ── wait for the player ──
     for _ in range(12):
-        if pg.locator("[data-youtube-player] iframe").count() >= 1:
+        if pg.locator(PLAYER_IFRAME_SEL).count() >= 1:
             break
         pg.wait_for_timeout(1000)
     g = geom(pg)
     print("GEOMETRY after player mount:", json.dumps(g, ensure_ascii=False, indent=1))
-    check("PLAYER mounted", pg.locator("[data-youtube-player] iframe").count() >= 1)
+    check("PLAYER mounted", pg.locator(PLAYER_IFRAME_SEL).count() >= 1)
     pg.screenshot(path=f"{OUT}/03_player_before_play.png")
 
     # scroll the player into full view for a clean crop check
@@ -143,7 +144,7 @@ with sync_playwright() as p:
     # ── press play INSIDE the YouTube iframe ──
     played = False
     try:
-        frame = pg.frame_locator("[data-youtube-player] iframe")
+        frame = pg.frame_locator(PLAYER_IFRAME_SEL)
         # YouTube shows a large play button before first play
         big_play = frame.locator("button[aria-label*='Play'], button[aria-label*='تشغيل'], .ytp-large-play-button")
         if big_play.count() >= 1:

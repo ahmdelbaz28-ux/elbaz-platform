@@ -4,6 +4,13 @@
 //   2. "Essential only" button (data-testid=cookie-accept-essential)
 //   3. Backdrop click + Escape key
 import { chromium } from "playwright";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+
+// S5443: write probe screenshots to a project-local directory instead of the
+// publicly writable /tmp.
+const OUT_DIR = path.join(process.cwd(), ".cache", "probe-out");
+mkdirSync(OUT_DIR, { recursive: true });
 
 const BASE = process.env.BASE_URL || "http://localhost:4173";
 const fwd = process.env.FWD_HOST ? { "X-Forwarded-Host": process.env.FWD_HOST, "X-Forwarded-Proto": "https" } : undefined;
@@ -74,7 +81,7 @@ const check = (name, pass, detail) => { console.log(`${pass ? "PASS" : "FAIL"}  
   const landed = new URL(page.url()).pathname;
   const chatOpen = (await page.locator("textarea, [role='log']").count()) > 0;
   check("After dismissal: FAB opens chat OR auth-redirects to /login (by design)", chatOpen || landed.includes("login"), `landed=${landed}`);
-  await page.screenshot({ path: "/tmp/banner-dismiss-then-chat.png" });
+  await page.screenshot({ path: path.join(OUT_DIR, "banner-dismiss-then-chat.png") });
   await ctx.close();
 }
 

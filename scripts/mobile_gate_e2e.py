@@ -33,6 +33,9 @@ COURSE_PATH = "/courses/etap-complete-course"
 OUT = "/home/z/my-project/download/mobile_e2e"
 subprocess.run(["mkdir", "-p", OUT], check=True)
 YT_ID = "dQw4w9WgXcQ"
+LESSON_TITLE_EN = "YouTube lesson"
+LESSON_TITLE_AR = "درس يوتيوب"
+GATE_SEL = "[data-testid=subscribe-gate]"
 EXPECT_GATE = os.environ.get("EXPECT_GATE", "0") == "1"
 USER_JSON = {"id": 54, "username": "mobe2e01", "name": "Mobile E2E", "role": "user", "email": None}
 
@@ -46,7 +49,7 @@ COURSE_JSON = {
     "studentCount": 120, "durationHours": 40,
     "category": {"nameEn": "Power", "nameAr": "قوى كهربية"},
     "lessons": [
-        {"id": 101, "courseId": 1, "titleAr": "درس يوتيوب", "titleEn": "YouTube lesson",
+        {"id": 101, "courseId": 1, "titleAr": LESSON_TITLE_AR, "titleEn": LESSON_TITLE_EN,
          "descriptionAr": "", "descriptionEn": "", "isFree": True, "durationMinutes": 15,
          "sortOrder": 1, "isPublished": True},
     ],
@@ -126,7 +129,7 @@ def open_course(pg):
     pg.evaluate("() => document.querySelector('[data-testid=cookie-consent-backdrop]')?.click()")
     pg.wait_for_timeout(400)
     target = None
-    for t in ("YouTube lesson", "درس يوتيوب"):
+    for t in (LESSON_TITLE_EN, LESSON_TITLE_AR):
         loc = pg.get_by_text(t, exact=False)
         if loc.count() > 0:
             target = loc.first
@@ -182,7 +185,7 @@ with sync_playwright() as p:
         check("mobile) page has NO horizontal overflow (before unlock)", m["overflow"] <= 2, f"overflow={m['overflow']}px vw={m['vw']}")
 
         # ── Subscribe gate on a fresh device (HARD: no skip button) ──
-        gate = pg.locator("[data-testid=subscribe-gate]")
+        gate = pg.locator(GATE_SEL)
         shown = gate.count() > 0 and gate.first.is_visible()
         gate_visible = shown
         if EXPECT_GATE:
@@ -221,7 +224,7 @@ with sync_playwright() as p:
             pg.evaluate("() => document.querySelector('vite-error-overlay')?.remove()")
             pg.wait_for_timeout(1_200)
             target = None
-            for t in ("YouTube lesson", "درس يوتيوب"):
+            for t in (LESSON_TITLE_EN, LESSON_TITLE_AR):
                 loc = pg.get_by_text(t, exact=False)
                 if loc.count() > 0:
                     target = loc.first
@@ -229,7 +232,7 @@ with sync_playwright() as p:
             if target:
                 target.click()
                 pg.wait_for_timeout(2_000)
-                gate_again = pg.locator("[data-testid=subscribe-gate]").count()
+                gate_again = pg.locator(GATE_SEL).count()
                 if EXPECT_GATE:
                     check("mobile) gate does NOT re-ask after reload (persisted)", gate_again == 0)
                 else:
@@ -248,7 +251,7 @@ with sync_playwright() as p:
     if not open_course(pgd):
         check("desktop) lesson row visible + clickable", False)
     else:
-        gd = pgd.locator("[data-testid=subscribe-gate]")
+        gd = pgd.locator(GATE_SEL)
         gate_d = gd.count() > 0 and gd.first.is_visible()
         if EXPECT_GATE:
             check("desktop) subscribe gate blocks playback on fresh device", gate_d)

@@ -1,11 +1,18 @@
 // Production login verification: the admin credentials must open a real session.
 import { chromium } from "playwright";
-import { readFileSync } from "fs";
+import { mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+// S5443: keep probe artifacts (screenshots, the password file) OUT of the
+// publicly writable /tmp — everything lives under a project-local directory.
+const OUT_DIR = path.join(process.cwd(), ".cache", "probe-out");
+mkdirSync(OUT_DIR, { recursive: true });
+const shot = (name) => path.join(OUT_DIR, name);
 
 const BASE = process.env.BASE_URL || "http://localhost:4173";
 const fwd = process.env.FWD_HOST ? { "X-Forwarded-Host": process.env.FWD_HOST, "X-Forwarded-Proto": "https" } : undefined;
 const USERNAME = process.env.ADMIN_USER || "admin";
-const PASSWORD = readFileSync(process.env.ADMIN_PW_FILE || "/tmp/admin_pw.txt", "utf-8").trim();
+const PASSWORD = readFileSync(process.env.ADMIN_PW_FILE || path.join(OUT_DIR, "admin_pw.txt"), "utf-8").trim();
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, extraHTTPHeaders: fwd });
@@ -31,7 +38,7 @@ try {
   const user = page.locator("input[type='text'], input:not([type='password'])").filter({ hasNot: page.locator("[type='hidden']") }).first();
   await user.fill(USERNAME);
   await page.locator("input[type='password']").first().fill(PASSWORD);
-  await page.screenshot({ path: "/tmp/login-filled.png" });
+  await page.screenshot({ path: shot("login-filled.png") });
 
   await page.getByRole("button", { name: /login|تسجيل الدخول|دخول/i }).first().click();
   await page.waitForTimeout(4000);
@@ -58,13 +65,13 @@ try {
     }));
     console.log(`      /admin → landed=${adminUrl}`);
     console.log(`      admin tabs check: ${hasTabs.every((t) => t.found) ? "PASS (all labels visible)" : JSON.stringify(hasTabs)}`);
-    await page.screenshot({ path: "/tmp/admin-dashboard.png" });
+    await page.screenshot({ path: shot("admin-dashboard.png") });
   }
-  await page.screenshot({ path: "/tmp/login-result.png" });
+  await page.screenshot({ path: shot("login-result.png") });
   process.exit(success ? 0 : 1);
 } catch (err) {
   console.error("LOGIN CHECK ERROR:", err.message);
-  await page.screenshot({ path: "/tmp/login-error.png" }).catch(() => {});
+  await page.screenshot({ path: shot("login-error.png") }).catch(() => {});
   process.exit(1);
 } finally {
   await browser.close();

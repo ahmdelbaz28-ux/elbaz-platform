@@ -37,76 +37,79 @@ function check(name, pass, detail = "") {
   if (!pass) fails += 1;
 }
 
+// Challenge bypass (same as the gate probe): re-issue every request over
+// Playwright's own TLS stack — the origin serves it cleanly.
+const interceptRoutes = async (route) => {
+  const url = new URL(route.request().url());
+  if (url.pathname === "/sw.js") {
+    await route.fulfill({ status: 404, body: "no sw in probe" });
+    return;
+  }
+  try {
+    const res = await route.fetch();
+    await route.fulfill({ response: res });
+  } catch {
+    await route.continue().catch(() => {});
+  }
+};
+
+const initCookieConsent = () => {
+  try {
+    localStorage.setItem(
+      "elbaz_cookie_consent",
+      JSON.stringify({ necessary: true, analytics: false, marketing: false }),
+    );
+  } catch {}
+};
+
+/** tRPC call from the page context (same cookies as a real user). */
+async function trpcCall(page, proc, { input = undefined, method = "POST" } = {}) {
+  const qs = input !== undefined
+    ? `?input=${encodeURIComponent(JSON.stringify({ json: input }))}`
+    : "";
+  return page.evaluate(async ({ url, method }) => {
+    const r = await fetch(url, {
+      method,
+      credentials: "include",
+      headers: method === "POST" ? { "Content-Type": "application/json" } : undefined,
+    }).catch((e) => ({ networkError: String(e) }));
+    if (r.networkError) return { status: 0, body: { networkError: r.networkError } };
+    let body = null;
+    try { body = await r.json(); } catch { body = { raw: "non-json" }; }
+    return { status: r.status, body };
+  }, { url: `/api/trpc/${proc}${qs}`, method });
+}
+
+async function trpcPostBody(page, proc, payload) {
+  return page.evaluate(async ({ url, payload }) => {
+    const r = await fetch(url, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ json: payload }),
+    }).catch((e) => ({ networkError: String(e) }));
+    if (r.networkError) return { status: 0, body: { networkError: r.networkError } };
+    let body = null;
+    try { body = await r.json(); } catch { body = { raw: "non-json" }; }
+    return { status: r.status, body };
+  }, { url: `/api/trpc/${proc}`, payload });
+}
+
 async function main() {
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await ctx.newPage();
   if (Object.keys(headers).length) await ctx.setExtraHTTPHeaders(headers);
 
-  // Challenge bypass (same as the gate probe): re-issue every request over
-  // Playwright's own TLS stack — the origin serves it cleanly.
-  await ctx.route("**/*", async (route) => {
-    const url = new URL(route.request().url());
-    if (url.pathname === "/sw.js") {
-      await route.fulfill({ status: 404, body: "no sw in probe" });
-      return;
-    }
-    try {
-      const res = await route.fetch();
-      await route.fulfill({ response: res });
-    } catch {
-      await route.continue().catch(() => {});
-    }
-  });
+  await ctx.route("**/*", interceptRoutes);
 
-  await page.addInitScript(() => {
-    try {
-      localStorage.setItem(
-        "elbaz_cookie_consent",
-        JSON.stringify({ necessary: true, analytics: false, marketing: false }),
-      );
-    } catch {}
-  });
-
-  /** tRPC call from the page context (same cookies as a real user). */
-  async function trpcCall(proc, { input = undefined, method = "POST" } = {}) {
-    const qs = input !== undefined
-      ? `?input=${encodeURIComponent(JSON.stringify({ json: input }))}`
-      : "";
-    return page.evaluate(async ({ url, method }) => {
-      const r = await fetch(url, {
-        method,
-        credentials: "include",
-        headers: method === "POST" ? { "Content-Type": "application/json" } : undefined,
-        ...(method === "POST" && url.includes("?") === false ? {} : {}),
-      }).catch((e) => ({ networkError: String(e) }));
-      if (r.networkError) return { status: 0, body: { networkError: r.networkError } };
-      let body = null;
-      try { body = await r.json(); } catch { body = { raw: "non-json" }; }
-      return { status: r.status, body };
-    }, { url: `/api/trpc/${proc}${qs}`, method });
-  }
-
-  async function trpcPostBody(proc, payload) {
-    return page.evaluate(async ({ url, payload }) => {
-      const r = await fetch(url, {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ json: payload }),
-      }).catch((e) => ({ networkError: String(e) }));
-      if (r.networkError) return { status: 0, body: { networkError: r.networkError } };
-      let body = null;
-      try { body = await r.json(); } catch { body = { raw: "non-json" }; }
-      return { status: r.status, body };
-    }, { url: `/api/trpc/${proc}`, payload });
-  }
+  await page.addInitScript(initCookieConsent);
 
   await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded", timeout: 45_000 });
   await page.waitForTimeout(1500);
 
   // ── 1. Register (auto-login sets cookies server-side) ────────────────────
-  const reg = await trpcPostBody("auth.register", {
+  const reg = await trpcPostBody(page, "auth.register", {
     username: USERNAME,
     password: PASSWORD,
     name: "Mail Probe",
@@ -117,28 +120,32 @@ async function main() {
 
   // ── 2. Session oracle: auth.me must see the fresh session (auth.me is a
   //       QUERY → tRPC requires GET; POSTing it yields 405) ─────────────────
-  const me = await trpcCall("auth.me", { method: "GET" });
+  const me = await trpcCall(page, "auth.me", { method: "GET" });
   const meUser = me?.body?.result?.data?.json;
   check("session active after register", me.status === 200 && !!meUser?.id, `status=${me.status} id=${meUser?.id ?? JSON.stringify(me.body).slice(0, 100)}`);
 
   // ── 3. Profile → sendVerificationEmail (THE reported bug) ────────────────
-  const sendVer = await trpcCall("auth.sendVerificationEmail");
+  const sendVer = await trpcCall(page, "auth.sendVerificationEmail");
   const verJson = sendVer?.body?.result?.data?.json;
-  const verFailedViaResult = verJson && verJson.success === false;
+  const verFailedViaResult = verJson?.success === false;
   const verErrorViaTrpc = sendVer?.body?.error?.json?.message;
   console.log("   sendVerificationEmail raw:", JSON.stringify(sendVer.body).slice(0, 400));
+  let verDetail;
+  if (verFailedViaResult) {
+    verDetail = `server says FAILED: "${verJson.message}"`;
+  } else if (verErrorViaTrpc) {
+    verDetail = `tRPC error: ${verErrorViaTrpc.slice(0, 120)}`;
+  } else {
+    verDetail = `status=${sendVer.status}`;
+  }
   check(
     "sendVerificationEmail reports provider-level success",
     sendVer.status === 200 && verJson?.success === true,
-    verFailedViaResult
-      ? `server says FAILED: "${verJson.message}"`
-      : verErrorViaTrpc
-        ? `tRPC error: ${verErrorViaTrpc.slice(0, 120)}`
-        : `status=${sendVer.status}`
+    verDetail
   );
 
   // ── 4. forgotPassword (2nd reported flow) ────────────────────────────────
-  const forgot = await trpcPostBody("auth.forgotPassword", { email: EMAIL });
+  const forgot = await trpcPostBody(page, "auth.forgotPassword", { email: EMAIL });
   const forgotJson = forgot?.body?.result?.data?.json;
   console.log("   forgotPassword raw:", JSON.stringify(forgot.body).slice(0, 400));
   check(
@@ -159,7 +166,7 @@ async function main() {
   }
 
   // ── 5. resetPassword endpoint sanity (invalid token must be refused) ─────
-  const bogusReset = await trpcPostBody("auth.resetPassword", {
+  const bogusReset = await trpcPostBody(page, "auth.resetPassword", {
     userId: 999999,
     token: "deadbeefdeadbeefdeadbeefdeadbeef",
     newPassword: "NewPass#2026x",
@@ -172,7 +179,7 @@ async function main() {
   );
 
   // ── 6. admin gate on the self-test (non-admin must be refused) ──────────
-  const selfTest = await trpcCall("auth.sendEmailSelfTest");
+  const selfTest = await trpcCall(page, "auth.sendEmailSelfTest");
   const selfTestErr = selfTest?.body?.error?.json?.message ?? "";
   check(
     "sendEmailSelfTest is admin-only (FORBIDDEN for regular users)",
@@ -185,7 +192,9 @@ async function main() {
   process.exit(fails === 0 ? 0 : 1);
 }
 
-main().catch((e) => {
+try {
+  await main();
+} catch (e) {
   console.error("PROBE ERROR:", e);
   process.exit(1);
-});
+}

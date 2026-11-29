@@ -52,6 +52,57 @@ def fetch_svg(spec: dict) -> str:
         return r.read().decode("utf-8")
 
 
+def _endpoint_unattached(x1, y1, x2, y2, px, py):
+    """True when an endpoint sits at this bar's edge Y but outside the span."""
+    at_edge = abs(py - y1) < 0.5 or abs(py - y2) < 0.5
+    return at_edge and not (x1 + 4 <= px <= x2 - 4)
+
+
+def _check_attachment(bars, polys, report):
+    # 1) attachment: endpoints at a bar edge Y must be inside the bar span
+    for x1, y1, x2, y2 in bars:
+        for poly in polys:
+            for px, py in (poly[0], poly[-1]):
+                if _endpoint_unattached(x1, y1, x2, y2, px, py):
+                    report["fail"].append(f"endpoint {px},{py} outside bar [{x1},{x2}] (unattached)")
+
+
+def _dots_on_edge(dots, edge):
+    return sorted(dx for dx, dy in dots if abs(dy - edge) < 0.5)
+
+
+def _check_dot_separation(bars, dots, report):
+    # 2) separation: dots on the same edge >= 20px apart
+    for x1, y1, x2, y2 in bars:
+        for edge in (y1, y2):
+            xs = _dots_on_edge(dots, edge)
+            for a, b in zip(xs, xs[1:]):
+                if b - a < 20:
+                    report["fail"].append(f"dots {a},{b} bunched ({b - a:.0f}px) on one edge")
+
+
+def _horizontal_segments(polys):
+    """(wire_index, y, x_min, x_max) for every horizontal run."""
+    hsegs = []
+    for wi, poly in enumerate(polys):
+        for (ax, ay), (bx, by) in zip(poly, poly[1:]):
+            if ay == by:
+                hsegs.append((wi, ay, min(ax, bx), max(ax, bx)))
+    return hsegs
+
+
+def _check_lanes(hsegs, report):
+    # 3) lanes: no two horizontal runs from different wires share/touch a Y
+    for i in range(len(hsegs)):
+        for j in range(i + 1, len(hsegs)):
+            wi, ay, ax1, ax2 = hsegs[i]
+            wj, by, bx1, bx2 = hsegs[j]
+            if wi == wj or abs(ay - by) >= 7:
+                continue
+            if max(ax1, bx1) - 2 <= min(ax2, bx2) + 2:
+                report["fail"].append(f"horizontal overlap wires {wi}/{wj} at y={ay}")
+
+
 def audit(svg: str) -> dict:
     polys = [
         [(float(a), float(b)) for a, b in (pt.split(",") for pt in m.group(1).split())]
@@ -61,37 +112,9 @@ def audit(svg: str) -> dict:
     dots = [(float(m.group(1)), float(m.group(2))) for m in RE_DOT.finditer(svg)]
 
     report = {"bars": len(bars), "wires": len(polys), "dots": len(dots), "fail": []}
-
-    # 1) attachment: endpoints at a bar edge Y must be inside the bar span
-    for x1, y1, x2, y2 in bars:
-        for poly in polys:
-            for px, py in (poly[0], poly[-1]):
-                if abs(py - y1) < 0.5 or abs(py - y2) < 0.5:
-                    if not (x1 + 4 <= px <= x2 - 4):
-                        report["fail"].append(f"endpoint {px},{py} outside bar [{x1},{x2}] (unattached)")
-
-    # 2) separation: dots on the same edge >= 20px apart
-    for x1, y1, x2, y2 in bars:
-        for edge in (y1, y2):
-            xs = sorted(dx for dx, dy in dots if abs(dy - edge) < 0.5)
-            for a, b in zip(xs, xs[1:]):
-                if b - a < 20:
-                    report["fail"].append(f"dots {a},{b} bunched ({b - a:.0f}px) on one edge")
-
-    # 3) lanes: no two horizontal runs from different wires share/touch a Y
-    hsegs = []
-    for wi, poly in enumerate(polys):
-        for (ax, ay), (bx, by) in zip(poly, poly[1:]):
-            if ay == by:
-                hsegs.append((wi, ay, min(ax, bx), max(ax, bx)))
-    for i in range(len(hsegs)):
-        for j in range(i + 1, len(hsegs)):
-            wi, ay, ax1, ax2 = hsegs[i]
-            wj, by, bx1, bx2 = hsegs[j]
-            if wi == wj or abs(ay - by) >= 7:
-                continue
-            if max(ax1, bx1) - 2 <= min(ax2, bx2) + 2:
-                report["fail"].append(f"horizontal overlap wires {wi}/{wj} at y={ay}")
+    _check_attachment(bars, polys, report)
+    _check_dot_separation(bars, dots, report)
+    _check_lanes(_horizontal_segments(polys), report)
 
     report["ok"] = not report["fail"]
     return report
@@ -116,8 +139,6 @@ def main():
             if rep["ok"]:
                 print("PASS — production renders the rejected scenario correctly")
                 return 0
-            if attempt >= 3 and time.time() > deadline - 300:
-                pass
         except Exception as exc:  # noqa: BLE001
             print(f"[{attempt}] endpoint error: {exc}")
         if time.time() > deadline:

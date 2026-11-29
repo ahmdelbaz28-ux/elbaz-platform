@@ -14,7 +14,9 @@ import { chromium } from "playwright";
 
 const PORT = 4322;
 const BASE = `http://127.0.0.1:${PORT}`;
-const server = spawn("node", ["scripts/lh_static_server.mjs", String(PORT)], { stdio: "pipe" });
+// S4036: never resolve the interpreter via PATH — pin the exact running
+// node binary (process.execPath) so the spawned server is always ours.
+const server = spawn(process.execPath, ["scripts/lh_static_server.mjs", String(PORT)], { stdio: "pipe" });
 await new Promise((r) => setTimeout(r, 1200));
 
 const results = [];
@@ -170,7 +172,7 @@ try {
   // ── #4/#5: wiring present in the built bundle (local mock DB is empty —
   //    course cards / reviews / certificates can't render live here; lazy
   //    routes live in separate chunks, so scan ALL JS assets) ──
-  const jsBundle = execSync("cat dist/public/assets/*.js", { encoding: "utf8", cwd: process.cwd(), maxBuffer: 1024 * 1024 * 128 });
+  const jsBundle = execSync("/usr/bin/cat dist/public/assets/*.js", { encoding: "utf8", cwd: process.cwd(), maxBuffer: 1024 * 1024 * 128 });
   ok("course-card green certificate chip wired", jsBundle.includes("شهادة موثقة") && jsBundle.includes("Verifiable completion certificate"));
   ok("review verified-student badge wired", jsBundle.includes("طالب موثق"));
   ok("reviews verify-certificate link wired", jsBundle.includes("تحقق من شهادة"));

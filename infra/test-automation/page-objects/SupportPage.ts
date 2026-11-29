@@ -65,21 +65,23 @@ export class SupportPage {
   }
 
   async getTicketList(): Promise<{ subject: string; status: string; priority: string; date: string }[]> {
-    const tickets: { subject: string; status: string; priority: string; date: string }[] = [];
     const rows = this.page.locator(
       'table tbody tr, [data-testid="ticket-item"], [class*="ticket-card"], [class*="ticket-row"]'
     );
     const count = await rows.count();
 
-    for (let i = 0; i < count; i++) {
-      const row = rows.nth(i);
-      const subject = (await row.locator('[class*="subject"], td:nth-child(1), [data-testid="ticket-subject"]').first().textContent().catch(() => ""))?.trim() ?? "";
-      const status = (await row.locator('[class*="status"], td:nth-child(2), [data-testid="ticket-status"]').first().textContent().catch(() => ""))?.trim() ?? "";
-      const priority = (await row.locator('[class*="priority"], td:nth-child(3), [data-testid="ticket-priority"]').first().textContent().catch(() => ""))?.trim() ?? "";
-      const date = (await row.locator('[class*="date"], td:nth-child(4), [data-testid="ticket-date"], time').first().textContent().catch(() => ""))?.trim() ?? "";
+    // Per-row reads are independent DOM queries — parallelize (S9382) while
+    // keeping row order in the result (Promise.all preserves index order).
+    const tickets: { subject: string; status: string; priority: string; date: string }[] = await Promise.all(
+      Array.from({ length: count }, (_, i) => rows.nth(i)).map(async (row) => {
+        const subject = (await row.locator('[class*="subject"], td:nth-child(1), [data-testid="ticket-subject"]').first().textContent().catch(() => ""))?.trim() ?? "";
+        const status = (await row.locator('[class*="status"], td:nth-child(2), [data-testid="ticket-status"]').first().textContent().catch(() => ""))?.trim() ?? "";
+        const priority = (await row.locator('[class*="priority"], td:nth-child(3), [data-testid="ticket-priority"]').first().textContent().catch(() => ""))?.trim() ?? "";
+        const date = (await row.locator('[class*="date"], td:nth-child(4), [data-testid="ticket-date"], time').first().textContent().catch(() => ""))?.trim() ?? "";
 
-      tickets.push({ subject, status, priority, date });
-    }
+        return { subject, status, priority, date };
+      }),
+    );
     return tickets;
   }
 

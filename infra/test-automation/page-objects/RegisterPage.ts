@@ -45,7 +45,6 @@ export class RegisterPage {
   }
 
   async getValidationErrors(): Promise<string[]> {
-    const errors: string[] = [];
     const errorSelectors = [
       '[role="alert"]',
       '.error-message',
@@ -58,17 +57,17 @@ export class RegisterPage {
       '.invalid-feedback',
       '[class*="f43f5e"]',
     ];
-    for (const selector of errorSelectors) {
+    // Selector probes are independent DOM reads — parallelize (S9382) while
+    // keeping the original selector-by-selector ordering of the result.
+    const perSelector = await Promise.all(errorSelectors.map(async (selector) => {
       const elements = this.page.locator(selector);
       const count = await elements.count();
-      for (let i = 0; i < count; i++) {
-        const text = await elements.nth(i).textContent();
-        if (text?.trim()) {
-          errors.push(text.trim());
-        }
-      }
-    }
-    return errors;
+      const texts = await Promise.all(
+        Array.from({ length: count }, (_, i) => elements.nth(i).textContent()),
+      );
+      return texts.filter((text) => text?.trim()).map((text) => (text as string).trim());
+    }));
+    return perSelector.flat();
   }
 
   async isVisible(): Promise<boolean> {
@@ -84,7 +83,7 @@ export class RegisterPage {
     const container = this.page.locator('#register-confirm-password').first();
     const parent = container.locator('..');
     const toggleBtn = parent.locator('button[type="button"]');
-    return toggleBtn.count().then((c) => c > 0);
+    return (await toggleBtn.count()) > 0;
   }
 
   /**

@@ -16,8 +16,7 @@ const conn = await mysql.createConnection({
   multipleStatements: true,
 });
 
-const [rows] = await conn.query("SELECT id FROM aiProviders WHERE slug='groq'");
-for (const p of rows) await conn.query("DELETE FROM aiModels WHERE providerId=?", [p.id]);
+await conn.query("DELETE FROM aiModels WHERE providerId IN (SELECT id FROM aiProviders WHERE slug='groq')");
 await conn.query("DELETE FROM aiProviders WHERE slug='groq'");
 
 const [gq] = await conn.query(

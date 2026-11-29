@@ -108,7 +108,20 @@ for (const { name, path } of pagesToTest) {
 
       if (buttonCount > 0) {
         await buttons.first().click();
-        await page.waitForTimeout(500);
+        // S2925: synchronize on the layout-shift entry stream instead of a
+        // fixed wait — resolved once no new shift entries arrive between two
+        // consecutive polls (or right away when the stream stays empty).
+        await page.waitForFunction(() => {
+          const w = window as unknown as { __lastShiftCount?: number };
+          const shiftCount = performance.getEntriesByType("layout-shift").length;
+          if (w.__lastShiftCount === undefined || shiftCount !== w.__lastShiftCount) {
+            w.__lastShiftCount = shiftCount;
+            return false;
+          }
+          return true;
+        }, undefined, { polling: 100, timeout: 5000 }).catch(() => {
+          /* shifts kept changing — proceed with whatever was recorded */
+        });
 
         const clsAfter = await page.evaluate(() => {
           const entries = performance.getEntriesByType("layout-shift");

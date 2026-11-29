@@ -35,6 +35,17 @@ def live_bundle_urls() -> list[str]:
     return sorted(set(re.findall(r"assets/[A-Za-z0-9_-]+\.js", html)))
 
 
+def scan_markers(urls) -> list[str]:
+    """Fetch up to 6 chunks and return the markers still missing from all of them."""
+    found: dict[str, bool] = {}
+    for u in urls[:6]:
+        _, body = fetch(f"{BASE}/{u}", timeout=40)
+        for m in MARKERS:
+            if m not in found and m in body:
+                found[m] = True
+    return [m for m in MARKERS if not found.get(m)]
+
+
 def main() -> int:
     budget = int(sys.argv[1]) if len(sys.argv) > 1 else 540
     start = time.time()
@@ -44,13 +55,7 @@ def main() -> int:
         urls = live_bundle_urls()
         if urls:
             # markers can live in any chunk; fetch the main ones (first 3, small)
-            found: dict[str, bool] = {}
-            for u in urls[:6]:
-                code, body = fetch(f"{BASE}/{u}", timeout=40)
-                for m in MARKERS:
-                    if m not in found and m in body:
-                        found[m] = True
-            missing = [m for m in MARKERS if not found.get(m)]
+            missing = scan_markers(urls)
             elapsed = time.time() - start
             if not missing:
                 print(f"DEPLOYED after {elapsed:.0f}s — all {len(MARKERS)} markers live")

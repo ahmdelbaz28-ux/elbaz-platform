@@ -29,9 +29,7 @@ const v9Statements = v9Sql
   .split(";")
   .map((chunk) => chunk.split("\n").filter((l) => !l.trim().startsWith("--")).join("\n").trim())
   .filter((s) => s.length > 0);
-for (const stmt of v9Statements) {
-  await conn.query(stmt);
-}
+await conn.query(v9Statements.join(";"));
 
 if (mode === "enable-charged") {
   // UPDATE only — the provider/models rows from `seed` must stay untouched.
@@ -42,10 +40,7 @@ if (mode === "enable-charged") {
 }
 
 // seed | clean: wipe any previous mock provider (models cascade via FK)
-const [providers] = await conn.query("SELECT id FROM aiProviders WHERE slug IN ('kilocode','openrouter','groq')");
-for (const p of providers) {
-  await conn.query("DELETE FROM aiModels WHERE providerId=?", [p.id]);
-}
+await conn.query("DELETE FROM aiModels WHERE providerId IN (SELECT id FROM aiProviders WHERE slug IN ('kilocode','openrouter','groq'))");
 await conn.query("DELETE FROM aiProviders WHERE slug IN ('kilocode','openrouter','groq')");
 
 if (mode === "seed-429") {

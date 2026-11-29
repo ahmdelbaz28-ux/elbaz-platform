@@ -23,6 +23,8 @@ MOBILE_UA = ("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
              "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
 DESKTOP_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+LANG_INIT_AR = "try{localStorage.setItem('language','ar');}catch(e){}"
+PROC_MY_REFERRAL = "referral.myReferral"
 
 fails = []
 def check(name, cond, detail=""):
@@ -30,23 +32,26 @@ def check(name, cond, detail=""):
     if not cond:
         fails.append(name)
 
+def _try_click_visible(pg, sel, click_timeout, settle, force=False):
+    """Click `sel` when visible; return True when the click landed."""
+    try:
+        loc = pg.locator(sel).first
+        if loc.is_visible(timeout=800):
+            loc.click(timeout=click_timeout, force=force); pg.wait_for_timeout(settle)
+            return True
+    except Exception:
+        pass
+    return False
+
 def dismiss_cookie(pg):
-    for attempt in range(4):
+    for _ in range(4):
         done = True
         for sel in ['[data-testid="cookie-accept-all"]', '[data-testid="cookie-accept-essential"]']:
-            try:
-                loc = pg.locator(sel).first
-                if loc.is_visible(timeout=800):
-                    loc.click(timeout=3000); pg.wait_for_timeout(450); done = False; break
-            except Exception:
-                continue
-        if done:
-            try:
-                bd = pg.locator('[data-testid="cookie-consent-backdrop"]')
-                if bd.is_visible(timeout=800):
-                    bd.click(timeout=3000, force=True); pg.wait_for_timeout(450); done = False
-            except Exception:
-                pass
+            if _try_click_visible(pg, sel, 3000, 450):
+                done = False
+                break
+        if done and _try_click_visible(pg, '[data-testid="cookie-consent-backdrop"]', 3000, 450, force=True):
+            done = False
         if done:
             return
 
@@ -108,7 +113,7 @@ with sync_playwright() as p:
     # ---------- L1: guest previewVideo (anonymous context) ----------
     ctxg = browser.new_context(viewport={"width": 390, "height": 844}, user_agent=MOBILE_UA,
                                service_workers="block", is_mobile=True, has_touch=True)
-    ctxg.add_init_script("try{localStorage.setItem('language','ar');}catch(e){}")
+    ctxg.add_init_script(LANG_INIT_AR)
     pgg = ctxg.new_page()
     open_page(pgg, "/courses")
     dismiss_cookie(pgg)
@@ -152,10 +157,10 @@ with sync_playwright() as p:
     # ---------- L2: register user A + referral code ----------
     ctxa = browser.new_context(viewport={"width": 1366, "height": 900}, user_agent=DESKTOP_UA,
                                service_workers="block")
-    ctxa.add_init_script("try{localStorage.setItem('language','ar');}catch(e){}")
+    ctxa.add_init_script(LANG_INIT_AR)
     pga = ctxa.new_page()
     if register(pga, A, PW):
-        ref_res = trpc_get(pga, "referral.myReferral")
+        ref_res = trpc_get(pga, PROC_MY_REFERRAL)
         ref_code = None
         try:
             j = json.loads(ref_res["body"])
@@ -188,17 +193,17 @@ with sync_playwright() as p:
         # ---------- L4: register user B via A's link ----------
         ctxb = browser.new_context(viewport={"width": 390, "height": 844}, user_agent=MOBILE_UA,
                                    service_workers="block", is_mobile=True, has_touch=True)
-        ctxb.add_init_script("try{localStorage.setItem('language','ar');}catch(e){}")
+        ctxb.add_init_script(LANG_INIT_AR)
         pgb = ctxb.new_page()
         if ref_code and register(pgb, B, PW, ref=ref_code):
-            bref = trpc_get(pgb, "referral.myReferral")
+            bref = trpc_get(pgb, PROC_MY_REFERRAL)
             has_welcome = "welcomeCoupon" in bref["body"] and bref["body"].count("code") >= 1
             # welcomeCoupon may be null if attribution raced; check via body
             check("L4a B referral overview fetched", bref["status"] == 200, f"status={bref['status']} body={bref['body'][:140]}")
             pgb.close(); ctxb.close()
 
             # A's side: invited count + reward coupon (refetch after B joined)
-            ref_res2 = trpc_get(pga, "referral.myReferral")
+            ref_res2 = trpc_get(pga, PROC_MY_REFERRAL)
             ok_a = ("rewardCoupons" in ref_res2["body"]) and ('"code"' in ref_res2["body"])
             check("L4b A earned a reward coupon", ok_a, f"body={ref_res2['body'][:200]}")
             pga.evaluate("() => location.assign('/profile')")

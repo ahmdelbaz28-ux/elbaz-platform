@@ -71,7 +71,7 @@ async function main() {
 
   const htmlToken = await page.evaluate(() => {
     const s = document.querySelector("script[src*='cache-nuke.js']");
-    return s ? (s.getAttribute("src").match(/v=([^&]+)/)?.[1] ?? null) : null;
+    return s ? (/v=([^&]+)/.exec(s.getAttribute("src"))?.[1] ?? null) : null;
   });
   const ver = await page.evaluate(async () => {
     const r = await fetch("/api/version", { credentials: "include" });
@@ -95,7 +95,7 @@ async function main() {
   check("E2. repeat navigation mounts", mounted2);
   const token2 = await page.evaluate(() => {
     const s = document.querySelector("script[src*='cache-nuke.js']");
-    return s ? (s.getAttribute("src").match(/v=([^&]+)/)?.[1] ?? null) : null;
+    return s ? (/v=([^&]+)/.exec(s.getAttribute("src"))?.[1] ?? null) : null;
   });
   check("E3. repeat navigation same latest token", token2 === liveBuildId, `token=${token2}`);
 
@@ -118,13 +118,13 @@ async function main() {
     localStorage.setItem("elbaz_build_id", oldId);
     sessionStorage.removeItem("elbaz_nuke_count");
   }, "stale-0000-fakeold");
-  const reloadResp = await page.goto(`${BASE}/courses`, { waitUntil: "load", timeout: 60000 });
+  await page.goto(`${BASE}/courses`, { waitUntil: "load", timeout: 60000 });
   const healed = await page.evaluate(async () => {
     // after cache-nuke ran, localStorage buildId must match the live one
     for (let i = 0; i < 40; i++) {
       const v = localStorage.getItem("elbaz_build_id");
       if (v && !v.startsWith("stale-")) return v;
-      await new Promise((r) => setTimeout(r, 250));
+      await new Promise((r) => setTimeout(r, 250)); // NOSONAR: intentional sequential/throttled processing
     }
     return null;
   });
@@ -162,4 +162,9 @@ async function pageInit(ctx) {
   });
 }
 
-main().catch((e) => { console.error("PROBE-CRASH", e?.message ?? e); process.exit(2); });
+try {
+  await main();
+} catch (e) {
+  console.error("PROBE-CRASH", e?.message ?? e);
+  process.exit(2);
+}

@@ -60,9 +60,9 @@ await context.route("**/*", (route) => {
   const headers = { ...route.request().headers(), ...FWD };
   void route.continue({ headers });
 });
-for (const [name, value] of Object.entries(jar)) {
-  await context.addCookies([{ name, value, url: BASE }]);
-}
+await context.addCookies(
+  Object.entries(jar).map(([name, value]) => ({ name, value, url: BASE })),
+);
 const page = await context.newPage();
 // Pre-accept the cookie banner (prod shows it after 800ms and its backdrop
 // would otherwise intercept the FAB click).

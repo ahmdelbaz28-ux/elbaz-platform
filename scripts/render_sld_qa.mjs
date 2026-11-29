@@ -92,11 +92,11 @@ const CLASSIC_SPEC = {
 };
 
 mkdirSync("../download/sld-qa", { recursive: true });
-for (const [name, spec] of [
-  ["live-motor-lighting", LIVE_SPEC],
-  ["short-bar-grow", SHORT_BAR_SPEC],
-  ["crowded-4-feeders", CROWDED_SPEC],
-  ["classic-etap-chain", CLASSIC_SPEC],
+for (const { name, spec } of [
+  { name: "live-motor-lighting", spec: LIVE_SPEC },
+  { name: "short-bar-grow", spec: SHORT_BAR_SPEC },
+  { name: "crowded-4-feeders", spec: CROWDED_SPEC },
+  { name: "classic-etap-chain", spec: CLASSIC_SPEC },
 ]) {
   const r = renderSld(spec);
   const file = `../download/sld-qa/${name}.svg`;

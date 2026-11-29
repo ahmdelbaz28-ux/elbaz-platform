@@ -44,28 +44,36 @@ def lessons_payload(order):
 
 state = {"order": [1, 2], "moves": 0, "imports": 0}
 
+def envelope_get(path, url):
+    if path == "auth.me":
+        return {"result": {"data": {"json": ADMIN_JSON}}}
+    if path.startswith("admin.listCourses"):
+        return COURSES
+    if path.startswith("course.categories"):
+        return CATS
+    if path.startswith("settings.getSection") and "subscribeGate" in url:
+        return SUB_GATE
+    if path.startswith("admin.listLessons"):
+        return lessons_payload(state["order"])
+    return None
+
+
+def envelope_post(path):
+    if path.startswith("admin.moveLesson"):
+        state["moves"] += 1
+        state["order"] = state["order"][::-1]
+        return {"result": {"data": {"json": {"success": True, "moved": True}}}}
+    if path.startswith("admin.importPlaylistVideos"):
+        state["imports"] += 1
+        return {"result": {"data": {"json": {"created": 3, "skipped": 2, "total": 5, "verified": True, "titles": []}}}}
+    return None
+
+
 def envelope(method, path, url):
     if method == "GET":
-        if path == "auth.me":
-            return {"result": {"data": {"json": ADMIN_JSON}}}
-        if path.startswith("admin.listCourses"):
-            return COURSES
-        if path.startswith("course.categories"):
-            return CATS
-        if path.startswith("settings.getSection") and "subscribeGate" in url:
-            return SUB_GATE
-        if path.startswith("admin.listLessons"):
-            return lessons_payload(state["order"])
-        return None
+        return envelope_get(path, url)
     if method == "POST":
-        if path.startswith("admin.moveLesson"):
-            state["moves"] += 1
-            state["order"] = state["order"][::-1]
-            return {"result": {"data": {"json": {"success": True, "moved": True}}}}
-        if path.startswith("admin.importPlaylistVideos"):
-            state["imports"] += 1
-            return {"result": {"data": {"json": {"created": 3, "skipped": 2, "total": 5, "verified": True, "titles": []}}}}
-        return None
+        return envelope_post(path)
     return None
 
 fails, notes = [], []

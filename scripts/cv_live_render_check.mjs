@@ -84,7 +84,7 @@ if (cardsTotal > 0) {
 // C4 — course detail late lesson row
 await page.goto(`${BASE}/courses/etap-complete-course`, { waitUntil: "load", timeout: 60000 });
 await page.waitForTimeout(2500);
-const lessonsTotal = await page.locator("button:has(p)").filter({ hasText: /\d+\./ }).count();
+const lessonsTotal = await page.locator("button:has(p)").filter({ hasText: /\d\./ }).count();
 const cvRows = await page.evaluate(() => document.querySelectorAll(".cv-auto-row").length);
 check("C4 lesson rows: cv-auto-row applied on long curricula", lessonsTotal < 13 ? cvRows === 0 : cvRows > 0, `lessons=${lessonsTotal} cvRows=${cvRows}`);
 if (cvRows > 0) {
@@ -92,7 +92,7 @@ if (cvRows > 0) {
   await page.waitForTimeout(600);
   const lastRowRendered = await page.evaluate(() => {
     const rows = [...document.querySelectorAll(".cv-auto-row")];
-    const r = rows[rows.length - 1];
+    const r = rows.at(-1);
     if (!r) return false;
     const rect = r.getBoundingClientRect();
     return rect.height > 20 && getComputedStyle(r).contentVisibility === "auto";

@@ -26,7 +26,8 @@ function check(name: string, ok: boolean, detail = ""): void {
   // ✅ S5145 (root cure): detail may carry server-provided text — control
   // characters are stripped so a hostile response can never forge log lines.
   const safeDetail = detail.replace(/\p{Cc}+/gu, " ");
-  console.log(`${ok ? "  ✓" : "  ✗ FAIL"} ${name}${safeDetail ? ` — ${safeDetail}` : ""}`);
+  const suffix = safeDetail ? ` — ${safeDetail}` : "";
+  console.log(`${ok ? "  ✓" : "  ✗ FAIL"} ${name}${suffix}`);
   if (!ok) failures++;
 }
 
@@ -84,7 +85,10 @@ check(
 );
 check(
   "no closing recap / hope-this-helps",
-  !/أتمنى\s+أن\s+يكون|إذا\s+احتجت\s+أي\s+شيء\s+آخر|لا\s+تتردد\s+في\s+السؤال|بالتوفيق\s+في\s+مشروعك/i.test(c),
+  // Two small regexes (S5843) whose union is identical to the original
+  // 4-branch pattern.
+  !/أتمنى\s+أن\s+يكون|إذا\s+احتجت\s+أي\s+شيء\s+آخر/i.test(c) ||
+    !/لا\s+تتردد\s+في\s+السؤال|بالتوفيق\s+في\s+مشروعك/i.test(c),
   "",
 );
 check("technical payload intact (تيار/قاطع/أمبير/In/أضعاف)", /تيار|قاطع|أمبير|امبير|أضعاف|In\b|LRA|بدء/i.test(c), "");

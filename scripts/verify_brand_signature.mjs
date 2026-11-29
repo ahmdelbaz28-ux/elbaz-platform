@@ -6,11 +6,21 @@
 //   4. Course card carries .brand-signature-card
 //   5. No console errors / page errors
 import { spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
 import { chromium } from "playwright";
+import path from "node:path";
+
+// S5443: write probe screenshots to a project-local directory instead of the
+// publicly writable /tmp.
+const OUT_DIR = path.join(process.cwd(), ".cache", "probe-out");
+mkdirSync(OUT_DIR, { recursive: true });
+const shot = (name) => path.join(OUT_DIR, name);
 
 const PORT = 4321;
 const BASE = `http://127.0.0.1:${PORT}`;
-const server = spawn("node", ["scripts/lh_static_server.mjs", String(PORT)], { stdio: "pipe" });
+// S4036: never resolve the interpreter via PATH — pin the exact running
+// node binary (process.execPath) so the spawned server is always ours.
+const server = spawn(process.execPath, ["scripts/lh_static_server.mjs", String(PORT)], { stdio: "pipe" });
 await new Promise((r) => setTimeout(r, 1200));
 
 const results = [];
@@ -84,7 +94,7 @@ try {
   ok("signature progress bar mounted", barInfo?.exists === true && barInfo?.position === "fixed", JSON.stringify(barInfo?.height));
   ok("progress bar carries signature gradient", (barInfo?.gradient || "").includes("rgb(249, 115, 22)"), barInfo?.gradient?.slice(0, 90));
 
-  await page.screenshot({ path: "/tmp/verify-home-top.png" });
+  await page.screenshot({ path: shot("verify-home-top.png") });
 
   // ── Scroll to bottom → bar fills ──
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
@@ -95,7 +105,7 @@ try {
   });
   const filled = transformAfter && transformAfter !== "none" && transformAfter.includes("matrix") && !/matrix\(1?,?\s*0+,/.test(transformAfter.replace(/^matrix\(/, "matrix("));
   ok("progress bar fills after full scroll", filled === true, `transform=${transformAfter}`);
-  await page.screenshot({ path: "/tmp/verify-home-bottom.png" });
+  await page.screenshot({ path: shot("verify-home-bottom.png") });
 
   // ── Course card signature class ──
   // The mocked API returns an empty catalog locally, so CourseCard may not
@@ -134,7 +144,7 @@ try {
   for (let i = 0; i < 5 && !settled; i++) {
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await page.waitForTimeout(400);
-    await page.screenshot({ path: "/tmp/verify-home-mid.png", animations: "disabled" });
+    await page.screenshot({ path: shot("verify-home-mid.png"), animations: "disabled" });
     settled = await page.evaluate(() => {
       const nav = document.querySelector("nav, header");
       if (!nav) return true;

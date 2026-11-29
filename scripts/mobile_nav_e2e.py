@@ -35,6 +35,11 @@ ADMIN_PW = open("/home/z/my-project/.admin_pw").read().strip()
 UA = ("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
 VP = {"width": 390, "height": 844}
+NAV_DRAWER_SEL = 'aside[aria-label="قائمة التنقل"]'
+ARTICLES_LINK_TEXT = "المقالات"
+ARTICLES_PATH = "/articles"
+WHATSAPP_FAB_SEL = "button.whatsapp-fab"
+CHATBOT_FAB_SEL = "button.chatbot-fab"
 
 fails = []
 def check(name, cond, detail=""):
@@ -83,7 +88,7 @@ with sync_playwright() as p:
     dismiss_cookie(pg)
     burger.first.click()
     pg.wait_for_timeout(1100)
-    panel = pg.locator('aside[aria-label="قائمة التنقل"]')
+    panel = pg.locator(NAV_DRAWER_SEL)
     check("M1a drawer panel opens", panel.count() == 1 and panel.is_visible(), f"count={panel.count()}")
     if panel.count() == 1:
         bb = panel.bounding_box()
@@ -91,14 +96,14 @@ with sync_playwright() as p:
               bb and bb["width"] < 340 and bb["width"] > 240 and bb["x"] >= 0,
               f"box={bb}")
         pg.screenshot(path=f"{OUT}/M1_drawer_open.png")
-        art_link = panel.locator("a", has_text="المقالات")
+        art_link = panel.locator("a", has_text=ARTICLES_LINK_TEXT)
         check("M1c drawer has Articles link", art_link.count() == 1, f"count={art_link.count()}")
         art_link.first.click()
         pg.wait_for_timeout(1500)
-        on_articles = "/articles" in pg.url and "/articles/" not in pg.url
+        on_articles = ARTICLES_PATH in pg.url and "/articles/" not in pg.url
         check("M1d NAVIGATION WORKS -> /articles", on_articles, f"url={pg.url}")
-        gone = pg.locator('aside[aria-label="قائمة التنقل"]').count() == 0
-        check("M1e drawer closed after navigation", gone, f"panels={pg.locator('aside[aria-label=\"قائمة التنقل\"]').count()}")
+        gone = pg.locator(NAV_DRAWER_SEL).count() == 0
+        check("M1e drawer closed after navigation", gone, f"panels={pg.locator(NAV_DRAWER_SEL).count()}")
 
     # ---------- N: bottom bar removed + drag-to-close (site drawer) ----------
     bottom = pg.locator('nav[aria-label="التنقل السفلي"]')
@@ -106,7 +111,7 @@ with sync_playwright() as p:
     dismiss_cookie(pg)
     burger.first.click()
     pg.wait_for_timeout(1100)
-    panel_bb = pg.locator('aside[aria-label="قائمة التنقل"]').bounding_box()
+    panel_bb = pg.locator(NAV_DRAWER_SEL).bounding_box()
     if panel_bb:
         cx, cy = panel_bb["x"] + panel_bb["width"] / 2, 420
         pg.mouse.move(cx, cy)
@@ -114,9 +119,9 @@ with sync_playwright() as p:
         pg.mouse.move(cx + 150, cy, steps=10)
         pg.mouse.up()
         pg.wait_for_timeout(1200)
-        closed = pg.locator('aside[aria-label="قائمة التنقل"]').count() == 0
-        stayed = "/articles" in pg.url and "/articles/" not in pg.url
-        check("N2 site drawer SWIPE-to-close works", closed, f"panels={pg.locator('aside[aria-label=\"قائمة التنقل\"]').count()}")
+        closed = pg.locator(NAV_DRAWER_SEL).count() == 0
+        stayed = ARTICLES_PATH in pg.url and "/articles/" not in pg.url
+        check("N2 site drawer SWIPE-to-close works", closed, f"panels={pg.locator(NAV_DRAWER_SEL).count()}")
         check("N3 drag guard: no accidental navigation", stayed, f"url={pg.url}")
         pg.screenshot(path=f"{OUT}/N1_no_bottom_bar.png")
     else:
@@ -149,7 +154,7 @@ with sync_playwright() as p:
     dr_l = logo_state('aside[aria-label="قائمة التنقل"] img')
     check("L3a drawer logo = circular asset, square+round", round_ok(dr_l), f"{dr_l}")
     pg.screenshot(path=f"{OUT}/L1_drawer_circle_logo.png")
-    drawer_link = pg.locator('aside[aria-label="قائمة التنقل"] a', has_text="المقالات")
+    drawer_link = pg.locator('aside[aria-label="قائمة التنقل"] a', has_text=ARTICLES_LINK_TEXT)
     if drawer_link.count():
         drawer_link.first.click()
         pg.wait_for_timeout(1200)
@@ -181,11 +186,11 @@ with sync_playwright() as p:
     boot_resp = pg.reload(wait_until="domcontentloaded")
     boot_html = boot_resp.text()
     pg.wait_for_timeout(1200)
-    early = pg.locator("button.whatsapp-fab").count()
+    early = pg.locator(WHATSAPP_FAB_SEL).count()
     check("F8a WhatsApp FAB hidden during first 3s", early == 0, f"count={early}")
-    pg.wait_for_selector("button.whatsapp-fab", timeout=8000)
+    pg.wait_for_selector(WHATSAPP_FAB_SEL, timeout=8000)
     check("F8b WhatsApp FAB glides in after ~3s",
-          pg.locator("button.whatsapp-fab").count() == 1)
+          pg.locator(WHATSAPP_FAB_SEL).count() == 1)
     splash_gone = pg.evaluate("() => document.getElementById('boot-splash') === null")
     check("F8c boot splash removed after React mounts", splash_gone)
     pg.wait_for_timeout(900)  # let the 0.7s entrance animation settle
@@ -194,7 +199,7 @@ with sync_playwright() as p:
         loc = pg.locator(sel).first
         return loc.bounding_box() if loc.count() else None
 
-    wa = bbox("button.whatsapp-fab")
+    wa = bbox(WHATSAPP_FAB_SEL)
     check("F1a WhatsApp FAB exists", wa is not None, f"box={wa}")
     if wa:
         check("F1b WhatsApp FAB 40px on mobile",
@@ -203,7 +208,7 @@ with sync_playwright() as p:
         gap_wa = VP["height"] - (wa["y"] + wa["height"])
         check("F1c WhatsApp hugs bottom edge (<=18px)", gap_wa <= 18, f"bottom_gap={gap_wa}")
 
-    chat = bbox("button.chatbot-fab")
+    chat = bbox(CHATBOT_FAB_SEL)
     check("F2a chatbot FAB exists", chat is not None, f"box={chat}")
     if chat and wa:
         check("F2b chatbot FAB 40px", abs(chat["width"] - 40) <= 2, f"w={chat['width']}")
@@ -226,18 +231,18 @@ with sync_playwright() as p:
     pg.screenshot(path=f"{OUT}/F1_fab_stack_bottom.png")
 
     # F4: WhatsApp tooltip toggle
-    pg.locator("button.whatsapp-fab").first.click()
+    pg.locator(WHATSAPP_FAB_SEL).first.click()
     pg.wait_for_timeout(700)
     tip = pg.locator("#whatsapp-tooltip")
     tip_ok = tip.count() == 1 and tip.evaluate("el => getComputedStyle(el).opacity") == "1" \
         and "مساعدة" in tip.inner_text()
     check("F4a WhatsApp tooltip opens above button", tip_ok, f"count={tip.count()}")
     pg.screenshot(path=f"{OUT}/F2_whatsapp_tooltip.png")
-    pg.locator("button.whatsapp-fab").first.click()
+    pg.locator(WHATSAPP_FAB_SEL).first.click()
     pg.wait_for_timeout(500)
 
     # F5 (guest): chat FAB is auth-gated by design — click -> toast + /login
-    pg.locator("button.chatbot-fab").first.click()
+    pg.locator(CHATBOT_FAB_SEL).first.click()
     pg.wait_for_timeout(1800)
     check("F5a chat GATED for guests -> redirect to /login", "/login" in pg.url, f"url={pg.url}")
 
@@ -353,7 +358,7 @@ with sync_playwright() as p:
           sb_bb2 and abs(sb_bb2["x"]) < 4 and sb_bb2["width"] < 300,
           f"box={sb_bb2}")
     pg.screenshot(path=f"{OUT}/M4_admin_drawer_open.png")
-    item = sb.locator("button", has_text="المقالات")
+    item = sb.locator("button", has_text=ARTICLES_LINK_TEXT)
     check("M4b articles item in drawer", item.count() >= 1, f"count={item.count()}")
     if item.count() >= 1:
         item.first.click()
@@ -396,8 +401,8 @@ with sync_playwright() as p:
         check("M6 admin drawer SWIPE-to-close works", False, f"drawer did not open: {sb_bb6}")
 
     # ---------- F7: chat opens for AUTHENTICATED user (admin, regular page) ----------
-    open_page(pg, "/articles")
-    pg.locator("button.chatbot-fab").first.click()
+    open_page(pg, ARTICLES_PATH)
+    pg.locator(CHATBOT_FAB_SEL).first.click()
     pg.wait_for_timeout(1600)
     win = pg.locator(".chatbot-window")
     win_open = win.count() == 1 and win.is_visible()
@@ -420,7 +425,7 @@ with sync_playwright() as p:
         if close_btn.count():
             close_btn.first.click()
             pg.wait_for_timeout(900)
-        check("F7c chat closes -> FAB returns", pg.locator("button.chatbot-fab").count() == 1)
+        check("F7c chat closes -> FAB returns", pg.locator(CHATBOT_FAB_SEL).count() == 1)
 
     # ---------- D: desktop logo proportions (Task 19) ----------
     dctx = browser.new_context(viewport={"width": 1366, "height": 900}, service_workers="block")

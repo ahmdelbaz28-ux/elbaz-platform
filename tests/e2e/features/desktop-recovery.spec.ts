@@ -115,6 +115,29 @@ async function loadCount(page: Page): Promise<number> {
   );
 }
 
+/**
+ * S2925 helper — replaces a fixed "grace period" sleep with an observable
+ * synchronization: resolved once the document-load counter has stayed
+ * unchanged for `windowMs` (polled every 250ms in the page). A reload during
+ * the window restarts the observation, so the "no reload loop" assertions
+ * that follow stay honest.
+ */
+async function waitForLoadStability(page: Page, windowMs: number): Promise<void> {
+  await page.waitForFunction(
+    (win) => {
+      const w = window as unknown as { __loadsValue?: string; __loadsStableSince?: number };
+      const current = sessionStorage.getItem("__e2e_doc_loads") || "0";
+      if (w.__loadsValue !== current) {
+        w.__loadsValue = current;
+        w.__loadsStableSince = Date.now();
+      }
+      return Date.now() - (w.__loadsStableSince ?? Date.now()) >= win;
+    },
+    windowMs,
+    { polling: 250, timeout: Math.max(windowMs * 4, 10_000) },
+  );
+}
+
 async function waitForShellBoot(page: Page): Promise<void> {
   await page.waitForFunction(() => {
     const root = document.getElementById("root");
@@ -175,7 +198,7 @@ test("persistently stale shell: cap stops the loop and the guidance banner rende
   expect(tracker.docs()).toBeLessThanOrEqual(3);
   const loads = await loadCount(page);
   expect(loads).toBeLessThanOrEqual(3);
-  await page.waitForTimeout(3000);
+  await waitForLoadStability(page, 3_000);
   expect(await loadCount(page)).toBe(loads); // nothing reloads anymore — loop impossible
 });
 
@@ -198,7 +221,7 @@ test("edge challenge on tRPC (403 + cf-mitigated): one recovery navigation, then
     .toBeGreaterThanOrEqual(2);
   // Second load: challenge persists → banner, and NO further reloads.
   await expect(page.locator(BANNER)).toBeVisible({ timeout: 20_000 });
-  await page.waitForTimeout(2500);
+  await waitForLoadStability(page, 2_500);
   expect(await loadCount(page)).toBeLessThanOrEqual(2);
   expect(tracker.docs()).toBeLessThanOrEqual(2);
   // The app shell itself is healthy — React mounted (only the data layer was
@@ -220,7 +243,7 @@ test("legit JSON 403 (API-level rejection) never triggers recovery", async ({ pa
 
   await page.goto("/");
   await waitForShellBoot(page);
-  await page.waitForTimeout(2000);
+  await waitForLoadStability(page, 2_000);
   await expect(page.locator(BANNER)).toHaveCount(0);
   expect(await loadCount(page)).toBe(1); // no reload at all
 });

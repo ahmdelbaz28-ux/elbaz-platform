@@ -24,7 +24,8 @@ const HOSTNAME = new URL(BASE).hostname;
 
 let failures = 0;
 function check(name, ok, detail = "") {
-  console.log(`${ok ? "  ✓" : "  ✗ FAIL"} ${name}${detail ? ` — ${detail}` : ""}`);
+  const suffix = detail ? ` — ${detail}` : "";
+  console.log(`${ok ? "  ✓" : "  ✗ FAIL"} ${name}${suffix}`);
   if (!ok) failures++;
 }
 
@@ -36,7 +37,7 @@ async function trpcCall(proc, input, jar, kind = "mut") {
       : `${BASE}/api/trpc/${proc}?batch=1&input=${encodeURIComponent(JSON.stringify({ "0": { json: input } }))}`;
   const res = await fetch(url, {
     method: kind === "mut" ? "POST" : "GET",
-    headers: { "Content-Type": "application/json", ...(FWD || {}), ...(jar.length ? { Cookie: jar.join("; ") } : {}) },
+    headers: { "Content-Type": "application/json", ...FWD, ...(jar.length ? { Cookie: jar.join("; ") } : {}) },
     ...(kind === "mut" ? { body: JSON.stringify({ "0": { json: input } }) } : {}),
   });
   for (const sc of res.headers.getSetCookie?.() ?? []) {

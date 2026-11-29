@@ -17,8 +17,9 @@ test.describe.configure({ mode: "serial" });
 async function gotoHome(page: Page): Promise<void> {
   await page.goto("/");
   await page.waitForSelector("#main-content");
-  // Banner entrance is deliberately delayed 800ms for a smooth fade-in.
-  await page.waitForTimeout(1100);
+  // S2925: sync on the banner entrance itself (deliberately delayed ~800ms
+  // for a smooth fade-in) instead of a fixed sleep.
+  await page.waitForSelector("[data-testid='cookie-consent-banner']", { timeout: 3000 });
 }
 
 test("fresh visitor sees the banner; Accept all dismisses and stores full consent", async ({ page }) => {
@@ -64,6 +65,13 @@ test("consent persists: the banner never reappears on the next navigation", asyn
   await expect(page.getByTestId("cookie-consent-banner")).toHaveCount(0);
   await page.goto("/courses");
   await page.waitForSelector("#main-content");
-  await page.waitForTimeout(1100);
+  // S2925: absence can only be proven after the ~800ms entrance delay has
+  // elapsed — express that window as a page-side deadline condition instead
+  // of a blind sleep, then assert the banner never appeared.
+  await page.waitForFunction(
+    (deadline) => Date.now() >= deadline,
+    Date.now() + 1100,
+    { polling: 250, timeout: 10_000 },
+  );
   await expect(page.getByTestId("cookie-consent-banner")).toHaveCount(0);
 });

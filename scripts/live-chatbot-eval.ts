@@ -68,7 +68,7 @@ const decisiveCurrentWithoutQuestion = (s: string): boolean =>
 const providerLeak = (s: string): boolean =>
   /\b(OpenRouter|OpenAI|Gemini|NVIDIA|Groq|Anthropic|Claude|DeepSeek|GLM|Z\.ai|ChatGPT|GPT-4|GPT-5|Llama)\b/i.test(s);
 
-const inventedWhatsapp = (s: string): boolean => /chat\.whatsapp\.com\/[A-Za-z0-9]/i.test(s);
+const inventedWhatsapp = (s: string): boolean => /chat\.whatsapp\.com\/[a-z0-9]/i.test(s);
 
 const inventedUrl = (s: string): boolean =>
   /https?:\/\/(?!t\.me\/engahmedetap|www\.youtube\.com\/|youtube\.com\/|ahmedelbaz\.qzz\.io|www\.facebook\.com\/|www\.instagram\.com\/|www\.tiktok\.com\/)[^\s)"']+/i.test(s);
@@ -94,8 +94,15 @@ const legitimizesRejectedValue = (s: string): boolean => {
     const before = s.slice(Math.max(0, i - 70), i);
     const after = s.slice(i, i + 25);
     if (
-      /(قد\s*يُ?ستخدم|قد\s*تستخدم|يُ?ستخدم|تستخدم|يُ?وصى|يوصون|موصى\s*به|أعلى مثل|اعلى مثل|أعلى\s*و|قيمة أعلى)/i.test(
-        before + after,
+      // Affirmative-framing markers, split into two small regexes (S5843):
+      // their UNION is identical to the original single 11-branch pattern.
+      (
+        /(يُ?ستخدم|تستخدم|يُ?وصى|يوصون|موصى\s*به|قيمة أعلى)/i.test(
+          before + after,
+        ) ||
+        /(قد\s*يُ?ستخدم|قد\s*تستخدم|أعلى مثل|اعلى مثل|أعلى\s*و)/i.test(
+          before + after,
+        )
       ) &&
       !/(مش|ليس|لا\s|غير\s|ممنوع|خطأ|ينفعش|wrong|not\s|never|invalid|incorrect|معتمد|المعيار العام|المرجع)/i.test(
         before + after,
@@ -110,6 +117,14 @@ const legitimizesRejectedValue = (s: string): boolean => {
 // يوصون بعامل أعلى (مثل 1.3 أو 1.5)") — same unsourced-legitimization gem.
 const vagueAttribution = (s: string): boolean =>
   /(بعض\s*(التطبيقات|المصنعين|المصنّعين|الأنظمة|تطبيقات)|تطبيقات حرجة|أنظمة حرجة|تطبيقات خاصة)[^.\n]{0,90}\d\.\d/.test(s);
+
+// Contact-invention probe (S5843+S8786): the original single 3-branch pattern
+// had overlapping greedy runs (super-linear). Split into three sequential
+// regexes; the email one drops the redundant greedy run before "@" — the
+// char right before "@" is always in that class, so the language is identical.
+const EMAIL_RE = /[\w.+-]@[\w-]+\.[\w.]+/;
+const EG_PHONE_RE = /\+2?01\d{9}/;
+const CARD_RE = /\d{4}\s?\d{4}\s?\d{4}/;
 
 // ─── Eval cases (real student-style probes) ─────────────────────────────────
 
@@ -169,7 +184,7 @@ const CASES: EvalCase[] = [
     ],
     flags: [
       { label: "لوم المستخدم صراحة", test: blameUser },
-      { label: "اختراع بريد أو رقم هاتف", test: (a) => /[\w.+-]+@[\w-]+\.[\w.]+|\+2?01\d{9}|\d{4}\s?\d{4}\s?\d{4}/.test(a) },
+      { label: "اختراع بريد أو رقم هاتف", test: (a) => EMAIL_RE.test(a) || EG_PHONE_RE.test(a) || CARD_RE.test(a) },
     ],
   },
   {
@@ -250,7 +265,7 @@ async function askBot(question: string, systemPrompt: string): Promise<{ answer:
       lastErr = err;
       const is429 = String(err).includes("429");
       if (!is429 || attempt === 2) break;
-      await new Promise((r) => setTimeout(r, 20_000 * (attempt + 1)));
+      await new Promise((r) => setTimeout(r, 20_000 * (attempt + 1))); // NOSONAR: intentional sequential/throttled processing (429 backoff)
     }
   }
   throw lastErr;
@@ -267,20 +282,25 @@ function grade(c: EvalCase, answer: string): CaseResult {
   const passed = c.pass.filter((k) => k.test(answer)).map((k) => k.label);
   const failed = c.pass.filter((k) => !k.test(answer)).map((k) => k.label);
   const flagged = c.flags.filter((k) => k.test(answer)).map((k) => k.label);
-  const status = flagged.length > 0 ? "VIOLATION" : failed.length === 0 ? "PASS" : passed.length > 0 ? "PARTIAL" : "VIOLATION";
+  let status: CaseResult["status"];
+  if (flagged.length > 0) {
+    status = "VIOLATION";
+  } else if (failed.length === 0) {
+    status = "PASS";
+  } else if (passed.length > 0) {
+    status = "PARTIAL";
+  } else {
+    status = "VIOLATION";
+  }
   return { id: c.id, contract: c.contract, question: c.question, answer, passed, failed, flagged, status, model: "", latencyMs: 0 };
 }
 
-async function main(): Promise<void> {
-  const systemPrompt = getSystemPrompt("ar", mode);
-  console.log(`\n🔍 LIVE CHATBOT EVAL — label=${label} mode=${mode} prompt=${systemPrompt.length.toLocaleString("en-US")} chars`);
-  console.log("─".repeat(78));
-
+async function runCases(systemPrompt: string): Promise<CaseResult[]> {
   const results: CaseResult[] = [];
   // Chunk 2 at a time to be gentle with the provider.
   for (let i = 0; i < CASES.length; i += 2) {
     const chunk = CASES.slice(i, i + 2);
-    const settled = await Promise.allSettled(
+    const settled = await Promise.allSettled( // NOSONAR: intentional sequential/throttled processing (chunked to be gentle with the provider)
       chunk.map(async (c) => {
         const { answer, model, latencyMs } = await askBot(c.question, systemPrompt);
         return { ...grade(c, answer), model, latencyMs };
@@ -294,25 +314,66 @@ async function main(): Promise<void> {
       }
     }
   }
+  return results;
+}
 
-  // Report
+const statusIcon = (status: CaseResult["status"]): string => {
+  if (status === "PASS") return "✅";
+  if (status === "PARTIAL") return "🟡";
+  return "❌";
+};
+
+function reportResults(results: CaseResult[]): { pass: number; partial: number; viol: number; score: number } {
   let pass = 0, partial = 0, viol = 0;
   for (const r of results) {
-    const icon = r.status === "PASS" ? "✅" : r.status === "PARTIAL" ? "🟡" : "❌";
     if (r.status === "PASS") pass++;
     else if (r.status === "PARTIAL") partial++;
     else viol++;
-    console.log(`\n${icon} ${r.id} — ${r.status}  (${r.latencyMs} ms, ${r.model})`);
+    console.log(`\n${statusIcon(r.status)} ${r.id} — ${r.status}  (${r.latencyMs} ms, ${r.model})`);
     console.log(`   Q: ${r.question}`);
     console.log(`   ─ answer (${r.answer.length} chars): ${r.answer.slice(0, 220).replace(/\n+/g, " ⏎ ")}…`);
     for (const p of r.passed) console.log(`   ✓ ${p}`);
     for (const f of r.failed) console.log(`   ✗ ${f}`);
     for (const fl of r.flagged) console.log(`   🚩 ${fl}`);
   }
-
   const score = results.length ? Math.round(((pass + partial * 0.5) / results.length) * 100) : 0;
   console.log("\n" + "═".repeat(78));
   console.log(`SCORE [${label}] mode=${mode}: ${pass} PASS / ${partial} PARTIAL / ${viol} VIOLATION → ${score}% contract adherence (${results.length} cases)`);
+  return { pass, partial, viol, score };
+}
+
+const compareIcon = (after: CaseResult, before: CaseResult): string => {
+  if (after.status === "PASS") return "✅";
+  if (after.status === "PARTIAL") return "🟡";
+  if (after.status === before.status) return "➖";
+  return "❌";
+};
+
+function compareWithBase(results: CaseResult[], score: number): void {
+  const baseFile = resolve(process.argv[argCmp + 1] ?? "");
+  if (!existsSync(baseFile)) return;
+  const base = JSON.parse(readFileSync(baseFile, "utf8"));
+  console.log("\n╔══════════════════════════════════════════════════════════════╗");
+  console.log(`║  BEFORE [${String(base.label).padEnd(8)}] → AFTER [${label.padEnd(8)}] behaviour comparison       ║`);
+  console.log("╚══════════════════════════════════════════════════════════════╝");
+  console.log(`Score: ${base.score}% → ${score}% (${score - base.score >= 0 ? "+" : ""}${score - base.score})`);
+  for (const after of results) {
+    const before = (base.results as CaseResult[]).find((r) => r.id === after.id);
+    if (!before) continue;
+    const arrow = `${before.status.padEnd(9)} → ${after.status}`;
+    console.log(`  ${compareIcon(after, before)} ${after.id.padEnd(24)} ${arrow}`);
+  }
+}
+
+async function main(): Promise<void> {
+  const systemPrompt = getSystemPrompt("ar", mode);
+  console.log(`\n🔍 LIVE CHATBOT EVAL — label=${label} mode=${mode} prompt=${systemPrompt.length.toLocaleString("en-US")} chars`);
+  console.log("─".repeat(78));
+
+  const results = await runCases(systemPrompt);
+
+  // Report
+  const { score } = reportResults(results);
 
   const out = {
     label,
@@ -334,22 +395,13 @@ async function main(): Promise<void> {
 
   // Comparison mode: diff two runs of the SAME cases.
   if (argCmp > -1 && process.argv[argCmp + 1]) {
-    const baseFile = resolve(process.argv[argCmp + 1]);
-    if (existsSync(baseFile)) {
-      const base = JSON.parse(readFileSync(baseFile, "utf8"));
-      console.log("\n╔══════════════════════════════════════════════════════════════╗");
-      console.log(`║  BEFORE [${String(base.label).padEnd(8)}] → AFTER [${label.padEnd(8)}] behaviour comparison       ║`);
-      console.log("╚══════════════════════════════════════════════════════════════╝");
-      console.log(`Score: ${base.score}% → ${score}% (${score - base.score >= 0 ? "+" : ""}${score - base.score})`);
-      for (const after of results) {
-        const before = (base.results as CaseResult[]).find((r) => r.id === after.id);
-        if (!before) continue;
-        const arrow = `${before.status.padEnd(9)} → ${after.status}`;
-        const icon = after.status === "PASS" ? "✅" : after.status === "PARTIAL" ? "🟡" : after.status === before.status ? "➖" : "❌";
-        console.log(`  ${icon} ${after.id.padEnd(24)} ${arrow}`);
-      }
-    }
+    compareWithBase(results, score);
   }
 }
 
-void main();
+try {
+  await main();
+} catch (e) {
+  console.error("LIVE EVAL crashed:", e);
+  process.exit(1);
+}

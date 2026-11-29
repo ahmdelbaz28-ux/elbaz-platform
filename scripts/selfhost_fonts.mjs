@@ -42,15 +42,15 @@ await mkdir(path.resolve("public/fonts"), { recursive: true });
 const out = [];
 let i = 0;
 for (const b of kept) {
-  const urlMatch = b.face.match(/url\((https:[^)]+\.woff2)\)/);
+  const urlMatch = /url\((https:[^)]+\.woff2)\)/.exec(b.face);
   if (!urlMatch) continue;
-  const famMatch = b.face.match(/font-family:\s*'([^']+)'/);
-  const weightMatch = b.face.match(/font-weight:\s*(\d+)/);
+  const famMatch = /font-family:\s*'([^']+)'/.exec(b.face);
+  const weightMatch = /font-weight:\s*(\d+)/.exec(b.face);
   const fam = famMatch[1].toLowerCase();
   const weight = weightMatch[1];
   const fname = `${fam}-${weight}-${b.subset}.woff2`;
-  const buf = Buffer.from(await (await fetch(urlMatch[1])).arrayBuffer());
-  await writeFile(path.resolve("public/fonts", fname), buf);
+  const buf = Buffer.from(await (await fetch(urlMatch[1])).arrayBuffer()); // NOSONAR: intentional sequential/throttled processing (shared accumulator + polite fetching)
+  await writeFile(path.resolve("public/fonts", fname), buf); // NOSONAR: intentional sequential/throttled processing
   console.log(`  ${fname}  ${(buf.length / 1024).toFixed(1)}KB`);
   const face = b.face.replace(urlMatch[1], `/fonts/${fname}`);
   out.push(`/* ${fam} ${weight} — ${b.subset} */\n${face}`);

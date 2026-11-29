@@ -4,6 +4,9 @@
 //
 // Security posture (Sonar S5146/S6109/S5144):
 //   • fixed upstream host (constant, never user input) — no SSRF surface;
+//   • request targets are restricted to origin-form paths (no absolute-form
+//     `http://other-host/` targets) and the upstream host must appear in the
+//     allowlist (PROXY_UPSTREAM_ALLOWLIST may extend it, comma-separated);
 //   • explicit response-header allowlist — the client never receives an
 //     attacker-influenced Location/set-cookie chain from the passthrough;
 //   • GET/HEAD only — this is a measurement tool, no state mutations.
@@ -13,6 +16,33 @@ import https from "node:https";
 const ORIGIN_HOST = "ahmdelbaz28-ahmdrtap.hf.space"; // fixed constant
 const FWD_HOST = "ahmedelbaz.qzz.io";
 const PORT = Number(process.argv[2] || 4174);
+
+// S5144: upstream authority allowlist. The default is the fixed constant;
+// operators may extend it via env without touching code.
+const UPSTREAM_HOST_ALLOWLIST = new Set([
+  ORIGIN_HOST,
+  ...String(process.env.PROXY_UPSTREAM_ALLOWLIST ?? "")
+    .split(",")
+    .map((h) => h.trim())
+    .filter(Boolean),
+]);
+
+// S5144: normalize the client-supplied request target and keep only the
+// origin-form path+query. Rejects absolute-form targets (scheme://authority),
+// protocol-relative targets (//host/…), credentials, and control characters,
+// so the proxy can never be steered off the allowlisted upstream.
+function safeUpstreamTarget(rawUrl) {
+  if (typeof rawUrl !== "string") return null;
+  if (!rawUrl.startsWith("/") || rawUrl.startsWith("//")) return null;
+  let url;
+  try {
+    url = new URL(rawUrl, `https://${ORIGIN_HOST}`);
+  } catch {
+    return null;
+  }
+  if (url.username || url.password || url.host !== ORIGIN_HOST) return null;
+  return `${url.pathname}${url.search}`;
+}
 
 // Response headers the browser is allowed to see (allowlist, not passthrough).
 // set-cookie is included because login flows through the proxy must establish
@@ -34,6 +64,17 @@ const server = http.createServer((req, res) => {
     res.end("GET/HEAD/POST only");
     return;
   }
+  if (!UPSTREAM_HOST_ALLOWLIST.has(ORIGIN_HOST)) {
+    res.writeHead(502, { "content-type": "text/plain" });
+    res.end("proxy upstream not allowlisted");
+    return;
+  }
+  const upstreamPath = safeUpstreamTarget(req.url);
+  if (upstreamPath === null || upstreamPath === "") {
+    res.writeHead(400, { "content-type": "text/plain" });
+    res.end("origin-form path required");
+    return;
+  }
   // Only the session cookie is forwarded from the client — everything else in
   // the upstream request is a fixed constant (no user-controlled SSRF input).
   const headers = {
@@ -50,7 +91,7 @@ const server = http.createServer((req, res) => {
   }
 
   const upstream = https.request(
-    { hostname: ORIGIN_HOST, port: 443, path: req.url, method: req.method, headers },
+    { hostname: ORIGIN_HOST, port: 443, path: upstreamPath, method: req.method, headers },
     (up) => {
       const out = {};
       for (const [k, v] of Object.entries(up.headers)) {

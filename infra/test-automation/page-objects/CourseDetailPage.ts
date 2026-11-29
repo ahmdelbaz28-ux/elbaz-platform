@@ -53,38 +53,40 @@ export class CourseDetailPage {
   }
 
   async getModules(): Promise<Module[]> {
-    const modules: Module[] = [];
     const moduleElements = this.page.locator(
       '[data-testid="module"], [class*="module"], [class*="section"], details, .accordion-item'
     );
     const moduleCount = await moduleElements.count();
 
-    for (let i = 0; i < moduleCount; i++) {
-      const moduleEl = moduleElements.nth(i);
-      const title = (
-        await moduleEl
-          .locator('h2, h3, h4, summary, [class*="module-title"], [class*="section-title"], [data-testid="module-title"]')
-          .first()
-          .textContent()
-          .catch(() => "")
-      )?.trim() ?? "";
+    // Per-module reads are independent DOM queries — parallelize (S9382) while
+    // keeping module order in the result (Promise.all preserves index order).
+    const modules: Module[] = (
+      await Promise.all(
+        Array.from({ length: moduleCount }, (_, i) => moduleElements.nth(i)).map(async (moduleEl) => {
+          const title = (
+            await moduleEl
+              .locator('h2, h3, h4, summary, [class*="module-title"], [class*="section-title"], [data-testid="module-title"]')
+              .first()
+              .textContent()
+              .catch(() => "")
+          )?.trim() ?? "";
 
-      const lessons: string[] = [];
-      const lessonElements = moduleEl.locator(
-        'li, [class*="lesson"], [class*="item"], [data-testid="lesson"], a[href*="lesson"]'
-      );
-      const lessonCount = await lessonElements.count();
-      for (let j = 0; j < lessonCount; j++) {
-        const lessonText = (
-          await lessonElements.nth(j).textContent().catch(() => "")
-        )?.trim() ?? "";
-        if (lessonText) lessons.push(lessonText);
-      }
+          const lessonElements = moduleEl.locator(
+            'li, [class*="lesson"], [class*="item"], [data-testid="lesson"], a[href*="lesson"]'
+          );
+          const lessonCount = await lessonElements.count();
+          const lessons = (
+            await Promise.all(
+              Array.from({ length: lessonCount }, (_, j) => lessonElements.nth(j).textContent().catch(() => "")),
+            )
+          )
+            .map((lessonText) => lessonText?.trim() ?? "")
+            .filter((lessonText) => lessonText);
 
-      if (title) {
-        modules.push({ title, lessons });
-      }
-    }
+          return title ? { title, lessons } : null;
+        }),
+      )
+    ).filter((m): m is Module => m !== null);
     return modules;
   }
 

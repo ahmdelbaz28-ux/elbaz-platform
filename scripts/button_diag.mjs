@@ -1,5 +1,13 @@
 // Focused diagnostics for the 3 button-probe misses — screenshots + body dumps.
 import { chromium } from "playwright";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+
+// S5443: write probe screenshots to a project-local directory instead of the
+// publicly writable /tmp.
+const OUT_DIR = path.join(process.cwd(), ".cache", "probe-out");
+mkdirSync(OUT_DIR, { recursive: true });
+const shot = (name) => path.join(OUT_DIR, name);
 
 const BASE = process.env.BASE_URL || "https://ahmdelbaz28-ahmdrtap.hf.space";
 const FWD = process.env.FWD_HOST || "";
@@ -39,7 +47,7 @@ async function main() {
   if (fabInfo.found) {
     await page.locator("button[aria-label*='المساعد الذكي'], button[aria-label*='Open AI Assistant']").first().click({ force: true });
     await page.waitForTimeout(2000);
-    await page.screenshot({ path: "/tmp/diag_fab.png" });
+    await page.screenshot({ path: shot("diag_fab.png") });
     const body = await page.evaluate(() => (document.body.innerText ?? "").replace(/\n+/g, " | ").slice(0, 400));
     const textareas = await page.evaluate(() => [...document.querySelectorAll("textarea")].map((t) => t.placeholder));
     console.log("AFTER-FAB body:", body.slice(0, 220));
@@ -52,14 +60,14 @@ async function main() {
   await page.waitForTimeout(2000);
   const courseBody = await page.evaluate(() => (document.body.innerText ?? "").replace(/\n+/g, " | "));
   console.log("COURSE body (600):", courseBody.slice(0, 600));
-  await page.screenshot({ path: "/tmp/diag_course.png" });
+  await page.screenshot({ path: shot("diag_course.png") });
 
   // ── C. Login error ──
   await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 60000 });
   await page.waitForSelector("input[type='password']", { timeout: 20000 });
   const inputs = await page.evaluate(() => [...document.querySelectorAll("input")].map((i) => ({ type: i.type, name: i.name, id: i.id, placeholder: i.placeholder })));
   console.log("LOGIN inputs:", JSON.stringify(inputs));
-  await page.screenshot({ path: "/tmp/diag_login_filled.png" });
+  await page.screenshot({ path: shot("diag_login_filled.png") });
   // fill carefully by type order
   const userField = page.locator("input[type='text']").first();
   const hasTextField = (await userField.count()) > 0;
@@ -76,7 +84,7 @@ async function main() {
   });
   await page.locator("button[type='submit']").first().click();
   await page.waitForTimeout(5000);
-  await page.screenshot({ path: "/tmp/diag_login_after.png" });
+  await page.screenshot({ path: shot("diag_login_after.png") });
   const afterBody = await page.evaluate(() => (document.body.innerText ?? "").replace(/\n+/g, " | "));
   console.log("LOGIN-RESP:", JSON.stringify(loginResp));
   console.log("AFTER-LOGIN body (400):", afterBody.slice(0, 400));

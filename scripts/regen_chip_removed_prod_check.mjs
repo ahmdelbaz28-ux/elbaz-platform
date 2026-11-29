@@ -64,7 +64,7 @@ try {
     for (const path of queue) {
       if (seen.has(path)) continue;
       seen.add(path);
-      const text = await fetchText(BASE + path);
+      const text = await fetchText(BASE + path); // NOSONAR: intentional sequential/throttled processing
       bodies.push({ url: path, text });
       for (const u of chunkUrlsFrom(text)) if (!seen.has(u)) next.add(u);
     }

@@ -35,6 +35,7 @@ STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 PROD = "https://ahmedelbaz.qzz.io"
 OUT = "/home/z/my-project/download/push-fix"
+UNAVAILABLE_CARD_SEL = "[data-push-unavailable]"
 USER, PW = os.environ.get("PROBE_USER", ""), os.environ.get("PROBE_PASSWORD", "")  # scrubbed (audit run-3, committed-prod-probe-credentials): read from env
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
@@ -121,7 +122,7 @@ with sync_playwright() as p:
         check("switch row visible (not yet blocked)", False, "row never rendered in 25s")
     t0 = time.time()
     row.click()
-    card = dialog.locator("[data-push-unavailable]").first
+    card = dialog.locator(UNAVAILABLE_CARD_SEL).first
     card_up = False
     card_text = ""
     for _ in range(45):  # up to ~45s: key fetch + SW wait + classify
@@ -166,7 +167,7 @@ with sync_playwright() as p:
     pg.wait_for_timeout(6_000)
     bell.click()
     pg.wait_for_timeout(1_500)
-    card2 = dialog.locator("[data-push-unavailable]").first
+    card2 = dialog.locator(UNAVAILABLE_CARD_SEL).first
     survived = card2.count() > 0 and card2.is_visible()
     check("card survives reload (remembered refusal)", survived)
     if survived:
@@ -177,7 +178,7 @@ with sync_playwright() as p:
         retry_btn2 = card2.get_by_role("button", name=re.compile("جرّب|Try again", re.I)).first
         retry_btn2.click()
         pg.wait_for_timeout(9_000)
-        card3 = dialog.locator("[data-push-unavailable]").first
+        card3 = dialog.locator(UNAVAILABLE_CARD_SEL).first
         check("retry is opt-in and honest (card returns while device still refuses)",
               card3.count() > 0 and card3.is_visible())
         pg.screenshot(path=f"{OUT}/06-unavailable-after-retry.png")

@@ -123,7 +123,7 @@ async function main() {
   // ── UI: gate blocks playback ──
   await page.goto(`${BASE}/courses/${slug}`, { waitUntil: "load", timeout: 45000 });
   await page.waitForSelector("#main-content", { timeout: 30000 });
-  const lessonBtn = page.locator("button").filter({ hasText: /\d+\./ }).first();
+  const lessonBtn = page.locator("button").filter({ hasText: /\d\./ }).first();
   await lessonBtn.waitFor({ state: "visible", timeout: 20000 });
   await lessonBtn.click();
 
@@ -188,4 +188,9 @@ async function main() {
   process.exit(fails === 0 ? 0 : 1);
 }
 
-main().catch((e) => { console.error("PROBE ERROR:", e); process.exit(1); });
+try {
+  await main();
+} catch (e) {
+  console.error("PROBE ERROR:", e);
+  process.exit(1);
+}

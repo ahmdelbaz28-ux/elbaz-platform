@@ -3,8 +3,8 @@
 GENERATOR for api/lib/chatbot-cables-kb.ts — Elsewedy Power Cables knowledge base.
 
 Sources (all verified cell-by-cell):
-  - /tmp/pdfwork/kb/elsewedy_tables.json  (LV/MV ampacity — scripts/extract_cables_kb.py)
-  - /tmp/pdfwork/elsewedy.txt             (pdftotext -layout dump of "Power Cables.pdf")
+  - <workdir>/kb/elsewedy_tables.json  (LV/MV ampacity — scripts/extract_cables_kb.py)
+  - <workdir>/elsewedy.txt             (pdftotext -layout dump of "Power Cables.pdf")
     → Tables 14-19 (short-circuit, voltage drop), 21-22 (AWG, Cu↔Al) parsed programmatically.
   - Derating tables 3-13 + selection factors: transcribed from the same dump
     (verified against the catalogue pages in this run; suspect cells flagged).
@@ -13,8 +13,11 @@ Re-run: python3 scripts/gen_cables_kb_ts.py   (after extract_cables_kb.py)
 """
 import json, re, os
 
-TXT = "/tmp/pdfwork/elsewedy.txt"
-JSON_PATH = "/tmp/pdfwork/kb/elsewedy_tables.json"
+# S5443: read the workspace from the project-local directory (same default as
+# scripts/extract_cables_kb.py); override with CABLES_KB_WORKDIR.
+WORK_DIR = os.environ.get("CABLES_KB_WORKDIR") or os.path.join(os.getcwd(), ".cache", "pdfwork")
+TXT = os.path.join(WORK_DIR, "elsewedy.txt")
+JSON_PATH = os.path.join(WORK_DIR, "kb", "elsewedy_tables.json")
 OUT = "/home/z/my-project/elbaz-platform/api/lib/chatbot-cables-kb.ts"
 
 lines = open(TXT, encoding="utf-8").read().split("\n")
@@ -223,7 +226,7 @@ def emit_table(key, cores, conductor, insulation, label, page, cols):
     conductor: "{conductor}",
     insulation: "{insulation}",
     page: {page},
-    cols: ["{ '", "'.join(cols) if False else '", "'.join(cols) }"],
+    cols: ["{ '", "'.join(cols) }"],
     rows: [
 {row_ts},
     ],{notes}
@@ -304,8 +307,7 @@ export const SHORT_CIRCUIT_TABLES: Record<string, Record<number, number[]>> = {{
 for key, vals in SC.items():
     entries = ",\n".join(f"    {csa}: {arr(v)}" for csa, v in sorted(vals.items()))
     ts += f'  {key}: {{\n{entries},\n  }},\n'
-ts += f'''}};
-'''
+ts += '};\n'
 ts += '''
 // ─── Voltage drop (mV/A/m), Tables 18-19, pp.23-24 ───────────────────────────
 // Basis: max operating temp 90°C XLPE / 70°C PVC, pf 0.8, 50 Hz, cables touched

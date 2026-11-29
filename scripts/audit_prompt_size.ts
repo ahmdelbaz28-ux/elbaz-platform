@@ -3,7 +3,7 @@
 import { getSystemPrompt } from "../api/lib/chatbot-prompts.js";
 import { buildCablesContextBlock } from "../api/lib/chatbot-cables.js";
 import { buildSaadatContextBlock } from "../api/lib/chatbot-saadat.js";
-import { buildRefsContextBlock, hasRefsIntent } from "../api/lib/chatbot-refs.js";
+import { buildRefsContextBlock } from "../api/lib/chatbot-refs.js";
 import { routeSkills } from "../api/lib/chatbot-skillnet.js";
 
 function measure(label: string, prompt: string): void {

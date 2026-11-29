@@ -215,7 +215,7 @@ class CacheEngine {
     return count;
   }
 
-  async writeBack<T = unknown>(
+  writeBack<T = unknown>(
     key: string,
     value: T,
     persistFn: (key: string, value: T) => Promise<void>,
@@ -234,6 +234,9 @@ class CacheEngine {
     }, this.writeBackDelay);
 
     this.writeBackQueue.push({ key: key as string, value: value as unknown, persistFn: persistFn as (key: string, value: unknown) => Promise<void>, timeoutId });
+    // The body is fully synchronous (persist happens on the timer) — return
+    // an already-resolved promise to keep the awaited public contract.
+    return Promise.resolve();
   }
 
   async flushWriteBackQueue(): Promise<void> {

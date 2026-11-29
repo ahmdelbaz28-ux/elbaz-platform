@@ -1,5 +1,13 @@
 // Visual verification: WhatsApp FAB removed, chatbot + scroll-top FABs present and well-placed.
 import { chromium } from "playwright";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+
+// S5443: write probe screenshots to a project-local directory instead of the
+// publicly writable /tmp.
+const OUT_DIR = path.join(process.cwd(), ".cache", "probe-out");
+mkdirSync(OUT_DIR, { recursive: true });
+const shot = (name) => path.join(OUT_DIR, name);
 
 const BASE = process.env.BASE_URL || "http://localhost:4173";
 // Production canonicalization: the shield 302-redirects raw *.hf.space
@@ -38,7 +46,7 @@ try {
   ok("desktop: scroll-top FAB appears after scrolling (bottom-left)",
     stDesktop === 1 && !!stBox && stBox.x < 200 && stBox.y + stBox.height > 800 - 160,
     stBox ? JSON.stringify(stBox) : "missing");
-  await desktop.screenshot({ path: "/tmp/fab-desktop.png" });
+  await desktop.screenshot({ path: shot("fab-desktop.png") });
 
   // ── Mobile ──
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, extraHTTPHeaders: fwd });
@@ -63,7 +71,7 @@ try {
   ok("mobile: scroll-top FAB stacked directly ABOVE the chatbot FAB",
     stM === 1 && !!stMBox && !!botM && Math.abs((botM.y - (stMBox.y + stMBox.height)) - 10) <= 14,
     stMBox && botM ? `gap=${Math.round(botM.y - (stMBox.y + stMBox.height))}px (expect ~10)` : "missing");
-  await mobile.screenshot({ path: "/tmp/fab-mobile.png" });
+  await mobile.screenshot({ path: shot("fab-mobile.png") });
 
   const failed = results.filter(r => !r.pass);
   console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

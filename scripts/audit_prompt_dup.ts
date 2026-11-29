@@ -7,7 +7,7 @@ const p = getSystemPrompt("ar", "thinking", undefined, false, undefined, undefin
 const sections = p.split("\n\n");
 console.log("section count:", sections.length);
 for (const s of sections) {
-  const head = s.trim().slice(0, 90).replace(/\n/g, " ");
+  const head = s.trim().slice(0, 90).replaceAll("\n", " ");
   console.log(`${String(s.length).padStart(6)} chars | ${head}`);
 }
 

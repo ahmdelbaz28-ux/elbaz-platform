@@ -22,6 +22,7 @@ from _gate_unlock import unlock_subscribe_gate
 
 PROD = "https://ahmedelbaz.qzz.io"
 SLUG = "etap-complete-course"
+PLAYER_IFRAME_SEL = "[data-youtube-player] iframe"
 USER, PW = os.environ.get("PROBE_USER", ""), os.environ.get("PROBE_PASSWORD", "")  # scrubbed (audit run-3, committed-prod-probe-credentials): read from env  # committed test account (free-enroll harness)
 OUT = "/home/z/my-project/work/elbaz-platform/scripts/shots_mobile_video"
 subprocess.run(["mkdir", "-p", OUT], check=True)
@@ -47,7 +48,7 @@ def pass_cf(pg):
     return False
 
 def dismiss_cookie(pg):
-    for round_ in range(3):
+    for _ in range(3):
         pg.evaluate("try{localStorage.setItem('elbaz_cookie_consent', JSON.stringify({necessary:true,analytics:false,marketing:false}));}catch(e){}")
         gone = True
         for sel in ['[data-testid="cookie-accept-all"]', '[data-testid="cookie-accept-essential"]',
@@ -125,10 +126,10 @@ with sync_playwright() as p:
         unlock_subscribe_gate(pg, wait_ms=4000)
 
     for _ in range(15):
-        if pg.locator("[data-youtube-player] iframe").count() >= 1:
+        if pg.locator(PLAYER_IFRAME_SEL).count() >= 1:
             break
         pg.wait_for_timeout(1000)
-    check("PLAYER iframe mounted", pg.locator("[data-youtube-player] iframe").count() >= 1)
+    check("PLAYER iframe mounted", pg.locator(PLAYER_IFRAME_SEL).count() >= 1)
     failui = pg.get_by_text("ماتحمّلش").count()
     print("failed-UI visible:", failui)
     pg.evaluate("document.querySelector('[data-youtube-player]')?.scrollIntoView({block:'center'})")
@@ -140,7 +141,7 @@ with sync_playwright() as p:
     # press play inside the iframe
     played = False
     try:
-        frame = pg.frame_locator("[data-youtube-player] iframe")
+        frame = pg.frame_locator(PLAYER_IFRAME_SEL)
         btn = frame.locator(".ytp-large-play-button, button[aria-label*='Play'], button[aria-label*='تشغيل']")
         if btn.count() >= 1:
             btn.first.click(timeout=6000)

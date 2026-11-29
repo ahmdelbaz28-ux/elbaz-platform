@@ -38,16 +38,18 @@ subprocess.run(["mkdir", "-p", OUT], check=True)
 
 USER = {"id": 5, "username": "paytest01", "name": "طالب تجريبي", "role": "user", "email": "paytest01@example.com"}
 TOKEN = "local-test-token"
+LESSON_VIDEO_URL = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+PLAYER_IFRAME_SEL = "[data-youtube-player] iframe"
 
 LESSONS = [
     # REAL verbatim playlist titles (the long nowrap strings that used to
     # stretch the grid and crop the video on phones — regression guard).
     {"id": 71, "titleAr": "1. كورس ETAP المجاني | تعلم ETAP من الصفر وحتى الاحتراف", "titleEn": "1. Free ETAP course | Learn ETAP from zero to pro", "isFree": True,
-     "durationMinutes": 45, "videoUrl": "https://www.youtube.com/watch?v=jNQXAC9IVRw", "type": "youtube"},
+     "durationMinutes": 45, "videoUrl": LESSON_VIDEO_URL, "type": "youtube"},
     {"id": 72, "titleAr": "2. تحميل وتسطيب برنامج ETAP 2021 كامل | كورس ايتاب كامل بالعربي خطوة بخطوة", "titleEn": "2. Download and install ETAP 2021 full | step by step", "isFree": True,
-     "durationMinutes": 32, "videoUrl": "https://www.youtube.com/watch?v=jNQXAC9IVRw", "type": "youtube"},
+     "durationMinutes": 32, "videoUrl": LESSON_VIDEO_URL, "type": "youtube"},
     {"id": 73, "titleAr": "3. شرح رسم الشبكة الكهربائية Single Line Diagram في برنامج ETAP بالتفصيل للمبتدئين", "titleEn": "3. Single Line Diagram explained", "isFree": False,
-     "durationMinutes": 28, "videoUrl": "https://www.youtube.com/watch?v=jNQXAC9IVRw", "type": "youtube"},
+     "durationMinutes": 28, "videoUrl": LESSON_VIDEO_URL, "type": "youtube"},
 ]
 COURSE = {
     "id": 44, "slug": "etap-complete-course",
@@ -87,7 +89,7 @@ def lesson_video(lesson_id):
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
-        pass
+        """Intentional no-op: silence per-request logging of the mock server."""
 
     def _send(self, code, body, ctype="application/json"):
         self.send_response(code)
@@ -98,42 +100,54 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _trpc_input(self, parsed):
+        q = urllib.parse.parse_qs(parsed.query)
+        try:
+            return json.loads(q.get("input", ["{}"])[0]).get("json", {}) or {}
+        except Exception:
+            return {}
+
+    def _trpc_auth_me(self):
+        cookie = self.headers.get("Cookie") or ""
+        if "elbaz_auth=" in cookie:
+            return self._send(200, json_body(USER))
+        return self._send(401, b'{"error":{"json":{"message":"UNAUTHORIZED"}}}')
+
+    def _trpc_payload(self, name, inp):
+        """Mocked response payload for one tRPC proc (None = null envelope)."""
+        if name == "settings.getActiveTheme":
+            return None
+        if name == "settings.getSection":
+            return SECTIONS.get(inp.get("section"), {})
+        if name == "course.bySlug":
+            return COURSE
+        if name == "course.checkEnrollment":
+            return {"enrolled": True, "isCompleted": False}
+        if name == "course.lessonVideo":
+            return lesson_video(int(inp.get("lessonId") or 0))
+        if name == "course.getSavedPosition":
+            return {"lastPosition": 0, "watchedSeconds": 0}
+        if name == "payment.isConfigured":
+            return {"configured": True}
+        if name == "payment.manualDetails":
+            return {"vodafoneCashNumber": "01061857305", "instapayHandle": "",
+                    "bankTransferDetails": "", "notesAr": "", "notesEn": "",
+                    "paymobPublicKey": "", "paymobIntegrationCard": "",
+                    "paymobIntegrationWallet": ""}
+        return None
+
+    def _handle_trpc(self, path, parsed):
+        name = path.split("/api/trpc/")[-1].split("?")[0]
+        inp = self._trpc_input(parsed)
+        if name == "auth.me":
+            return self._trpc_auth_me()
+        return self._send(200, json_body(self._trpc_payload(name, inp)))
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         if path.startswith("/api/trpc/"):
-            name = path.split("/api/trpc/")[-1].split("?")[0]
-            q = urllib.parse.parse_qs(parsed.query)
-            inp = {}
-            try:
-                inp = json.loads(q.get("input", ["{}"])[0]).get("json", {}) or {}
-            except Exception:
-                pass
-            if name == "auth.me":
-                cookie = self.headers.get("Cookie") or ""
-                if "elbaz_auth=" in cookie:
-                    return self._send(200, json_body(USER))
-                return self._send(401, b'{"error":{"json":{"message":"UNAUTHORIZED"}}}')
-            if name == "settings.getActiveTheme":
-                return self._send(200, json_body(None))
-            if name == "settings.getSection":
-                return self._send(200, json_body(SECTIONS.get(inp.get("section"), {})))
-            if name == "course.bySlug":
-                return self._send(200, json_body(COURSE))
-            if name == "course.checkEnrollment":
-                return self._send(200, json_body({"enrolled": True, "isCompleted": False}))
-            if name == "course.lessonVideo":
-                return self._send(200, json_body(lesson_video(int(inp.get("lessonId") or 0))))
-            if name == "course.getSavedPosition":
-                return self._send(200, json_body({"lastPosition": 0, "watchedSeconds": 0}))
-            if name == "payment.isConfigured":
-                return self._send(200, json_body({"configured": True}))
-            if name == "payment.manualDetails":
-                return self._send(200, json_body({"vodafoneCashNumber": "01061857305", "instapayHandle": "",
-                                                  "bankTransferDetails": "", "notesAr": "", "notesEn": "",
-                                                  "paymobPublicKey": "", "paymobIntegrationCard": "",
-                                                  "paymobIntegrationWallet": ""}))
-            return self._send(200, json_body(None))
+            return self._handle_trpc(path, parsed)
         self.serve_static(path)
 
     def do_POST(self):
@@ -201,7 +215,7 @@ def probe_width(browser, width, height):
         unlock_subscribe_gate(pg, wait_ms=3500)
 
     for _ in range(12):
-        if pg.locator("[data-youtube-player] iframe").count() >= 1:
+        if pg.locator(PLAYER_IFRAME_SEL).count() >= 1:
             break
         pg.wait_for_timeout(1000)
 
@@ -227,8 +241,7 @@ def probe_width(browser, width, height):
     # press play inside the iframe
     played = False
     try:
-        frame = pg.frame_locator("[data-youtube-player] iframe")
-        big = frame.locator("button[aria-label]", has_text="").first
+        frame = pg.frame_locator(PLAYER_IFRAME_SEL)
         btn = frame.locator(".ytp-large-play-button, button[aria-label*='Play'], button[aria-label*='تشغيل']")
         if btn.count() >= 1:
             btn.first.click(timeout=6000, force=True)
@@ -249,7 +262,7 @@ def probe_width(browser, width, height):
 
     # pause via tap (YouTube toggles controls) then screenshot controls state
     res = {
-        "mounted": pg.locator("[data-youtube-player] iframe").count() >= 1,
+        "mounted": pg.locator(PLAYER_IFRAME_SEL).count() >= 1,
         "played": played,
         "g": g2,
     }

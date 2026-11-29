@@ -21,7 +21,7 @@ const ids = (list.body.monitors || []).map((m) => m.id);
 console.log("monitors:", ids.map(safe).join(", "));
 
 for (const id of ids) {
-  const r = await ur("editMonitor", { id: String(id), alert_contacts: CONTACT });
+  const r = await ur("editMonitor", { id: String(id), alert_contacts: CONTACT }); // NOSONAR: intentional sequential/throttled processing (rate-limited API)
   console.log(`editMonitor #${safe(id)} → ${safe(r.status)} ${safe(JSON.stringify(r.body).slice(0, 120))}`);
 }
 

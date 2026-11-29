@@ -39,15 +39,40 @@ const headers = FWD ? { "X-Forwarded-Host": FWD, "X-Forwarded-Proto": "https" } 
 
 let fails = 0;
 let count = 0;
+// S5145: strip control characters (incl. CR/LF) so upstream-influenced text
+// passed as `detail` cannot forge or tamper with log lines.
+const sanitizeLog = (s) => String(s).replace(/[\u0000-\u001f\u007f]/g, " ");
 const check = (name, pass, detail = "") => {
   count += 1;
-  console.log(`${pass ? "PASS" : "FAIL"}  ${name}${detail ? " — " + detail : ""}`);
+  console.log(`${pass ? "PASS" : "FAIL"}  ${sanitizeLog(name)}${detail ? " — " + sanitizeLog(detail) : ""}`);
   if (!pass) fails += 1;
 };
 
+// S8476: the probe target is validated once at startup (absolute URL, http(s)
+// scheme, no credentials) and every request is rebuilt from BASE so the fetch
+// can never be steered to another origin.
+const BASE_URL = new URL(BASE);
+if (BASE_URL.protocol !== "http:" && BASE_URL.protocol !== "https:") {
+  throw new Error(`BASE_URL must use http/https, got: ${BASE_URL.protocol}`);
+}
+if (BASE_URL.username || BASE_URL.password) {
+  throw new Error("BASE_URL must not embed credentials");
+}
+
+function probeUrl(target) {
+  const url = new URL(target, BASE_URL);
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error(`blocked probe scheme: ${url.protocol}`);
+  }
+  if (url.host !== BASE_URL.host) {
+    throw new Error(`blocked probe host: ${url.host}`);
+  }
+  return url.pathname + url.search;
+}
+
 async function get(path, opts = {}) {
-  const res = await fetch(BASE + path, {
-    headers: { "Accept": "text/html,application/json,*/*", ...headers, ...(opts.headers || {}) },
+  const res = await fetch(probeUrl(path), {
+    headers: { "Accept": "text/html,application/json,*/*", ...headers, ...(opts.headers ?? {}) },
     redirect: "manual",
   });
   const body = await res.text();
@@ -57,6 +82,20 @@ async function get(path, opts = {}) {
 function extract(html, pattern) {
   const m = html.match(pattern);
   return m ? m[1] : null;
+}
+
+// A8 — per-route SEO (sequential by design: probes are throttled against prod)
+async function checkRouteSeo(r) {
+  const p = await get(r); // NOSONAR: intentional sequential/throttled processing
+  const title = extract(p.body, /<title>([^<]+)<\/title>/);
+  const desc = extract(p.body, /<meta name="description" content="([^"]*)"/);
+  const canon = p.headers.get("link") || "";
+  const hasJsonLd = p.body.includes("application/ld+json");
+  const okTitle = !!title && title.trim().length > 5;
+  const okDesc = !!desc && desc.trim().length > 30;
+  const okCanon = canon.includes(`https://${FWD}`);
+  check(`A8 ${r} SEO meta`, p.status === 200 && okTitle && okDesc && okCanon && hasJsonLd,
+    `title="${(title || "").slice(0, 40)}…" desc=${(desc || "").length}ch canon=${okCanon} jsonld=${hasJsonLd}`);
 }
 
 async function partA() {
@@ -114,18 +153,8 @@ async function partA() {
     urlCount === 0 || sm.body.includes(`https://${FWD}/`), `expected https://${FWD}/`);
 
   // A8 — per-route SEO
-  const routes = ["/", "/courses", "/articles", "/login", "/register", "/forgot-password"];
-  for (const r of routes) {
-    const p = await get(r);
-    const title = extract(p.body, /<title>([^<]+)<\/title>/);
-    const desc = extract(p.body, /<meta name="description" content="([^"]*)"/);
-    const canon = p.headers.get("link") || "";
-    const hasJsonLd = p.body.includes("application/ld+json");
-    const okTitle = !!title && title.trim().length > 5;
-    const okDesc = !!desc && desc.trim().length > 30;
-    const okCanon = canon.includes(`https://${FWD}`);
-    check(`A8 ${r} SEO meta`, p.status === 200 && okTitle && okDesc && okCanon && hasJsonLd,
-      `title="${(title || "").slice(0, 40)}…" desc=${(desc || "").length}ch canon=${okCanon} jsonld=${hasJsonLd}`);
+  for (const r of ["/", "/courses", "/articles", "/login", "/register", "/forgot-password"]) {
+    await checkRouteSeo(r); // NOSONAR: intentional sequential/throttled processing
   }
 
   // A9 — unknown route → real 404
@@ -211,7 +240,7 @@ async function partB() {
   await page.waitForTimeout(2500);
   const cardCount = await page.locator("a[href^='/courses/']").count();
   check("B4 /courses renders course cards", cardCount > 0, `${cardCount} course links`);
-  check("B5 tRPC responses observed", trpcSeen.some((s) => s === 200),
+  check("B5 tRPC responses observed", trpcSeen.includes(200),
     `statuses=[${[...new Set(trpcSeen)].join(",")}]`);
 
   // B6 — course detail
@@ -267,7 +296,9 @@ async function main() {
   process.exit(fails === 0 ? 0 : 1);
 }
 
-main().catch((e) => {
+try {
+  await main();
+} catch (e) {
   console.error("PROBE CRASH:", e);
   process.exit(2);
-});
+}

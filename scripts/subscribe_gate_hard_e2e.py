@@ -41,6 +41,10 @@ COURSE_PATH = "/courses/etap-complete-course"
 OUT = "/home/z/my-project/download/gate_hard_e2e"
 subprocess.run(["mkdir", "-p", OUT], check=True)
 YT_ID = "dQw4w9WgXcQ"
+LESSON_TITLE_EN = "YouTube lesson"
+LESSON_TITLE_AR = "درس يوتيوب"
+VITE_OVERLAY_REMOVE = "() => document.querySelector('vite-error-overlay')?.remove()"
+COMMENT_NUDGE_SEL = "[data-testid=comment-nudge]"
 USER_JSON = {"id": 54, "username": "gate2e01", "name": "Gate E2E", "role": "user", "email": None}
 
 COURSE_JSON = {
@@ -53,7 +57,7 @@ COURSE_JSON = {
     "studentCount": 120, "durationHours": 40,
     "category": {"nameEn": "Power", "nameAr": "قوى كهربية"},
     "lessons": [
-        {"id": 101, "courseId": 1, "titleAr": "درس يوتيوب", "titleEn": "YouTube lesson",
+        {"id": 101, "courseId": 1, "titleAr": LESSON_TITLE_AR, "titleEn": LESSON_TITLE_EN,
          "descriptionAr": "", "descriptionEn": "", "isFree": True, "durationMinutes": 15,
          "sortOrder": 1, "isPublished": True},
     ],
@@ -121,10 +125,7 @@ def stub_window_open(pg):
 def popups(pg):
     return pg.evaluate("() => globalThis.__e2ePopups || []")
 
-def open_course_and_click_lesson(pg):
-    pg.goto(BASE + COURSE_PATH, wait_until="domcontentloaded", timeout=45_000)
-    pg.wait_for_timeout(3_500)
-    pg.evaluate("() => document.querySelector('vite-error-overlay')?.remove()")
+def dismiss_cookie_consent(pg):
     # Cookie consent: use the real buttons, then WAIT until the backdrop is
     # detached — a lingering backdrop swallows the lesson click (the flake).
     for tid in ("cookie-accept-all", "cookie-accept-essential"):
@@ -146,13 +147,24 @@ def open_course_and_click_lesson(pg):
             break
         pg.wait_for_timeout(300)
     pg.wait_for_timeout(300)
-    # Lesson row is a <button> whose text starts with "1. «title»".
-    target = None
-    for t in ("YouTube lesson", "درس يوتيوب"):
+
+
+def find_lesson_button(pg):
+    """Return the lesson-row locator ("YouTube lesson"/"درس يوتيوب"), or None."""
+    for t in (LESSON_TITLE_EN, LESSON_TITLE_AR):
         loc = pg.get_by_role("button", name=re.compile(re.escape(t), re.I))
         if loc.count() > 0:
-            target = loc.first
-            break
+            return loc.first
+    return None
+
+
+def open_course_and_click_lesson(pg):
+    pg.goto(BASE + COURSE_PATH, wait_until="domcontentloaded", timeout=45_000)
+    pg.wait_for_timeout(3_500)
+    pg.evaluate(VITE_OVERLAY_REMOVE)
+    dismiss_cookie_consent(pg)
+    # Lesson row is a <button> whose text starts with "1. «title»".
+    target = find_lesson_button(pg)
     if not target:
         return False
     target.click()
@@ -237,7 +249,7 @@ with sync_playwright() as p:
 
         # ── C1: the comment nudge appears once (15 s quiet delay) ──
         pg.wait_for_timeout(16_500)
-        nudge = pg.locator("[data-testid=comment-nudge]")
+        nudge = pg.locator(COMMENT_NUDGE_SEL)
         nudge_visible = nudge.count() > 0 and nudge.first.is_visible()
         check("C1) comment nudge appears under the player after the quiet delay", nudge_visible)
         pg.screenshot(path=f"{OUT}/c1_nudge_visible.png")
@@ -251,15 +263,15 @@ with sync_playwright() as p:
             check("C2) comment button opened the watch page (watch?v=…)",
                   any(f"watch?v={YT_ID}" in u for u in curls), str(curls))
             check("C2) nudge retired after opening",
-                  pg.locator("[data-testid=comment-nudge]").count() == 0)
+                  pg.locator(COMMENT_NUDGE_SEL).count() == 0)
 
         # ── G7+C3: reload → still unlocked, nudge never returns (opened) ──
         pg.reload(wait_until="domcontentloaded", timeout=45_000)
         pg.wait_for_timeout(3_500)
-        pg.evaluate("() => document.querySelector('vite-error-overlay')?.remove()")
+        pg.evaluate(VITE_OVERLAY_REMOVE)
         pg.wait_for_timeout(1_200)
         target = None
-        for t in ("YouTube lesson", "درس يوتيوب"):
+        for t in (LESSON_TITLE_EN, LESSON_TITLE_AR):
             loc = pg.get_by_text(t, exact=False)
             if loc.count() > 0:
                 target = loc.first
@@ -272,17 +284,17 @@ with sync_playwright() as p:
             check("G7) player mounts directly (no gate)", wait_player(pg))
             pg.wait_for_timeout(16_500)
             check("C3) opened nudge never returns after reload",
-                  pg.locator("[data-testid=comment-nudge]").count() == 0)
+                  pg.locator(COMMENT_NUDGE_SEL).count() == 0)
             pg.screenshot(path=f"{OUT}/g7_reload_unlocked.png")
 
         # ── C4: the dismiss (X) path also persists ──
         pg.evaluate("() => localStorage.removeItem('elbaz-comment-nudge')")
         pg.reload(wait_until="domcontentloaded", timeout=45_000)
         pg.wait_for_timeout(3_500)
-        pg.evaluate("() => document.querySelector('vite-error-overlay')?.remove()")
+        pg.evaluate(VITE_OVERLAY_REMOVE)
         pg.wait_for_timeout(1_200)
         target = None
-        for t in ("YouTube lesson", "درس يوتيوب"):
+        for t in (LESSON_TITLE_EN, LESSON_TITLE_AR):
             loc = pg.get_by_text(t, exact=False)
             if loc.count() > 0:
                 target = loc.first
@@ -292,18 +304,18 @@ with sync_playwright() as p:
             slot = wait_video_slot(pg)
             check("C4-prep) still unlocked (no gate) for the dismiss leg", slot == "player", f"slot={slot}")
             pg.wait_for_timeout(16_500)
-            nudge2 = pg.locator("[data-testid=comment-nudge]")
+            nudge2 = pg.locator(COMMENT_NUDGE_SEL)
             if nudge2.count() > 0 and nudge2.first.is_visible():
                 pg.locator("[data-testid=comment-nudge-dismiss]").first.click()
                 pg.wait_for_timeout(600)
                 check("C4) dismiss (X) retires the nudge immediately",
-                      pg.locator("[data-testid=comment-nudge]").count() == 0)
+                      pg.locator(COMMENT_NUDGE_SEL).count() == 0)
                 pg.reload(wait_until="domcontentloaded", timeout=45_000)
                 pg.wait_for_timeout(3_500)
-                pg.evaluate("() => document.querySelector('vite-error-overlay')?.remove()")
+                pg.evaluate(VITE_OVERLAY_REMOVE)
                 pg.wait_for_timeout(1_200)
                 tgt = None
-                for t in ("YouTube lesson", "درس يوتيوب"):
+                for t in (LESSON_TITLE_EN, LESSON_TITLE_AR):
                     loc = pg.get_by_text(t, exact=False)
                     if loc.count() > 0:
                         tgt = loc.first
@@ -313,7 +325,7 @@ with sync_playwright() as p:
                     pg.wait_for_timeout(2_000)
                     pg.wait_for_timeout(16_500)
                     check("C4) dismissed nudge never returns after reload",
-                          pg.locator("[data-testid=comment-nudge]").count() == 0)
+                          pg.locator(COMMENT_NUDGE_SEL).count() == 0)
                     pg.screenshot(path=f"{OUT}/c4_dismissed.png")
             else:
                 check("C4) nudge re-appeared for the dismiss leg", False, "nudge absent — storage not cleared?")
@@ -322,10 +334,10 @@ with sync_playwright() as p:
         pg.evaluate("() => localStorage.removeItem('elbaz-sub-gate-unlock')")
         pg.reload(wait_until="domcontentloaded", timeout=45_000)
         pg.wait_for_timeout(3_500)
-        pg.evaluate("() => document.querySelector('vite-error-overlay')?.remove()")
+        pg.evaluate(VITE_OVERLAY_REMOVE)
         pg.wait_for_timeout(1_200)
         target = None
-        for t in ("YouTube lesson", "درس يوتيوب"):
+        for t in (LESSON_TITLE_EN, LESSON_TITLE_AR):
             loc = pg.get_by_text(t, exact=False)
             if loc.count() > 0:
                 target = loc.first

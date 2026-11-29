@@ -21,42 +21,50 @@ def check(name, cond, detail=""):
         fails.append(name)
 
 
+def handle_data_line(payload, events):
+    """Parse one `data: ` SSE payload into events; return True on the [DONE] terminator."""
+    if payload == "[DONE]":
+        events.append(("done", ""))
+        return True
+    try:
+        j = json.loads(payload)
+    except Exception:
+        return False
+    for kind in ("model", "text", "error"):
+        if kind in j:
+            events.append((kind, j[kind]))
+            break
+    return False
+
+
+def read_sse_events(resp, started, timeout):
+    events = []
+    while True:
+        line = resp.readline()
+        if not line:
+            break
+        s = line.decode("utf-8", "replace").strip()
+        if not s:
+            continue
+        if s.startswith(":"):
+            events.append(("ping", s))
+            continue
+        if s.startswith("data: ") and handle_data_line(s[6:].strip(), events):
+            break
+        if time.time() - started > timeout - 5:
+            break
+    return events
+
+
 def post_stream(body, timeout=110):
     req = urllib.request.Request(BASE + "/api/chatbot/stream", method="POST")
     req.add_header("Content-Type", "application/json")
     req.add_header("Accept", "text/event-stream")
     req.add_header("User-Agent", UA)
     started = time.time()
-    events = []
     with urllib.request.urlopen(req, json.dumps(body).encode(), timeout=timeout) as resp:
         ctype = resp.headers.get("Content-Type", "")
-        while True:
-            line = resp.readline()
-            if not line:
-                break
-            s = line.decode("utf-8", "replace").strip()
-            if not s:
-                continue
-            if s.startswith(":"):
-                events.append(("ping", s))
-                continue
-            if s.startswith("data: "):
-                p = s[6:].strip()
-                if p == "[DONE]":
-                    events.append(("done", ""))
-                    break
-                try:
-                    j = json.loads(p)
-                except Exception:
-                    continue
-                if "model" in j:
-                    events.append(("model", j["model"]))
-                elif "text" in j:
-                    events.append(("text", j["text"]))
-                elif "error" in j:
-                    events.append(("error", j["error"]))
-            if time.time() - started > timeout - 5:
-                break
+        events = read_sse_events(resp, started, timeout)
     return ctype, events, int((time.time() - started) * 1000)
 
 

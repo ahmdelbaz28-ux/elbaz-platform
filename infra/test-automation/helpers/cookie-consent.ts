@@ -35,7 +35,7 @@ export async function acceptCookieConsent(page: Page) {
 /**
  * Checks if the cookie consent banner is currently visible.
  */
-export async function isCookieBannerVisible(page: Page): Promise<boolean> {
+export function isCookieBannerVisible(page: Page): Promise<boolean> {
   return page
     .locator('[data-testid="cookie-consent-banner"]')
     .isVisible({ timeout: 2000 })

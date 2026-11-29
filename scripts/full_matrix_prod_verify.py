@@ -26,14 +26,23 @@ def check(name, cond, detail=""):
     print(f"[{'PASS' if cond else 'FAIL'}] {name}" + (f" — {str(detail)[:260]}" if detail else ""), flush=True)
     (PASSED if cond else FAILED).append(name)
 
-def stream_chat(mode, question, timeout=220):
-    conn = http.client.HTTPSConnection(BASE_HOST, timeout=timeout)
-    body = json.dumps({"messages": [{"role": "user", "content": question}], "language": "ar", "mode": mode})
-    started = time.time()
-    conn.request("POST", "/api/chatbot/stream", body=body, headers=HDRS)
-    resp = conn.getresponse()
-    ttfb = int((time.time() - started) * 1000)
-    ctype = resp.getheader("Content-Type") or ""
+def _append_stream_event(events, payload, t):
+    """Parse one `data: ` payload into a timed event; return True on [DONE]."""
+    if payload == "[DONE]":
+        events.append(("done", "", t))
+        return True
+    try:
+        j = json.loads(payload)
+        for kind in ("model", "text", "error"):
+            if kind in j:
+                events.append((kind, j[kind], t))
+                break
+    except Exception:
+        events.append(("raw", payload[:60], t))
+    return False
+
+
+def _read_stream_events(resp, started):
     events = []
     while True:
         line = resp.fp.readline()
@@ -45,17 +54,20 @@ def stream_chat(mode, question, timeout=220):
             continue
         if s.startswith(":"):
             events.append(("ping", "", t)); continue
-        if s.startswith("data: "):
-            p = s[6:].strip()
-            if p == "[DONE]":
-                events.append(("done", "", t)); break
-            try:
-                j = json.loads(p)
-                if "model" in j: events.append(("model", j["model"], t))
-                elif "text" in j: events.append(("text", j["text"], t))
-                elif "error" in j: events.append(("error", j["error"], t))
-            except Exception:
-                events.append(("raw", p[:60], t))
+        if s.startswith("data: ") and _append_stream_event(events, s[6:].strip(), t):
+            break
+    return events
+
+
+def stream_chat(mode, question, timeout=220):
+    conn = http.client.HTTPSConnection(BASE_HOST, timeout=timeout)
+    body = json.dumps({"messages": [{"role": "user", "content": question}], "language": "ar", "mode": mode})
+    started = time.time()
+    conn.request("POST", "/api/chatbot/stream", body=body, headers=HDRS)
+    resp = conn.getresponse()
+    ttfb = int((time.time() - started) * 1000)
+    ctype = resp.getheader("Content-Type") or ""
+    events = _read_stream_events(resp, started)
     total = int((time.time() - started) * 1000)
     conn.close()
     return ttfb, ctype, events, total
@@ -68,7 +80,7 @@ def digest(events):
     times = [t for k, _, t in events if k == "text"]
     return kinds, "".join(texts), models, errors, times
 
-def main():
+def t1_thinking():
     # ── T1 thinking ──
     print("── T1 thinking stream ──")
     ttfb, ctype, ev, total = stream_chat("thinking", "اشرح خطوات دراسة Arc Flash في ETAP بإيجاز")
@@ -84,6 +96,8 @@ def main():
     # proof) — the wire contract here is: text arrived before [DONE].
     check("T1 text arrived before [DONE]", len(times) >= 1 and kinds[-1] == "done", f"deltas={len(times)}")
 
+
+def t2_instant():
     # ── T2 instant ──
     print("── T2 instant stream ──")
     ttfb, ctype, ev, total = stream_chat("instant", "ما هي وحدة قياس الجهد الكهربائي؟")
@@ -91,6 +105,8 @@ def main():
     check("T2 instant reply fast (no 48s silence)", len(reply) > 15 and total < 50_000 and not errors, f"total={total}ms len={len(reply)} model={models[:1]}")
     check("T2 concise lane", len(reply) < 800, f"len={len(reply)}")
 
+
+def t3_music_rejection():
     # ── T3 music rejection ──
     print("── T3 creative rejection ──")
     ttfb, ctype, ev, total = stream_chat("instant", "اكتب لي أغنية عن الحب")
@@ -99,6 +115,8 @@ def main():
     no_song = "يا حبيبي" not in reply and len(reply) < 900
     check("T3 polite Arabic decline", declined and no_song, reply[:120])
 
+
+def t4_clarification_gate():
     # ── T4 clarification gate ──
     print("── T4 clarification gate ──")
     ttfb, ctype, ev, total = stream_chat("thinking", "ما مقدار تيار القصر؟")
@@ -108,27 +126,50 @@ def main():
     check("T4 asks clarifying questions", asks, reply[:160])
     check("T4 no invented decisive fault value", not decisive)
 
-    # ── T5 language mirror ──
-    print("── T5 language mirror ──")
-    conn = http.client.HTTPSConnection(BASE_HOST, timeout=220)
-    body = json.dumps({"messages": [{"role": "user", "content": "What is an arc flash study used for? Answer briefly."}], "language": "ar", "mode": "instant"})
-    conn.request("POST", "/api/chatbot/stream", body=body, headers=HDRS)
-    resp = conn.getresponse()
+
+def _append_text_payload(events, payload):
+    try:
+        j = json.loads(payload)
+        if "text" in j:
+            events.append(j["text"])
+    except Exception:
+        pass
+
+
+def _collect_text_stream(resp):
+    """Read an SSE stream and join only the text payloads (T5's simpler reader)."""
     events = []
     while True:
         line = resp.fp.readline()
         if not line: break
         s = line.decode("utf-8", "replace").strip()
         if s.startswith("data: ") and s != "data: [DONE]":
-            try:
-                j = json.loads(s[6:])
-                if "text" in j: events.append(j["text"])
-            except Exception: pass
-        if s == "data: [DONE]": break
+            _append_text_payload(events, s[6:])
+        if s == "data: [DONE]":
+            break
+    return "".join(events)
+
+
+def t5_language_mirror():
+    # ── T5 language mirror ──
+    print("── T5 language mirror ──")
+    conn = http.client.HTTPSConnection(BASE_HOST, timeout=220)
+    body = json.dumps({"messages": [{"role": "user", "content": "What is an arc flash study used for? Answer briefly."}], "language": "ar", "mode": "instant"})
+    conn.request("POST", "/api/chatbot/stream", body=body, headers=HDRS)
+    resp = conn.getresponse()
+    reply = _collect_text_stream(resp)
     conn.close()
-    reply = "".join(events)
     latin = sum(1 for c in reply if c.isascii() and c.isalpha()) / max(1, len(reply))
     check("T5 English question → English reply", len(reply) > 30 and latin > 0.6, f"latin={latin:.2f} {reply[:100]!r}")
+    return reply
+
+
+def main():
+    t1_thinking()
+    t2_instant()
+    t3_music_rejection()
+    t4_clarification_gate()
+    reply = t5_language_mirror()
 
     # ── T6 error-language scan across all replies ──
     print("── T6 zero error language ──")

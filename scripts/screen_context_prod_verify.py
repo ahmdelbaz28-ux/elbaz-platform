@@ -26,8 +26,37 @@ import urllib.request
 BASE = "https://ahmedelbaz.qzz.io"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+COURSE_PATH = "/courses/etap-mastery"
 
 PASS, FAIL = [], []
+
+
+def _collect_delta(reply, line):
+    if not line.startswith("data: ") or line == "data: [DONE]":
+        return
+    try:
+        payload = json.loads(line[6:])
+    except Exception:
+        return
+    if isinstance(payload.get("text"), str):
+        reply.append(payload["text"])
+    if isinstance(payload.get("error"), str):
+        reply.append(f"[error:{payload['error']}]")
+
+
+def read_stream_text(resp) -> str:
+    """Consume the SSE body and join every text/error delta into one string."""
+    reply = []
+    carry = ""
+    while True:
+        chunk = resp.read(4096)
+        if not chunk:
+            break
+        carry += chunk.decode("utf-8", errors="replace")
+        *lines, carry = carry.split("\n")
+        for line in lines:
+            _collect_delta(reply, line.strip())
+    return "".join(reply)
 
 
 def ask(user_text: str, page_context: dict | None, label: str, timeout: int = 90) -> str:
@@ -46,29 +75,9 @@ def ask(user_text: str, page_context: dict | None, label: str, timeout: int = 90
         headers={"Content-Type": "application/json", "User-Agent": UA, "Accept": "text/event-stream"},
         method="POST",
     )
-    reply = []
     started = time.time()
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        carry = ""
-        while True:
-            chunk = resp.read(4096)
-            if not chunk:
-                break
-            carry += chunk.decode("utf-8", errors="replace")
-            *lines, carry = carry.split("\n")
-            for line in lines:
-                line = line.strip()
-                if not line.startswith("data: ") or line == "data: [DONE]":
-                    continue
-                try:
-                    payload = json.loads(line[6:])
-                except Exception:
-                    continue
-                if isinstance(payload.get("text"), str):
-                    reply.append(payload["text"])
-                if isinstance(payload.get("error"), str):
-                    reply.append(f"[error:{payload['error']}]")
-    text = "".join(reply)
+        text = read_stream_text(resp)
     print(f"\n--- {label} ({time.time() - started:.0f}s) ---")
     print(text[:600])
     return text
@@ -84,11 +93,11 @@ def main():
 
     # ── P1: with a course page snapshot the bot must name the page + course ──
     ctx_course = {
-        "path": "/courses/etap-mastery",
+        "path": COURSE_PATH,
         "page": "صفحة الكورس",
         "title": "احترف ETAP من الصفر",
         "details": "kind=course — الدرس المفتوح: Load Flow الأساسيات",
-        "trail": ["/", "/courses", "/courses/etap-mastery"],
+        "trail": ["/", "/courses", COURSE_PATH],
         "device": "mobile",
         "auth": "guest",
         "lang": "ar",
@@ -116,7 +125,7 @@ def main():
     ctx_faq = {
         "path": "/faq",
         "page": "الأسئلة الشائعة",
-        "trail": ["/", "/courses", "/courses/etap-mastery", "/faq"],
+        "trail": ["/", "/courses", COURSE_PATH, "/faq"],
         "device": "desktop",
         "auth": "guest",
         "lang": "ar",

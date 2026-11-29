@@ -172,17 +172,18 @@ jobs:
             echo "  ⚠️ SYNC_INGEST_SECRET unset — cron schedule not registered (push stays dormant)"
             exit 0
           fi
-          REG() {
+          register_schedule() {
+            local payload="$1"
             curl -sS -X PUT \
               "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${WORKER_NAME}/schedules" \
               -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
               -H "Content-Type: application/json" \
-              -d "$1"
+              -d "$payload"
           }
-          RES=$(REG '[{"cron":"13,28,43,58 * * * *"}]')
+          RES=$(register_schedule '[{"cron":"13,28,43,58 * * * *"}]')
           if ! echo "$RES" | python3 -c "import json,sys; sys.exit(0 if json.load(sys.stdin).get('success') else 1)" 2>/dev/null; then
             echo "  array form rejected — retrying with wrapped schedules form"
-            RES=$(REG '{"schedules":[{"cron":"13,28,43,58 * * * *"}]}')
+            RES=$(register_schedule '{"schedules":[{"cron":"13,28,43,58 * * * *"}]}')
           fi
           echo "$RES" | python3 -c "import json,sys; d=json.load(sys.stdin); print('  ✅ cron schedules registered:', json.dumps(d.get('result', {}))[:200]) if d.get('success') else (print('  ❌ schedules registration failed:', json.dumps(d)[:300]), sys.exit(1))"
 

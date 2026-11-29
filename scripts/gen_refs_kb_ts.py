@@ -22,6 +22,16 @@ import json, os
 KB = "/home/z/my-project/scripts/kb"
 OUT = "/home/z/my-project/elbaz-platform/api/lib"
 
+# JSON/TS object-literal fragments reused across row emitters
+CODE_ROW_OPEN = '{ "code": '
+PAGE_FIELD_COMMA = ', "page": '
+ID_ROW_OPEN = '{ "id": '
+TITLE_FIELD = ', "title": '
+ARRAY_ITEM_SEP = ",\n    "
+CB_FIELD = ', cb: '
+PAGE_FIELD = '"page": '
+TS_CONST_FOOTER = ",\n} as const;\n"
+
 def j(obj):
     return json.dumps(obj, ensure_ascii=False)
 
@@ -40,28 +50,28 @@ def area_row(r):
     return '{"amp": ' + ("null" if r["amp"] is None else str(int(r["amp"]))) + ', "kva": ' + j(r["kva"]) + ', "area": ' + j(r["area"]) + "}"
 
 def density_row(r):
-    return '{ "code": ' + ts_str(r["code"]) + ', "category": ' + ts_str(r["category"]) + ', "loads": ' + ts_str(r["loads"]) + ', "va": ' + str(r["va"]) + " }"
+    return CODE_ROW_OPEN + ts_str(r["code"]) + ', "category": ' + ts_str(r["category"]) + ', "loads": ' + ts_str(r["loads"]) + ', "va": ' + str(r["va"]) + " }"
 
 def df_row(r):
-    return '{ "code": ' + ts_str(r["code"]) + ', "category": ' + ts_str(r["category"]) + ', "df": ' + j(r["df"]) + " }"
+    return CODE_ROW_OPEN + ts_str(r["code"]) + ', "category": ' + ts_str(r["category"]) + ', "df": ' + j(r["df"]) + " }"
 
 def type_row(t):
-    return ('{ "code": ' + ts_str(t["code"]) + ', "name": ' + ts_str(t["name"]) + ', "desc": ' + ts_str(t["desc"])
-            + ', "includes": ' + ts_str(t["includes"]) + ', "page": ' + str(t["page"]) + " }")
+    return (CODE_ROW_OPEN + ts_str(t["code"]) + ', "name": ' + ts_str(t["name"]) + ', "desc": ' + ts_str(t["desc"])
+            + ', "includes": ' + ts_str(t["includes"]) + PAGE_FIELD_COMMA + str(t["page"]) + " }")
 
 def rule_row(r):
-    return ('{ "id": ' + ts_str(r["id"]) + ', "page": ' + str(r["page"]) + ', "title": ' + ts_str(r["title"]) + ', "text": ' + ts_str(r["text"]) + " }")
+    return (ID_ROW_OPEN + ts_str(r["id"]) + PAGE_FIELD_COMMA + str(r["page"]) + TITLE_FIELD + ts_str(r["title"]) + ', "text": ' + ts_str(r["text"]) + " }")
 
 def section_row(s):
-    return '{ "section": ' + ts_str(s["section"]) + ', "title": ' + ts_str(s["title"]) + ', "page": ' + str(s["page"]) + " }"
+    return '{ "section": ' + ts_str(s["section"]) + TITLE_FIELD + ts_str(s["title"]) + PAGE_FIELD_COMMA + str(s["page"]) + " }"
 
 def area_table(t):
-    return ('{ "id": ' + ts_str(t["id"]) + ', "label": ' + ts_str(t["label"]) + ', "page": ' + str(t["page"]) + ', "rows": [\n    '
-            + ",\n    ".join(area_row(r) for r in t["rows"]) + "\n] }")
+    return (ID_ROW_OPEN + ts_str(t["id"]) + ', "label": ' + ts_str(t["label"]) + PAGE_FIELD_COMMA + str(t["page"]) + ', "rows": [\n    '
+            + ARRAY_ITEM_SEP.join(area_row(r) for r in t["rows"]) + "\n] }")
 
 def density_table(t):
-    return ('{ "id": ' + ts_str(t["id"]) + ', "label": ' + ts_str(t["label"]) + ', "page": ' + str(t["page"]) + ', "rows": [\n    '
-            + ",\n    ".join(density_row(r) for r in t["rows"]) + "\n] }")
+    return (ID_ROW_OPEN + ts_str(t["id"]) + ', "label": ' + ts_str(t["label"]) + PAGE_FIELD_COMMA + str(t["page"]) + ', "rows": [\n    '
+            + ARRAY_ITEM_SEP.join(density_row(r) for r in t["rows"]) + "\n] }")
 
 t3 = next(t for t in dps["areaTables"] if t["id"] == "t3")
 t4 = next(t for t in dps["areaTables"] if t["id"] == "t4")
@@ -133,11 +143,11 @@ export const SAUDI_SECTIONS: SaudiSection[] = [
 /** Anchor values verified cell-by-cell against the printed standard — the
  *  test-suite and runtime integrity probe assert these. */
 export const SAUDI_INTEGRITY_SAMPLER = {
-  t3_area25: { kva: """ + j(next(r["kva"] for r in t3["rows"] if r["area"] == 25)) + """, cb: """ + str(int(next(r["amp"] for r in t3["rows"] if r["area"] == 25))) + """ },
-  t3_area2701: { kva: """ + j(next(r["kva"] for r in t3["rows"] if r["area"] == 2701)) + """, cb: """ + str(int(next(r["amp"] for r in t3["rows"] if r["area"] == 2701))) + """ },
+  t3_area25: { kva: """ + j(next(r["kva"] for r in t3["rows"] if r["area"] == 25)) + CB_FIELD + str(int(next(r["amp"] for r in t3["rows"] if r["area"] == 25))) + """ },
+  t3_area2701: { kva: """ + j(next(r["kva"] for r in t3["rows"] if r["area"] == 2701)) + CB_FIELD + str(int(next(r["amp"] for r in t3["rows"] if r["area"] == 2701))) + """ },
   t4_area4800: { kva: """ + j(next(r["kva"] for r in t4["rows"] if r["area"] == 4800)) + """ },
-  t5_area1701: { kva: """ + j(next(r["kva"] for r in t5["rows"] if r["area"] == 1701)) + """, cb: """ + str(int(next(r["amp"] for r in t5["rows"] if r["area"] == 1701))) + """ },
-  t6_area2201: { kva: """ + j(next(r["kva"] for r in t6["rows"] if r["area"] == 2201)) + """, cb: """ + str(int(next(r["amp"] for r in t6["rows"] if r["area"] == 2201))) + """ },
+  t5_area1701: { kva: """ + j(next(r["kva"] for r in t5["rows"] if r["area"] == 1701)) + CB_FIELD + str(int(next(r["amp"] for r in t5["rows"] if r["area"] == 1701))) + """ },
+  t6_area2201: { kva: """ + j(next(r["kva"] for r in t6["rows"] if r["area"] == 2201)) + CB_FIELD + str(int(next(r["amp"] for r in t6["rows"] if r["area"] == 2201))) + """ },
   density_t8_c29: """ + str(next(r["va"] for r in t8["rows"] if r["code"] == "C29")) + """,
   density_t9_c6: """ + str(next(r["va"] for r in t9["rows"] if r["code"] == "C6")) + """,
   density_t10_c21: """ + str(next(r["va"] for r in t10["rows"] if r["code"] == "C21")) + """,
@@ -146,9 +156,7 @@ export const SAUDI_INTEGRITY_SAMPLER = {
   cf_2: 0.723,
   cf_99: 0.563,
   typesCount: """ + str(len(dps["types"])) + """,
-  rulesCount: """ + str(len(dps["rules"])) + """,
-} as const;
-"""
+  rulesCount: """ + str(len(dps["rules"])) + TS_CONST_FOOTER
 
 open(f"{OUT}/chatbot-saudi-kb.ts", "w", encoding="utf-8").write(saudi_ts)
 print("→ chatbot-saudi-kb.ts", len(saudi_ts), "chars")
@@ -176,19 +184,17 @@ def abb_item(it):
 def abb_large(it):
     return ('{ "kva": ' + j(it["kva"]) + ', "tap": ' + ts_str(it["tap"]) + ', "nllW": ' + j(it["nllW"])
             + ', "llW": ' + j(it["llW"]) + ', "zk": ' + j(it["zk"]) + ', "totalKg": ' + j(it["totalKg"])
-            + ', "oilKg": ' + j(it["oilKg"]) + ', "page": ' + str(it["page"]) + ', "section": ' + ts_str(it["section"]) + " }")
+            + ', "oilKg": ' + j(it["oilKg"]) + PAGE_FIELD_COMMA + str(it["page"]) + ', "section": ' + ts_str(it["section"]) + " }")
 
 def abb_loss(it):
     return ('{ "kva": ' + j(it["kva"]) + ', "ll120W": ' + j(it["ll120W"]) + ', "ll75W": ' + j(it["ll75W"])
             + ', "nllW": ' + j(it["nllW"]) + ', "zk": ' + j(it["zk"]) + ', "soundDb": ' + j(it["soundDb"])
-            + ', "page": ' + str(it["page"]) + ', "section": ' + ts_str(it["section"]) + ', "table": ' + ts_str(it["table"]) + " }")
+            + PAGE_FIELD_COMMA + str(it["page"]) + ', "section": ' + ts_str(it["section"]) + ', "table": ' + ts_str(it["table"]) + " }")
 
 def abb_dim(it):
     fields = ["kva", "aMm", "bMm", "hMm", "b1Mm", "b2Mm", "eMm", "diaMm", "gMm", "weightKg"]
     parts = [f'"{k}": ' + j(it[k]) for k in fields]
-    parts.append('"page": ' + str(it["page"]))
-    parts.append('"section": ' + ts_str(it["section"]))
-    parts.append('"table": ' + ts_str(it["table"]))
+    parts.extend([PAGE_FIELD + str(it["page"]), '"section": ' + ts_str(it["section"]), '"table": ' + ts_str(it["table"])])
     return "{ " + ", ".join(parts) + " }"
 
 def abb_desc(d):
@@ -267,9 +273,7 @@ export const ABB_INTEGRITY_SAMPLER = {
   itemsCount: """ + str(len(abb["items"])) + """,
   lossItemsCount: """ + str(len(abb["lossItems"])) + """,
   ip00DimsCount: """ + str(len(abb["ip00Dims"])) + """,
-  largeItemsCount: """ + str(len(abb["largeItems"])) + """,
-} as const;
-"""
+  largeItemsCount: """ + str(len(abb["largeItems"])) + TS_CONST_FOOTER
 
 open(f"{OUT}/chatbot-abb-kb.ts", "w", encoding="utf-8").write(abb_ts)
 print("→ chatbot-abb-kb.ts", len(abb_ts), "chars")
@@ -285,7 +289,7 @@ def brk_item(x):
         '"ref": ' + ts_str(x["ref"]),
         '"price": ' + j(x["price"]),
         '"auxA": ' + ("null" if x.get("auxA") is None else j(x["auxA"])),
-        '"page": ' + str(x["page"]),
+        PAGE_FIELD + str(x["page"]),
         '"part": ' + ts_str(x["part"]),
         '"subsection": ' + ts_str(x.get("subsection") or ""),
         '"desc": ' + ts_str(x.get("desc") or ""),
@@ -354,9 +358,7 @@ export const SCHNEIDER_INTEGRITY_SAMPLER = {
   atv320u04n4b: """ + j(_a["price"]) + """,
   lc1dt20m7: """ + j(_l["price"]) + """,
   r9r51225: """ + j(_r["price"]) + """,
-  pages: """ + str(brk["meta"]["pages"]) + """,
-} as const;
-"""
+  pages: """ + str(brk["meta"]["pages"]) + TS_CONST_FOOTER
 
 open(f"{OUT}/chatbot-schneider-kb.ts", "w", encoding="utf-8").write(brk_ts)
 print("→ chatbot-schneider-kb.ts", len(brk_ts), "chars")
@@ -371,7 +373,7 @@ chunks = pages["chunks"]
 def chunk_row(c):
     parts = [
         '"doc": ' + ts_str(c["doc"]),
-        '"page": ' + str(c["page"]),
+        PAGE_FIELD + str(c["page"]),
         '"part": ' + ("null" if c.get("part") is None else str(c["part"])),
         '"chapter": ' + ("null" if c.get("chapter") is None else str(c["chapter"])),
         '"table": ' + ("null" if c.get("table") is None else str(c["table"])),
@@ -434,9 +436,7 @@ export const REF_PAGES_INTEGRITY_SAMPLER = {
   egycode2ImagePages: """ + str(docs_stats.get("egycode-2", {}).get("imagePages", 0)) + """,
   elsewedyChunks: """ + str(docs_stats.get("elsewedy", {}).get("chunks", 0)) + """,
   schneiderChunks: """ + str(docs_stats.get("schneider-brk", {}).get("chunks", 0)) + """,
-  dpsChunks: """ + str(docs_stats.get("saudi-dps", {}).get("chunks", 0)) + """,
-} as const;
-"""
+  dpsChunks: """ + str(docs_stats.get("saudi-dps", {}).get("chunks", 0)) + TS_CONST_FOOTER
 
 open(f"{OUT}/chatbot-refs-pages-kb.ts", "w", encoding="utf-8").write(pages_ts)
 print("→ chatbot-refs-pages-kb.ts", len(pages_ts), "chars")

@@ -26,6 +26,9 @@ ADMIN_PW = open("/home/z/my-project/.admin_pw").read().strip()
 UA = ("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
 VP = {"width": 390, "height": 844}
+POPULAR_SECTION_TEXT = "أشهر المقالات"
+ARTICLE_COVER_SEL = 'img[src*="article-etap-cover.jpg"]'
+CHATBOT_WINDOW_SEL = ".chatbot-window"
 
 fails = []
 def check(name, cond, detail=""):
@@ -78,15 +81,15 @@ with sync_playwright() as p:
     # ---------- A1: Most Popular Articles on Home ----------
     open_page(pg, "/")
     try:  # section renders only after the tRPC list resolves — wait explicitly
-        pg.locator("h2", has_text="أشهر المقالات").first.wait_for(state="visible", timeout=20000)
+        pg.locator("h2", has_text=POPULAR_SECTION_TEXT).first.wait_for(state="visible", timeout=20000)
     except Exception:
         pass
-    sec = pg.locator("section", has=pg.locator("h2", has_text="أشهر المقالات")).first
+    sec = pg.locator("section", has=pg.locator("h2", has_text=POPULAR_SECTION_TEXT)).first
     check("A1a section exists on home (mobile)", sec.count() >= 0 and sec.is_visible(), "")
     card_link = sec.locator('a[href*="/articles/"]').first
     href = card_link.get_attribute("href") or ""
     check("A1b teaser card links to article", "/articles/etap-power-system-analysis-guide" in href, f"href={href}")
-    cover = sec.locator('img[src*="article-etap-cover.jpg"]').first
+    cover = sec.locator(ARTICLE_COVER_SEL).first
     check("A2a cover = real ETAP photo (home card)", cover.count() == 1 and cover.is_visible(), "")
     sec.scroll_into_view_if_needed()
     pg.wait_for_timeout(900)
@@ -96,7 +99,7 @@ with sync_playwright() as p:
     view_all.click()
     pg.wait_for_timeout(1800)
     check("A1c View All -> /articles", pg.url.rstrip("/").endswith("/articles"), f"url={pg.url}")
-    grid_cover = pg.locator('img[src*="article-etap-cover.jpg"]').first
+    grid_cover = pg.locator(ARTICLE_COVER_SEL).first
     check("A2b cover on /articles grid", grid_cover.count() == 1 and grid_cover.is_visible(), "")
     pg.wait_for_timeout(600)
     pg.screenshot(path=f"{OUT}/T21_A2_articles_grid_mobile.png")
@@ -104,7 +107,7 @@ with sync_playwright() as p:
     # ---------- A2c: detail page cover ----------
     pg.locator('a[href*="/articles/etap-power-system-analysis-guide"]').first.click()
     pg.wait_for_timeout(2200)
-    det_cover = pg.locator('img[src*="article-etap-cover.jpg"]').first
+    det_cover = pg.locator(ARTICLE_COVER_SEL).first
     check("A2c cover on article detail", det_cover.count() == 1 and det_cover.is_visible(), "")
     pg.wait_for_timeout(600)
     pg.screenshot(path=f"{OUT}/T21_A2_article_detail_mobile.png")
@@ -143,7 +146,7 @@ with sync_playwright() as p:
     chat_fab.wait_for(state="visible", timeout=8000)
     chat_fab.click()
     pg.wait_for_timeout(2200)
-    win = pg.locator(".chatbot-window").first
+    win = pg.locator(CHATBOT_WINDOW_SEL).first
     box = win.bounding_box()
     check("A4a chat window fullscreen (width)", box and box["width"] >= 389, f"box={box}")
     check("A4b chat window fullscreen (height)", box and box["height"] >= 830, f"box={box}")
@@ -156,7 +159,7 @@ with sync_playwright() as p:
     ta.fill("ما هو برنامج ETAP؟")
     pg.locator('.chatbot-window button[aria-label="إرسال"]').click()
     pg.wait_for_timeout(2600)
-    body_txt = pg.locator(".chatbot-window").inner_text()
+    body_txt = pg.locator(CHATBOT_WINDOW_SEL).inner_text()
     has_thinking = ("جارٍ التفكير" in body_txt) or ("Thinking" in body_txt)
     check("A4d neutral Thinking label shown", has_thinking, "")
     check("A4e NO provider/model name in chat DOM",
@@ -180,11 +183,11 @@ with sync_playwright() as p:
     dp.wait_for_timeout(3500)
     open_page(dp, "/")
     try:
-        dp.locator("h2", has_text="أشهر المقالات").first.wait_for(state="visible", timeout=20000)
+        dp.locator("h2", has_text=POPULAR_SECTION_TEXT).first.wait_for(state="visible", timeout=20000)
     except Exception:
         pass
     # desktop: articles section 3-col grid shot
-    dsec = dp.locator("section", has=dp.locator("h2", has_text="أشهر المقالات")).first
+    dsec = dp.locator("section", has=dp.locator("h2", has_text=POPULAR_SECTION_TEXT)).first
     dsec.scroll_into_view_if_needed()
     dp.wait_for_timeout(900)
     dgrid = dp.evaluate("""() => {
@@ -201,7 +204,7 @@ with sync_playwright() as p:
     dchat.wait_for(state="visible", timeout=8000)
     dchat.click()
     dp.wait_for_timeout(1800)
-    dbox = dp.locator(".chatbot-window").first.bounding_box()
+    dbox = dp.locator(CHATBOT_WINDOW_SEL).first.bounding_box()
     check("A5b desktop chat NOT fullscreen (420px card)", dbox and 380 <= dbox["width"] <= 430 and dbox["height"] < 700, f"box={dbox}")
     dp.screenshot(path=f"{OUT}/T21_A5_chat_desktop.png")
     dctx.close()

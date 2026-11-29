@@ -89,8 +89,8 @@ test("guest: clicking a lesson shows the LOGIN wall — no gate, no player, zero
   // Wire contract: the client never even ASKS for a video or an unlock
   // ticket while logged out (previewVideo was removed server-side entirely).
   const state = await trpcState(request);
-  expect(state.lessonVideoCalls.length).toBe(0);
-  expect(state.previewVideoCalls.length).toBe(0);
+  expect(state.lessonVideoCalls).toHaveLength(0);
+  expect(state.previewVideoCalls).toHaveLength(0);
   expect(state.unlockCalls).toBe(0);
   expect(state.unauthVideoCalls).toBe(0);
 });
@@ -117,7 +117,7 @@ test("authed student: the subscribe gate applies before lessonVideo — then the
   await expect(page.locator(GATE)).toBeVisible();
   await expect(page.locator(YT_PLAYER)).toHaveCount(0);
   const pre = await trpcState(request);
-  expect(pre.lessonVideoCalls.length).toBe(0); // never asked while gated
+  expect(pre.lessonVideoCalls).toHaveLength(0); // never asked while gated
 
   await completeSubscribeFlow(page);
 

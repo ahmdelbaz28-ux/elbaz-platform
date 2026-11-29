@@ -14,7 +14,7 @@ WORKDIR /app
 # Note: apk packages are pinned to major versions via Alpine 3.20 repos;
 # pinning exact versions would break on Alpine point releases.
 # hadolint ignore=DL3018
-RUN apk add --no-cache ca-certificates tini git git-lfs
+RUN apk add --no-cache ca-certificates git git-lfs tini
 
 # Install Node.js dependencies FIRST (better Docker layer caching)
 COPY package.json package-lock.json ./

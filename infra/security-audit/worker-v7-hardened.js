@@ -476,12 +476,12 @@ function safeEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
   if (a.length !== b.length || a.length === 0) return false;
   let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  for (let i = 0; i < a.length; i++) diff |= (a.codePointAt(i) ?? 0) ^ (b.codePointAt(i) ?? 0);
   return diff === 0;
 }
 
 async function handleTelegramRelay(request, requestUrl) {
-  const secret = (typeof TG_RELAY_SECRET !== 'undefined' && TG_RELAY_SECRET) ? TG_RELAY_SECRET : undefined;
+  const secret = TG_RELAY_SECRET || undefined;
   if (!secret) {
     return new Response(JSON.stringify({ ok: false, description: 'relay not configured' }), {
       status: 503,
@@ -503,7 +503,7 @@ async function handleTelegramRelay(request, requestUrl) {
     });
   }
   const methodPath = requestUrl.pathname.slice('/tg/'.length); // e.g. bot<token>/getMe
-  if (!/^bot[0-9A-Za-z_:\-]+\/[A-Za-z]+$/.test(methodPath)) {
+  if (!/^bot[0-9A-Za-z_:-]+\/[A-Za-z]+$/.test(methodPath)) {
     return new Response(JSON.stringify({ ok: false, description: 'bad relay path' }), {
       status: 404,
       headers: { 'Content-Type': 'application/json' },
@@ -560,7 +560,7 @@ async function ytRelayToken() {
 
 function ytDecodeJsonStringLiteral(raw) {
   try { return JSON.parse(`"${raw}"`); } catch {
-    return raw.replaceAll('\\u0026', '&').replaceAll('\\"', '"').replaceAll('\\\\', '\\');
+    return raw.replaceAll(String.raw`\u0026`, '&').replaceAll(String.raw`\"`, '"').replaceAll(String.raw`\\`, '\\');
   }
 }
 
@@ -692,7 +692,7 @@ async function ytFetchText(url, init) {
   try {
     const res = await fetch(url, {
       ...init,
-      headers: { 'User-Agent': YT_UA, 'Accept-Language': 'ar,en;q=0.8', ...(init && init.headers) },
+      headers: { 'User-Agent': YT_UA, 'Accept-Language': 'ar,en;q=0.8', ...(init?.headers) },
       signal: AbortSignal.timeout(YT_FETCH_TIMEOUT_MS),
     });
     if (!res.ok) return null;
@@ -834,12 +834,9 @@ async function handleYoutubeRelay(request, requestUrl, ctx) {
 
 async function handleRequest(request, _env, ctx) {
   // ✅ SECURITY FIX (audit run-1): read the worker var from the module scope or env binding.
-  try { EDGE_ORIGIN_SECRET = (typeof EDGE_ORIGIN_SECRET !== 'undefined' && EDGE_ORIGIN_SECRET) ? EDGE_ORIGIN_SECRET : ((_env && _env.EDGE_ORIGIN_SECRET) || undefined); } catch { /* not configured */ }
-  try { TG_RELAY_SECRET = (typeof TG_RELAY_SECRET !== 'undefined' && TG_RELAY_SECRET) ? TG_RELAY_SECRET : ((_env && _env.TG_RELAY_SECRET) || undefined); } catch { /* not configured */ }
+  try { EDGE_ORIGIN_SECRET = EDGE_ORIGIN_SECRET || (_env?.EDGE_ORIGIN_SECRET || undefined); } catch { /* not configured */ }
+  try { TG_RELAY_SECRET = TG_RELAY_SECRET || (_env?.TG_RELAY_SECRET || undefined); } catch { /* not configured */ }
   const requestUrl = new URL(request.url);
-  const pathname = requestUrl.pathname;
-  const ext = pathname.substring(pathname.lastIndexOf('.') + 1).toLowerCase();
-  const filename = pathname.substring(pathname.lastIndexOf('/') + 1);
 
   // Handle CORS preflight
   if (request.method === 'OPTIONS') {
@@ -847,90 +844,125 @@ async function handleRequest(request, _env, ctx) {
   }
 
   // Telegram transport relay — own gate, before the WAF (see handler docs).
-  if (requestUrl.pathname === '/tg' || requestUrl.pathname.startsWith('/tg/')) {
-    try {
-      const relayResponse = await handleTelegramRelay(request, requestUrl);
-      return addSecurityHeaders(relayResponse, requestUrl);
-    } catch (err) {
-      console.error('Telegram relay failed:', err);
-      return new Response(JSON.stringify({ ok: false, description: 'relay upstream error' }), {
-        status: 502,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
-  }
+  const tgRelay = await telegramRelayRoute(request, requestUrl);
+  if (tgRelay) return tgRelay;
 
-  // YouTube data relay — own gate, before the WAF (same pattern as /tg):
-  // YouTube titles/ids in query strings must never trip text heuristics, and
-  // the relay has its own strict parameter grammar + derived-token gate.
-  if (requestUrl.pathname === '/yt' || requestUrl.pathname.startsWith('/yt/')) {
-    try {
-      const relayResponse = await handleYoutubeRelay(request, requestUrl, ctx);
-      return addSecurityHeaders(relayResponse, requestUrl);
-    } catch (err) {
-      console.error('YouTube relay failed:', err);
-      return new Response(JSON.stringify({ ok: false, error: 'relay upstream error' }), {
-        status: 502,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
-  }
+  // YouTube data relay — own gate, before the WAF (same pattern as /tg).
+  const ytRelay = await youtubeRelayRoute(request, requestUrl, ctx);
+  if (ytRelay) return ytRelay;
 
-  // 🚀 PERFORMANCE: Edge caching for static assets using Cache API
-  // This gives us FULL control over cache TTL at the Cloudflare edge,
-  // overriding any stale cache from the origin's old Cache-Control headers.
-  // ✅ SECURITY FIX (audit run-1): restricted to the origin's own immutable
-  // namespace (/assets/, content-hashed) — the extension-only match previously
-  // let ANY path ending in a static extension skip the entire WAF pipeline and
-  // pinned non-200 responses at the PoP for a year. Cached responses are now
-  // normalized through addSecurityHeaders/addCORSHeaders like every other path.
+  // 🚀 PERFORMANCE: edge-cache serve for immutable /assets/ (see helper docs).
+  const cachedAsset = await serveCacheableAsset(request, requestUrl, ctx);
+  if (cachedAsset) return cachedAsset;
+
+  // Security stages pipeline (v7: no botScoring, no rateLimit)
+  const blocked = runSecurityStages(request, requestUrl);
+  if (blocked) return blocked;
+
+  // Proxy to origin
+  return proxyToOrigin(request, requestUrl);
+}
+
+// Telegram transport relay — own gate, before the WAF (see handler docs):
+// bot message bodies can trip text heuristics, and the relay has its own
+// strict path grammar + secret gate instead. Returns null when the request
+// is not a /tg route.
+async function telegramRelayRoute(request, requestUrl) {
+  if (requestUrl.pathname !== '/tg' && !requestUrl.pathname.startsWith('/tg/')) return null;
+  try {
+    const relayResponse = await handleTelegramRelay(request, requestUrl);
+    return addSecurityHeaders(relayResponse, requestUrl);
+  } catch (err) {
+    console.error('Telegram relay failed:', err);
+    return new Response(JSON.stringify({ ok: false, description: 'relay upstream error' }), {
+      status: 502,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+}
+
+// YouTube data relay — own gate, before the WAF (same pattern as /tg):
+// YouTube titles/ids in query strings must never trip text heuristics, and
+// the relay has its own strict parameter grammar + derived-token gate.
+// Returns null when the request is not a /yt route.
+async function youtubeRelayRoute(request, requestUrl, ctx) {
+  if (requestUrl.pathname !== '/yt' && !requestUrl.pathname.startsWith('/yt/')) return null;
+  try {
+    const relayResponse = await handleYoutubeRelay(request, requestUrl, ctx);
+    return addSecurityHeaders(relayResponse, requestUrl);
+  } catch (err) {
+    console.error('YouTube relay failed:', err);
+    return new Response(JSON.stringify({ ok: false, error: 'relay upstream error' }), {
+      status: 502,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+}
+
+// 🚀 PERFORMANCE: Edge caching for static assets using Cache API.
+// This gives us FULL control over cache TTL at the Cloudflare edge,
+// overriding any stale cache from the origin's old Cache-Control headers.
+// ✅ SECURITY FIX (audit run-1): restricted to the origin's own immutable
+// namespace (/assets/, content-hashed) — the extension-only match previously
+// let ANY path ending in a static extension skip the entire WAF pipeline and
+// pinned non-200 responses at the PoP for a year. Cached responses are now
+// normalized through addSecurityHeaders/addCORSHeaders like every other path.
+// Returns null when the request is not a cacheable asset (caller falls
+// through to the WAF pipeline / origin proxy).
+async function serveCacheableAsset(request, requestUrl, ctx) {
+  const pathname = requestUrl.pathname;
+  const ext = pathname.substring(pathname.lastIndexOf('.') + 1).toLowerCase();
+  const filename = pathname.substring(pathname.lastIndexOf('/') + 1);
   const isCacheableAsset =
-    requestUrl.pathname.startsWith('/assets/') &&
+    pathname.startsWith('/assets/') &&
     ['js', 'css', 'mjs', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'avif', 'ico', 'woff', 'woff2', 'ttf', 'eot', 'otf'].includes(ext) &&
     !['sw.js', 'cache-nuke.js', 'rtl-detect.js', 'clarity.js', 'pii-mask.js', 'build-id.json'].includes(filename) &&
     !filename.startsWith('workbox-');
+  if (!isCacheableAsset || request.method !== 'GET') return null;
 
-  if (isCacheableAsset && request.method === 'GET') {
-    const cacheKey = new Request(requestUrl.toString(), request);
-    const cache = caches.default;
+  const cacheKey = new Request(requestUrl.toString(), request);
+  const cache = caches.default;
 
-    // Check if we have a cached response
-    const cachedResponse = await cache.match(cacheKey);
-    if (cachedResponse) {
-      // Serve from edge cache — instant!
-      return addSecurityHeaders(addCORSHeaders(cachedResponse, request), requestUrl);
-    }
-
-    // Not cached → fetch from origin, cache it, then serve
-    const originRequest = addRequestHeaders(request);
-    try {
-      const originResponse = await fetch(originRequest);
-      // ✅ SECURITY FIX (audit run-1): never pin non-success responses at the edge.
-      if (!originResponse.ok) {
-        return addSecurityHeaders(addCORSHeaders(originResponse, request), requestUrl);
-      }
-      // Clone and add proper headers
-      const newHeaders = new Headers(originResponse.headers);
-      newHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
-      newHeaders.set('CDN-Cache-Control', 'public, max-age=31536000');
-
-      const responseToCache = new Response(originResponse.body, {
-        status: originResponse.status,
-        statusText: originResponse.statusText,
-        headers: newHeaders,
-      });
-
-      // Store in edge cache for 1 year (ctx.waitUntil ensures it completes)
-      const normalized = addSecurityHeaders(addCORSHeaders(responseToCache, request), requestUrl);
-      ctx.waitUntil(cache.put(cacheKey, normalized.clone()));
-
-      return normalized;
-    } catch {
-      // Intentionally ignored: best-effort edge-cache write — fall through to normal proxy on error. — SonarCloud S2486
-    }
+  // Check if we have a cached response
+  const cachedResponse = await cache.match(cacheKey);
+  if (cachedResponse) {
+    // Serve from edge cache — instant!
+    return addSecurityHeaders(addCORSHeaders(cachedResponse, request), requestUrl);
   }
 
-  // Security stages pipeline (v7: no botScoring, no rateLimit)
+  // Not cached → fetch from origin, cache it, then serve
+  const originRequest = addRequestHeaders(request);
+  try {
+    const originResponse = await fetch(originRequest);
+    // ✅ SECURITY FIX (audit run-1): never pin non-success responses at the edge.
+    if (!originResponse.ok) {
+      return addSecurityHeaders(addCORSHeaders(originResponse, request), requestUrl);
+    }
+    // Clone and add proper headers
+    const newHeaders = new Headers(originResponse.headers);
+    newHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
+    newHeaders.set('CDN-Cache-Control', 'public, max-age=31536000');
+
+    const responseToCache = new Response(originResponse.body, {
+      status: originResponse.status,
+      statusText: originResponse.statusText,
+      headers: newHeaders,
+    });
+
+    // Store in edge cache for 1 year (ctx.waitUntil ensures it completes)
+    const normalized = addSecurityHeaders(addCORSHeaders(responseToCache, request), requestUrl);
+    ctx.waitUntil(cache.put(cacheKey, normalized.clone()));
+
+    return normalized;
+  } catch {
+    // Intentionally ignored: best-effort edge-cache write — fall through to normal proxy on error. — SonarCloud S2486
+    return null;
+  }
+}
+
+// Security stages pipeline (v7: no botScoring, no rateLimit).
+// Returns the first stage's block response (with security headers), or null.
+function runSecurityStages(request, requestUrl) {
   const securityStages = [
     stage1_enforceHTTPS,
     stage2_blockBadASNs,
@@ -947,8 +979,11 @@ async function handleRequest(request, _env, ctx) {
     const result = stage(request);
     if (result) return addSecurityHeaders(result, requestUrl);
   }
+  return null;
+}
 
-  // Proxy to origin
+// Proxy the (WAF-clean) request to the origin with hardened headers.
+async function proxyToOrigin(request, requestUrl) {
   const originRequest = addRequestHeaders(request);
 
   try {
@@ -982,13 +1017,13 @@ async function handleRequest(request, _env, ctx) {
 // origin URL with ONE derived HMAC header — this is never an open proxy.
 const YT_SYNC_PLAYLIST_ID = 'PLeeb5_Qjhcgc';
 const YT_SYNC_INGEST_URL = 'https://ahmdelbaz28-ahmdrtap.hf.space/api/yt-sync/ingest';
-const YT_SYNC_UNAVAILABLE_TITLES = [
+const YT_SYNC_UNAVAILABLE_TITLES = new Set([
   'private video', 'deleted video', 'video unavailable',
   'فيديو خاص', 'فيديو محذوف', 'الفيديو غير متاح', 'هذا الفيديو غير متاح',
-];
+]);
 
 async function ytSyncPushToOrigin(env) {
-  const secret = (env && env.SYNC_INGEST_SECRET) || '';
+  const secret = (env?.SYNC_INGEST_SECRET) || '';
   if (typeof secret !== 'string' || secret.length < 16) {
     return { skipped: 'SYNC_INGEST_SECRET not configured — sync push dormant' };
   }
@@ -996,7 +1031,7 @@ async function ytSyncPushToOrigin(env) {
   const videos = items.filter((v) => {
     if (!YT_VIDEO_ID_RE.test(v.videoId) || !v.title) return false;
     const norm = v.title.trim().toLowerCase().replace(/[[\]()]/g, '').replace(/\s+/g, ' ');
-    return !YT_SYNC_UNAVAILABLE_TITLES.includes(norm);
+    return !YT_SYNC_UNAVAILABLE_TITLES.has(norm);
   });
   if (videos.length === 0) {
     console.log('[YtSyncPush] playlist empty or throttled — nothing to push');

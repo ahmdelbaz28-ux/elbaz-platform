@@ -25,19 +25,21 @@ export class CoursesPage {
   async getCourses(): Promise<CourseCard[]> {
     const cards = this.page.locator('[data-testid="course-card"], [class*="course-card"], article[class*="course"], a[href*="/courses/"]');
     const count = await cards.count();
-    const courses: CourseCard[] = [];
 
-    for (let i = 0; i < count; i++) {
-      const card = cards.nth(i);
-      const title = (await card.locator('h2, h3, [class*="title"], [data-testid="course-title"]').first().textContent().catch(() => ""))?.trim() ?? "";
-      const price = (await card.locator('[class*="price"], [data-testid="course-price"], .amount').first().textContent().catch(() => ""))?.trim() ?? "";
-      const rating = (await card.locator('[class*="rating"], [data-testid="course-rating"], .stars').first().getAttribute("aria-label").catch(() => null))
-        ?? (await card.locator('[class*="rating"], [data-testid="course-rating"], .stars').first().textContent().catch(() => ""))?.trim() ?? "";
-      const category = (await card.locator('[class*="category"], [data-testid="course-category"], .badge, .tag').first().textContent().catch(() => ""))?.trim() ?? "";
-      const url = (await card.locator("a").first().getAttribute("href").catch(() => "")) ?? "";
+    // Per-card reads are independent DOM queries — parallelize (S9382) while
+    // keeping card order in the result (Promise.all preserves index order).
+    const courses: CourseCard[] = await Promise.all(
+      Array.from({ length: count }, (_, i) => cards.nth(i)).map(async (card) => {
+        const title = (await card.locator('h2, h3, [class*="title"], [data-testid="course-title"]').first().textContent().catch(() => ""))?.trim() ?? "";
+        const price = (await card.locator('[class*="price"], [data-testid="course-price"], .amount').first().textContent().catch(() => ""))?.trim() ?? "";
+        const rating = (await card.locator('[class*="rating"], [data-testid="course-rating"], .stars').first().getAttribute("aria-label").catch(() => null))
+          ?? (await card.locator('[class*="rating"], [data-testid="course-rating"], .stars').first().textContent().catch(() => ""))?.trim() ?? "";
+        const category = (await card.locator('[class*="category"], [data-testid="course-category"], .badge, .tag').first().textContent().catch(() => ""))?.trim() ?? "";
+        const url = (await card.locator("a").first().getAttribute("href").catch(() => "")) ?? "";
 
-      courses.push({ title, price, rating, category, url });
-    }
+        return { title, price, rating, category, url };
+      }),
+    );
     return courses;
   }
 

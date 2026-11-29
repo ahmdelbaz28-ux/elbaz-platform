@@ -11,15 +11,26 @@
 // bypass the canonical 302 (raw *.hf.space → ahmedelbaz.qzz.io).
 // ═══════════════════════════════════════════════════════════════════════════
 import { chromium } from "playwright";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+
+// S5443: write probe screenshots to a project-local directory instead of the
+// publicly writable /tmp.
+const OUT_DIR = path.join(process.cwd(), ".cache", "probe-out");
+mkdirSync(OUT_DIR, { recursive: true });
+const shot = (name) => path.join(OUT_DIR, name);
 
 const BASE = process.env.BASE_URL || "http://localhost:4173";
 const fwd = process.env.FWD_HOST ? { "X-Forwarded-Host": process.env.FWD_HOST, "X-Forwarded-Proto": "https" } : undefined;
 const headers = fwd || {};
 
 const results = [];
+// S5145: detail text comes from upstream pages/responses — strip control
+// characters so it cannot forge or tamper with log lines.
+const sanitizeLog = (s) => String(s).replace(/[\u0000-\u001f\u007f]/g, " ");
 const ok = (name, pass, detail) => {
   results.push({ name, pass, detail });
-  console.log(`${pass ? "PASS" : "FAIL"}  ${name}${detail ? " — " + detail : ""}`);
+  console.log(`${pass ? "PASS" : "FAIL"}  ${sanitizeLog(name)}${detail ? " — " + sanitizeLog(detail) : ""}`);
 };
 
 // Known noise, not product bugs:
@@ -176,7 +187,7 @@ try {
   } else {
     ok("FAB click after dismissal: chat opens OR auth-redirects to /login (by design)", false, "FAB missing");
   }
-  await fresh.screenshot({ path: "/tmp/tour-first-visit.png" });
+  await fresh.screenshot({ path: shot("tour-first-visit.png") });
   await fresh.close();
 
   // ── 6. Returning (still anonymous) visitor: FAB responds safely ──
@@ -194,7 +205,7 @@ try {
     const chatOpen = (await page.locator("textarea, [role='log']").count()) > 0;
     ok("anonymous FAB click → auth-redirect to /login (by design)", chatOpen || landed.includes("login"), `landed=${landed}`);
   }
-  await page.screenshot({ path: "/tmp/tour-home.png" });
+  await page.screenshot({ path: shot("tour-home.png") });
 
   await browser.close();
   const failed = results.filter((r) => !r.pass);

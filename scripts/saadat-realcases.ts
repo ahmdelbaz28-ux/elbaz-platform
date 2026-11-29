@@ -62,7 +62,8 @@ for (const c of CASES) {
   const intent = hasSaadatIntent(c.query);
   const id = resolveProblemId(c.query);
   const ids = resolveProblemIds(c.query);
-  const hits = intent ? retrieveSaadat(c.query, c.mode === "instant" ? 1 : 3) : [];
+  const topK = c.mode === "instant" ? 1 : 3;
+  const hits = intent ? retrieveSaadat(c.query, topK) : [];
   const block = intent ? buildSaadatContextBlock(c.query, "ar", c.mode) : "";
   const prompt = getSystemPrompt("ar", c.mode, "", false, undefined, undefined, false,
     c.query, false, "full", block);
@@ -88,10 +89,12 @@ for (const c of CASES) {
   if (c.groundTruth !== undefined) console.log(`   R4 book-answer "${c.groundTruth}" in production prompt: ${r4 ? "OK" : "FAIL"}`);
   if (c.expectId !== undefined) console.log(`   R4b prefilled citation line in prompt: ${r4b ? "OK" : "FAIL"}`);
   console.log(`   R5 prompt=${prompt.length} chars (budget ${c.mode === "instant" ? INSTANT_BUDGET : THINKING_BUDGET}) ${r5 ? "OK" : "FAIL"}`);
-  console.log(`   hits: ${hits.map((h) => `${h.id}(ch${h.ch},p${h.page},${h.reason})`).join(" ") || "—"}`);
+  const hitList = hits.map((h) => `${h.id}(ch${h.ch},p${h.page},${h.reason})`).join(" ") || "—";
+  console.log(`   hits: ${hitList}`);
   console.log(`   block: ${block.length} chars`);
 }
 
 console.log("\n═══════ SUMMARY ═══════");
-console.log(`  PASS ${pass}/${pass + fail}${failures.length ? ` — FAILURES: ${failures.join(" | ")}` : ""}`);
+const failureNote = failures.length ? ` — FAILURES: ${failures.join(" | ")}` : "";
+console.log(`  PASS ${pass}/${pass + fail}${failureNote}`);
 if (fail > 0) process.exitCode = 1;

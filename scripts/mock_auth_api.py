@@ -9,6 +9,9 @@ import json, threading, http.server, socketserver, urllib.parse
 
 MOCK_PORT = 4599
 MOCK_BASE = f"http://127.0.0.1:{MOCK_PORT}"
+JSON_CT = "application/json"
+TRPC_PREFIX = "/api/trpc/"
+PROC_AUTH_ME = "auth.me"
 
 USER = {"id": 77, "username": "sessiontester", "name": "Session Tester", "role": "user", "email": None}
 
@@ -21,7 +24,7 @@ state = {"logged_out": False, "auth_me_calls": 0}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    def _send(self, code, payload, extra_headers=None, content_type="application/json"):
+    def _send(self, code, payload, extra_headers=None, content_type=JSON_CT):
         body = json.dumps(payload).encode() if payload is not None else b""
         self.send_response(code)
         self.send_header("Content-Type", content_type)
@@ -41,7 +44,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def log_message(self, *a):
-        pass
+        """Intentional no-op: silence per-request logging of the mock server."""
 
     def do_OPTIONS(self):
         self.send_response(204)
@@ -49,96 +52,95 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def _send_401_unauthorized(self):
+        body = json.dumps({
+            "error": {"json": {
+                "message": "UNAUTHORIZED",
+                "code": -32001,
+                "data": {"code": "UNAUTHORIZED", "httpStatus": 401, "path": PROC_AUTH_ME},
+            }}
+        }).encode()
+        self.send_response(401)
+        self.send_header("Content-Type", JSON_CT)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Credentials", "true")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _has_session(self):
+        raw_cookie = self.headers.get("cookie") or ""
+        has_cookie_session = any(
+            p.strip().startswith("elbaz_auth=") and p.strip() != "elbaz_auth="
+            for p in raw_cookie.split(";")
+        )
+        has_bearer_session = bool(
+            (self.headers.get("authorization") or "").replace("Bearer ", "").strip()
+            or (self.headers.get("x-auth-token") or "").strip()
+        )
+        return has_cookie_session or has_bearer_session
+
+    def _handle_auth_me(self):
+        state["auth_me_calls"] += 1
+        # ✅ FAITHFUL GUEST CONTRACT (2026-11-14): production extractAuthToken
+        # requires a non-empty elbaz_auth cookie value OR a Bearer header —
+        # anything else is a GUEST and authedQuery answers 401 UNAUTHORIZED.
+        # The mock used to answer 200 for everyone, which masked the guest
+        # path (W8). Mirror the production rule exactly.
+        if not self._has_session():
+            self._send_401_unauthorized()
+            return
+        # Production contract: auth.logout REVOKES the session server-side,
+        # so an auth.me racing the logout (logout onSuccess invalidate())
+        # comes back 401 UNAUTHORIZED — no user, and CRUCIALLY no
+        # x-renewed-token that the client fetch wrapper would re-store
+        # into localStorage after removeStoredToken() already ran.
+        if state["logged_out"]:
+            self._send_401_unauthorized()
+            return
+        auth = self.headers.get("authorization") or ""
+        headers = []
+        if mode["renew"] == "on" and auth:
+            # Production contract: the renewal path re-mints the JWT and
+            # delivers it BOTH as the renewed cookie pair (web) and as the
+            # x-renewed-token header (native Bearer clients).
+            headers.append(("X-Renewed-Token", TOKEN_V2))
+            headers.append(("Set-Cookie", f"elbaz_auth={TOKEN_V2}; Max-Age=2592000; Path=/; SameSite=None; Secure; HttpOnly"))
+        # ✅ ROOT-CURE (2026-11-14): auth.me SUCCESS now ALWAYS re-sets the
+        # JS-readable flag cookie (production me() does this unconditionally
+        # — the flag can never drift apart from the live session again).
+        headers.append(("Set-Cookie", "elbaz_auth_flag=1; Max-Age=2592000; Path=/; SameSite=None; Secure"))
+        self._send(200, {"result": {"data": {"json": USER}}}, headers)
+
+    def _handle_control(self, parsed):
+        q = urllib.parse.parse_qs(parsed.query)
+        if "renew" in q:
+            mode["renew"] = q["renew"][0]
+        if "logged_out" in q:
+            state["logged_out"] = q["logged_out"][0] == "1"
+        if "reset_calls" in q:
+            state["auth_me_calls"] = 0
+        self._send(200, {"mode": mode, "auth_me_calls": state["auth_me_calls"]})
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
         if path == "/__control":
-            q = urllib.parse.parse_qs(parsed.query)
-            if "renew" in q:
-                mode["renew"] = q["renew"][0]
-            if "logged_out" in q:
-                state["logged_out"] = q["logged_out"][0] == "1"
-            if "reset_calls" in q:
-                state["auth_me_calls"] = 0
-            self._send(200, {"mode": mode, "auth_me_calls": state["auth_me_calls"]})
+            self._handle_control(parsed)
             return
 
         if path in ("/api/version", "/api/env", "/api/health"):
             self._send(200, {"status": "ok", "version": "e2e-mock"})
             return
 
-        if not path.startswith("/api/trpc/"):
+        if not path.startswith(TRPC_PREFIX):
             self._send(404, {"error": "not found"})
             return
 
-        name = path.split("/api/trpc/")[1].split("?")[0]
-        if name == "auth.me":
-            state["auth_me_calls"] += 1
-            # ✅ FAITHFUL GUEST CONTRACT (2026-11-14): production extractAuthToken
-            # requires a non-empty elbaz_auth cookie value OR a Bearer header —
-            # anything else is a GUEST and authedQuery answers 401 UNAUTHORIZED.
-            # The mock used to answer 200 for everyone, which masked the guest
-            # path (W8). Mirror the production rule exactly.
-            raw_cookie = self.headers.get("cookie") or ""
-            has_cookie_session = any(
-                p.strip().startswith("elbaz_auth=") and p.strip() != "elbaz_auth="
-                for p in raw_cookie.split(";")
-            )
-            has_bearer_session = bool(
-                (self.headers.get("authorization") or "").replace("Bearer ", "").strip()
-                or (self.headers.get("x-auth-token") or "").strip()
-            )
-            if not (has_cookie_session or has_bearer_session):
-                body = json.dumps({
-                    "error": {"json": {
-                        "message": "UNAUTHORIZED",
-                        "code": -32001,
-                        "data": {"code": "UNAUTHORIZED", "httpStatus": 401, "path": "auth.me"},
-                    }}
-                }).encode()
-                self.send_response(401)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.send_header("Access-Control-Allow-Credentials", "true")
-                self.end_headers()
-                self.wfile.write(body)
-                return
-            # Production contract: auth.logout REVOKES the session server-side,
-            # so an auth.me racing the logout (logout onSuccess invalidate())
-            # comes back 401 UNAUTHORIZED — no user, and CRUCIALLY no
-            # x-renewed-token that the client fetch wrapper would re-store
-            # into localStorage after removeStoredToken() already ran.
-            if state["logged_out"]:
-                body = json.dumps({
-                    "error": {"json": {
-                        "message": "UNAUTHORIZED",
-                        "code": -32001,
-                        "data": {"code": "UNAUTHORIZED", "httpStatus": 401, "path": "auth.me"},
-                    }}
-                }).encode()
-                self.send_response(401)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.send_header("Access-Control-Allow-Credentials", "true")
-                self.end_headers()
-                self.wfile.write(body)
-                return
-            auth = self.headers.get("authorization") or ""
-            headers = []
-            if mode["renew"] == "on" and auth:
-                # Production contract: the renewal path re-mints the JWT and
-                # delivers it BOTH as the renewed cookie pair (web) and as the
-                # x-renewed-token header (native Bearer clients).
-                headers.append(("X-Renewed-Token", TOKEN_V2))
-                headers.append(("Set-Cookie", f"elbaz_auth={TOKEN_V2}; Max-Age=2592000; Path=/; SameSite=None; Secure; HttpOnly"))
-            # ✅ ROOT-CURE (2026-11-14): auth.me SUCCESS now ALWAYS re-sets the
-            # JS-readable flag cookie (production me() does this unconditionally
-            # — the flag can never drift apart from the live session again).
-            headers.append(("Set-Cookie", "elbaz_auth_flag=1; Max-Age=2592000; Path=/; SameSite=None; Secure"))
-            self._send(200, {"result": {"data": {"json": USER}}}, headers)
+        name = path.split(TRPC_PREFIX)[1].split("?")[0]
+        if name == PROC_AUTH_ME:
+            self._handle_auth_me()
             return
 
         self._send(404, {"error": f"unknown GET procedure {name}"})
@@ -146,10 +148,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
-        if not path.startswith("/api/trpc/"):
+        if not path.startswith(TRPC_PREFIX):
             self._send(404, {"error": "not found"})
             return
-        name = path.split("/api/trpc/")[1].split("?")[0]
+        name = path.split(TRPC_PREFIX)[1].split("?")[0]
 
         if name == "auth.login":
             state["logged_out"] = False  # a fresh login starts a live session

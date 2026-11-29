@@ -53,6 +53,74 @@ def http(url, data=None, headers=None, timeout=25):
     return urllib.request.urlopen(req, timeout=timeout)
 
 
+def _title_from_runs(t):
+    if isinstance(t.get("runs"), list) and t["runs"]:
+        return t["runs"][0].get("text", "")
+    return None
+
+
+def _title_of(node):
+    """Direct title string attached to this InnerTube node, if any."""
+    if not isinstance(node, dict):
+        return None
+    t = node.get("title")
+    if not isinstance(t, dict):
+        return None
+    if isinstance(t.get("content"), str):
+        return t["content"]
+    return _title_from_runs(t)
+
+
+def _find_title(node):
+    """First title string found in an InnerTube subtree (depth-first)."""
+    direct = _title_of(node)
+    if direct:
+        return direct
+    if isinstance(node, dict):
+        for v in node.values():
+            r = _find_title(v)
+            if r:
+                return r
+    elif isinstance(node, list):
+        for c in node:
+            r = _find_title(c)
+            if r:
+                return r
+    return None
+
+
+def _collect_lockup(lv, out, seen):
+    vid = lv.get("contentId")
+    if isinstance(vid, str) and VIDEO_ID_RE.match(vid) and vid not in seen:
+        seen.add(vid)
+        out.append({"videoId": vid, "title": _find_title(lv) or ""})
+
+
+def _collect_renderer(pr, out, seen):
+    if isinstance(pr, dict) and isinstance(pr.get("videoId"), str) and pr["videoId"] not in seen:
+        seen.add(pr["videoId"])
+        out.append({"videoId": pr["videoId"], "title": _find_title(pr) or ""})
+
+
+def _walk_innertube(node, out, seen):
+    """Depth-first walk collecting lockupViewModel / playlistVideoRenderer rows."""
+    if isinstance(node, list):
+        for c in node:
+            _walk_innertube(c, out, seen)
+        return
+    if not isinstance(node, dict):
+        return
+    lv = node.get("lockupViewModel")
+    if isinstance(lv, dict):
+        _collect_lockup(lv, out, seen)
+    pr = node.get("playlistVideoRenderer")
+    if isinstance(pr, dict):
+        _collect_renderer(pr, out, seen)
+    for v in node.values():
+        if isinstance(v, (dict, list)):
+            _walk_innertube(v, out, seen)
+
+
 def parse_innertube():
     body = json.dumps({
         "context": {"client": {"clientName": "WEB", "clientVersion": "2.20241001.00.00", "hl": "ar", "gl": "EG"}},
@@ -68,51 +136,40 @@ def parse_innertube():
     except Exception as exc:
         print(f"innertube fetch failed: {exc}")
         return []
-
     out, seen = [], set()
-
-    def find_title(node):
-        if isinstance(node, dict):
-            t = node.get("title")
-            if isinstance(t, dict):
-                if isinstance(t.get("content"), str):
-                    return t["content"]
-                if isinstance(t.get("runs"), list) and t["runs"]:
-                    return t["runs"][0].get("text", "")
-            for v in node.values():
-                r = find_title(v)
-                if r:
-                    return r
-        elif isinstance(node, list):
-            for c in node:
-                r = find_title(c)
-                if r:
-                    return r
-        return None
-
-    def walk(node):
-        if isinstance(node, list):
-            for c in node:
-                walk(c)
-            return
-        if not isinstance(node, dict):
-            return
-        lv = node.get("lockupViewModel")
-        if isinstance(lv, dict):
-            vid = lv.get("contentId")
-            if isinstance(vid, str) and VIDEO_ID_RE.match(vid) and vid not in seen:
-                seen.add(vid)
-                out.append({"videoId": vid, "title": find_title(lv) or ""})
-        pr = node.get("playlistVideoRenderer")
-        if isinstance(pr, dict) and isinstance(pr.get("videoId"), str) and pr["videoId"] not in seen:
-            seen.add(pr["videoId"])
-            out.append({"videoId": pr["videoId"], "title": find_title(pr) or ""})
-        for v in node.values():
-            if isinstance(v, (dict, list)):
-                walk(v)
-
-    walk(payload)
+    _walk_innertube(payload, out, seen)
     return out
+
+
+def _decode_title(raw):
+    """JSON-decode an escaped YouTube title, falling back to &-unescaping."""
+    if not raw:
+        return ""
+    try:
+        return json.loads(f'"{raw}"')
+    except Exception:
+        return raw.replace("\\u0026", "&")
+
+
+def _parse_lockup_blocks(html, out, seen):
+    for block in html.split('"lockupViewModel"')[1:]:
+        vid = re.search(r'"contentId":"([\w-]{11})"', block) or re.search(r"/watch\?v=([\w-]{11})", block)
+        if not vid or vid.group(1) in seen:
+            continue
+        raw = re.search(r'"title":\{"content":"((?:[^"\\]|\\.)*)"', block)
+        title = _decode_title(raw.group(1) if raw else "")
+        seen.add(vid.group(1))
+        out.append({"videoId": vid.group(1), "title": title})
+
+
+def _parse_renderer_blocks(html, out, seen):
+    for block in html.split('"playlistVideoRenderer"')[1:]:
+        vid = re.search(r'"videoId":"([\w-]{11})"', block)
+        if vid and vid.group(1) not in seen:
+            raw = re.search(r'"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"\}\]', block)
+            title = _decode_title(raw.group(1) if raw else "")
+            seen.add(vid.group(1))
+            out.append({"videoId": vid.group(1), "title": title})
 
 
 def parse_html():
@@ -123,33 +180,10 @@ def parse_html():
         print(f"html fetch failed: {exc}")
         return []
     out, seen = [], set()
-    for block in html.split('"lockupViewModel"')[1:]:
-        vid = re.search(r'"contentId":"([\w-]{11})"', block) or re.search(r"/watch\?v=([\w-]{11})", block)
-        if not vid or vid.group(1) in seen:
-            continue
-        t = re.search(r'"title":\{"content":"((?:[^"\\]|\\.)*)"', block)
-        title = t.group(1) if t else ""
-        if title:
-            try:
-                title = json.loads(f'"{title}"')
-            except Exception:
-                title = title.replace("\\u0026", "&")
-        seen.add(vid.group(1))
-        out.append({"videoId": vid.group(1), "title": title})
+    _parse_lockup_blocks(html, out, seen)
     if out:
         return out
-    for block in html.split('"playlistVideoRenderer"')[1:]:
-        vid = re.search(r'"videoId":"([\w-]{11})"', block)
-        t = re.search(r'"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"\}\]', block)
-        if vid and vid.group(1) not in seen:
-            seen.add(vid.group(1))
-            title = t.group(1) if t else ""
-            if title:
-                try:
-                    title = json.loads(f'"{title}"')
-                except Exception:
-                    title = title.replace("\\u0026", "&")
-            out.append({"videoId": vid.group(1), "title": title})
+    _parse_renderer_blocks(html, out, seen)
     return out
 
 
