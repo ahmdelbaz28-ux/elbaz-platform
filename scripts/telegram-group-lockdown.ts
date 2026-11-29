@@ -540,6 +540,12 @@ async function hardenAsAdministrator(
     return;
   }
   rep.actions.push("promoteChatMember → admin with ONLY can_invite_users (post/delete/promote rights stripped; join-request gate kept)");
+  await verifyRightsAndSweep(rep, cand, botId);
+}
+
+/** S3776 helper: re-read the bot's membership, record the rights snapshot,
+ * and run the sweep when the applied rights allow it. */
+async function verifyRightsAndSweep(rep: ChatReport, cand: Candidate, botId: number): Promise<void> {
   const after = await tg<MemberInfo>("getChatMember", { chat_id: cand.id, user_id: botId }); // NOSONAR: intentional sequential verification
   const m = after.ok ? after.result : undefined;
   rep.bot_status_after = m?.status;

@@ -79,7 +79,7 @@ class WriteBackStrategy<K extends string, V> {
     return value;
   }
 
-  async write(key: K, value: V): Promise<void> {
+  write(key: K, value: V): Promise<void> {
     const cacheKey = this.buildKey(key);
     this.cache.set(cacheKey, value, { ttl: this.ttl, tags: this.tags });
     this.dirtyKeys.add(cacheKey);
@@ -106,7 +106,7 @@ class WriteBackStrategy<K extends string, V> {
     }, this.writeDelay);
 
     this.pendingWrites.set(cacheKey, { key, value, timestamp: scheduledAt, timeoutId });
-    return;
+    return Promise.resolve();
   }
 
   delete(key: K): Promise<void> {

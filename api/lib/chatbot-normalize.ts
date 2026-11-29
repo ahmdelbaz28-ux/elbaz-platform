@@ -273,15 +273,12 @@ function countMessageTextChars(messages: ChatApiMessage[]): number {
   return messages.reduce((sum, m) => sum + messageTextChars(m), 0);
 }
 
-export function normalizeChatInput(raw: unknown): { ok: true; data: NormalizedChatInput } | { ok: false; failure: NormalizeFailure } {
-  const sliced = sliceRawMessages(raw);
-  if (!sliced) {
-    return { ok: false, failure: { status: 400, code: "BAD_REQUEST", en: "Messages array is required", ar: "Messages array is required" } };
-  }
-
-  // Locate the last user message — the only one allowed to carry images.
-  const lastUserIdx = lastUserMessageIndex(sliced);
-
+/** S3776 helper: absorb every parsed message, keeping images on the last
+ * user turn only. Returns the collected state or the failure to surface. */
+function collectNormalizedMessages(
+  sliced: unknown[],
+  lastUserIdx: number,
+): { ok: true; messages: ChatApiMessage[]; imageCount: number; screenCapture: boolean } | { ok: false; failure: NormalizeFailure } {
   const messages: ChatApiMessage[] = [];
   let imageCount = 0;
   let screenCapture = false;
@@ -300,6 +297,20 @@ export function normalizeChatInput(raw: unknown): { ok: true; data: NormalizedCh
       messages.push({ role: parsed.role, content: flattenImageMessage(parsed.textParts, parsed.imageUrls) });
     }
   }
+  return { ok: true, messages, imageCount, screenCapture };
+}
+
+export function normalizeChatInput(raw: unknown): { ok: true; data: NormalizedChatInput } | { ok: false; failure: NormalizeFailure } {
+  const sliced = sliceRawMessages(raw);
+  if (!sliced) {
+    return { ok: false, failure: { status: 400, code: "BAD_REQUEST", en: "Messages array is required", ar: "Messages array is required" } };
+  }
+
+  // Locate the last user message — the only one allowed to carry images.
+  const lastUserIdx = lastUserMessageIndex(sliced);
+  const collected = collectNormalizedMessages(sliced, lastUserIdx);
+  if (!collected.ok) return collected;
+  const { messages, imageCount, screenCapture } = collected;
 
   if (messages.length === 0) {
     return { ok: false, failure: { status: 400, code: "BAD_REQUEST", en: "Messages array is required", ar: "Messages array is required" } };

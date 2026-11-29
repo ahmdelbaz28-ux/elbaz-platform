@@ -407,6 +407,8 @@ export type SizingCriterion = "ampacity" | "voltage-drop" | "short-circuit";
 export type CableInstallation = "air" | "ground" | "duct";
 export type CableSpacing = "touching" | "s15" | "s30";
 export type DepthCores = "single" | "mv1" | "other";
+export type GroundFormation = "trefoil" | "flat";
+export type GroundSpacing = "touching" | "s15" | "s30";
 
 export interface CableSizingRequest {
   loadKw?: number;
@@ -527,7 +529,7 @@ function soilFactor(soilResistivity: number): number {
   return interpFactor([0.8, 0.9, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0], [1.1, 1.05, 1.0, 0.92, 0.83, 0.73, 0.66, 0.6], soilResistivity);
 }
 
-function groupingFactorGround(cores: "single" | "mv1" | "other", formation: "trefoil" | "flat", spacing: "touching" | "s15" | "s30", circuits: number): number {
+function groupingFactorGround(cores: DepthCores, formation: GroundFormation, spacing: GroundSpacing, circuits: number): number {
   const T8: Record<string, number[]> = {
     trefoilTouching: [0.77, 0.66, 0.6, 0.56, 0.53],
     flatTouching: [0.8, 0.69, 0.63, 0.59, 0.57],

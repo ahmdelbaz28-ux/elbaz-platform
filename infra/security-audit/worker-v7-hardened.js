@@ -789,7 +789,7 @@ async function handleYoutubeRelay(request, requestUrl, ctx) {
       } catch { /* best-effort cache */ }
     }
     const fresh = await build();
-    if (fresh && fresh.status === 200 && cache && typeof ctx?.waitUntil === 'function') {
+    if (fresh?.status === 200 && cache && typeof ctx?.waitUntil === 'function') {
       try { ctx.waitUntil(cache.put(cacheKey, fresh.clone())); } catch { /* best-effort cache */ }
     }
     return fresh;

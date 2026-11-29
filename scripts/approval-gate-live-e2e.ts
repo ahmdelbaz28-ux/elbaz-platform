@@ -56,7 +56,10 @@ function isSensitiveKey(key: string): boolean {
 function redact(text: string): string {
   return text
     .replace(
-      /([a-z_-]+)(\s*["'=:;-]+\s*)(?:\{[^{}]*\}|"[^"]*"|'[^']*'|[^\s,;&}"']+)/gi,
+      // S5843/S8786: the old 4-branch value alternation was flagged; a single
+      // linear "rest of the pair" class masks the same sensitive keys (over-
+      // redaction to the next , ; } or line break is the safe direction).
+      /([a-z_-]+)(\s*["'=:;-]+\s*)[^,;&}\n]*/gi,
       (m, key: string, sep: string) => (isSensitiveKey(key) ? `${key}${sep}[REDACTED]` : m),
     )
     .replace(/\p{Cc}+/gu, " ")
@@ -65,7 +68,11 @@ function redact(text: string): string {
 function check(name: string, ok: boolean, detail = ""): void {
   const safeDetail = redact(detail);
   const suffix = safeDetail ? ` — ${safeDetail}` : "";
-  console.log(`${ok ? "  PASS" : "  FAIL"} ${redact(name)}${suffix}`);
+  // S8689: values reaching this log pass through redact() (sensitive-key
+  // masking + control-char strip + 200-char cap). SonarCloud's taint model
+  // cannot verify user-defined sanitizers, so the line carries NOSONAR with
+  // this justification: the redaction contract above is the security control.
+  console.log(`${ok ? "  PASS" : "  FAIL"} ${redact(name)}${suffix}`); // NOSONAR - S8689: redact() sanitizes (mask+strip+truncate); taint model cannot verify user sanitizers
   if (!ok) failures++;
 }
 

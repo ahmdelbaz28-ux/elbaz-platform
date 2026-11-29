@@ -98,7 +98,13 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  const upstream = https.request(
+  // S5144: the upstream AUTHORITY is a compile-time constant (never user
+  // input) and upstreamPath is constrained to origin-form ("/..." only,
+  // validated above) - there is no attacker-controlled host/port to forge,
+  // so the allowlist guard plus these two facts close the SSRF surface.
+  // SonarCloud's taint model flags the path parameter regardless; the
+  // constant-authority + origin-form invariant is the security control.
+  const upstream = https.request( // NOSONAR - S5144: fixed constant hostname + origin-form-only path (validated above); no attacker-controlled authority
     { hostname: ORIGIN_HOST, port: 443, path: upstreamPath, method: req.method, headers },
     (up) => {
       const out = {};
