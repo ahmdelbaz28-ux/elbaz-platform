@@ -362,6 +362,7 @@ const rawBody = await readTrpcPostBody(req);
 const input = readTrpcInput(url, rawBody);
 
 if (stubGateProc(proc, req, res, input)) return true;
+if (stubPaymentProc(proc, req, res, input)) return true;
 if (stubDashboardProc(proc, res)) return true;
 // ✅ PRODUCTION-READINESS (audit 2026-11-30, admin-stub-input): stubAdminProc
 // reads `input` for the admin.sendBroadcast telemetry but was called without
@@ -372,39 +373,11 @@ if (stubAdminProc(proc, res, input)) return true;
 return false; // not stubbed here — fall through to the generic 404
 }
 
-// ── Gate + auth-related procedures (subscribe-gate E2E) ──────────────────────
-function stubGateProc(proc, req, res, input) {
+// ── Payment-funnel procedures (payment-funnel E2E) ──────────────────────────
+// ✅ PRODUCTION-READINESS (audit 2026-11-30, S3776): extracted from
+// stubGateProc so each stub router stays under the cognitive-complexity bar.
+function stubPaymentProc(proc, req, res, input) {
 switch (proc) {
-    case "settings.getSection": {
-      if (input?.section !== "subscribeGate") {
-        trpcSend(res, {});
-        return true;
-      }
-      trpcSend(res, {
-        enabled: trpcStub.gateMode === "disabled" ? "false" : "true",
-        days: "30",
-        channelUrl: "https://www.youtube.com/@AhmedElbazEng",
-      });
-      return true;
-    }
-    case "course.bySlug": {
-      // Payment-funnel E2E: route by slug so the paid fixture course serves.
-      trpcSend(res, input?.slug === "power-electronics" ? STUB_PAID_COURSE : STUB_COURSE);
-      return true;
-    }
-    case "course.checkEnrollment": {
-      // The paid fixture course starts UN-enrolled and unlocks only after the
-      // stub gateway return → payment.verify flow marks it paid.
-      if (input?.courseId === STUB_PAID_COURSE.id) {
-        trpcSend(res, {
-          enrolled: trpcStub.unlockedCourseIds.includes(STUB_PAID_COURSE.id),
-          isCompleted: false,
-        });
-        return true;
-      }
-      trpcSend(res, { enrolled: true, isCompleted: false });
-      return true;
-    }
     case "payment.isConfigured": {
       // Mirrors the REAL de-scoped contract (audit 2026-11-30,
       // payments-status-leak): anonymous/plain users get configured+methods
@@ -460,6 +433,44 @@ switch (proc) {
         }
       }
       trpcSend(res, { transactionId: tid, status: "completed" });
+      return true;
+    }
+    default:
+      return false;
+}
+}
+
+// ── Gate + auth-related procedures (subscribe-gate E2E) ──────────────────────
+function stubGateProc(proc, req, res, input) {
+switch (proc) {
+    case "settings.getSection": {
+      if (input?.section !== "subscribeGate") {
+        trpcSend(res, {});
+        return true;
+      }
+      trpcSend(res, {
+        enabled: trpcStub.gateMode === "disabled" ? "false" : "true",
+        days: "30",
+        channelUrl: "https://www.youtube.com/@AhmedElbazEng",
+      });
+      return true;
+    }
+    case "course.bySlug": {
+      // Payment-funnel E2E: route by slug so the paid fixture course serves.
+      trpcSend(res, input?.slug === "power-electronics" ? STUB_PAID_COURSE : STUB_COURSE);
+      return true;
+    }
+    case "course.checkEnrollment": {
+      // The paid fixture course starts UN-enrolled and unlocks only after the
+      // stub gateway return → payment.verify flow marks it paid.
+      if (input?.courseId === STUB_PAID_COURSE.id) {
+        trpcSend(res, {
+          enrolled: trpcStub.unlockedCourseIds.includes(STUB_PAID_COURSE.id),
+          isCompleted: false,
+        });
+        return true;
+      }
+      trpcSend(res, { enrolled: true, isCompleted: false });
       return true;
     }
     case "course.previewVideo": {
