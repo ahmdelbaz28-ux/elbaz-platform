@@ -86,13 +86,54 @@ type PickedProvider = {
   webSearch?: boolean;
 };
 
+/** Successful stream outcome (vs the `{ error }` failure shape). */
+type StreamedSuccess = { stream: ReadableStream<Uint8Array>; model: string };
+
+/** Result shape shared by every streaming provider lane. */
+type StreamResult = StreamedSuccess | { error: string };
+
+/** Request shape shared by the streaming entry points (getStreamResponse et al). */
+type StreamRequest = {
+  messages: ChatApiMessage[];
+  language?: string;
+  mode?: "thinking" | "instant";
+  /** Real course-catalog text (api/lib/course-catalog.ts) — injected into the system prompt. */
+  catalog?: string;
+  /** ✅ TOKEN OPTIMIZATION (v3.6.0): catalog block style (full | lite). */
+  catalogMode?: "full" | "lite";
+  /** Image attached to the last user message — force vision-only routing. */
+  vision?: boolean;
+  /** Rolling summary of this user's older conversations (chat-history.ts). */
+  historySummary?: string;
+  /** ✅ SCREEN CONTEXT: validated user-screen snapshot (chatbot-screen.ts) —
+   *  grounds every answer in the user's CURRENT open screen. */
+  screen?: ParsedScreenContext;
+  /** LIVE SCREEN: the last user message image is a frame of the user's
+   *  actual screen (source: "screen_capture") — arms the screen-teacher
+   *  prompt for grounded step-by-step guidance. */
+  screenCapture?: boolean;
+  /** Persistence escalation (walk rounds ≥ 2): skip the dynamic router and
+   *  go straight to the resilient legacy backbone — a storming dynamic pool
+   *  must never re-burn every round's budget before Groq/NVIDIA answer. */
+  preferLegacy?: boolean;
+  /** ✅ ARCH-AUDIT FIX: forwarded to the dynamic walk — a walk abandoned by
+   *  the endpoint (hard cap / client disconnect) stops burning quota. */
+  abortSignal?: AbortSignal;
+  /** ✅ BYOK (bring-your-own-key): the authenticated user's own OpenAI-
+   *  compatible provider (api/lib/chatbot-byok.ts). Tried FIRST with the same
+   *  system prompt before the platform walk; any failure falls straight back
+   *  into the platform cascade. Text lane only (vision keeps the platform
+   *  two-pass pipeline). */
+  byok?: ByokConfig | null;
+};
+
 /**
  * Try to pick the NVIDIA provider if available (strongest free model).
  */
 async function tryPickNvidiaProvider(systemPrompt: string, tuning: ModeTuning): Promise<PickedProvider | null> {
   if (!nvidiaIsAvailable()) return null;
   if (chatHealth.nvidiaKeyValid === null) {
-    await validateNvidiaKey();
+    validateNvidiaKey();
   }
   if (!nvidiaIsAvailable()) return null;
   logger.info(`[Chatbot] Using TIER 1: ${NVIDIA_MODEL} (NVIDIA)`);
@@ -105,7 +146,7 @@ async function tryPickNvidiaProvider(systemPrompt: string, tuning: ModeTuning): 
 async function tryPickGroqProvider(systemPrompt: string, tuning: ModeTuning): Promise<PickedProvider | null> {
   if (!groqIsAvailable()) return null;
   if (chatHealth.groqKeyValid === null) {
-    await validateGroqKey();
+    validateGroqKey();
   }
   if (!groqIsAvailable()) return null;
   const liveModels = liveGroqModels();
@@ -161,27 +202,41 @@ async function tryPickOpenRouterProvider(systemPrompt: string, tuning: ModeTunin
   return null;
 }
 
-export async function pickWorkingModel(
-  messages: ChatApiMessage[],
-  language?: string,
-  mode: "thinking" | "instant" = "thinking",
-  catalog?: string,
-  historySummary?: string,
-  screen?: ParsedScreenContext,
+/** Arguments for pickWorkingModel — bundled object (was 10 positional params). */
+type PickWorkingModelArgs = {
+  messages: ChatApiMessage[];
+  language?: string;
+  mode?: "thinking" | "instant";
+  catalog?: string;
+  historySummary?: string;
+  screen?: ParsedScreenContext;
   /** LIVE SCREEN: last user image is a frame of the user's real screen —
    *  arms the screen-teacher prompt in the legacy backbone too. */
-  screenCapture?: boolean,
+  screenCapture?: boolean;
   /** ✅ ROOT-CURE (2026-11-13, vision block was dead in production): the
    *  vision pass-2 legacy lane must build its prompt with vision=true so the
    *  screen-teacher / image-analysis block reaches the legacy backbone too
    *  (the dynamic-router path threads the flag separately). */
-  vision?: boolean,
+  vision?: boolean;
   /** ✅ TOKEN OPTIMIZATION (v3.6.0): catalog block style (full | lite). */
-  catalogMode?: "full" | "lite",
+  catalogMode?: "full" | "lite";
   /** ✅ TOKEN OPTIMIZATION (v3.6.0): intent-gated web grounding (computed
    *  once by getStreamResponse over the latest user message). */
-  webSearch?: boolean,
-): Promise<PickedProvider | null> {
+  webSearch?: boolean;
+};
+
+export async function pickWorkingModel({
+  messages,
+  language,
+  mode = "thinking",
+  catalog,
+  historySummary,
+  screen,
+  screenCapture,
+  vision,
+  catalogMode,
+  webSearch,
+}: PickWorkingModelArgs): Promise<PickedProvider | null> {
   const tuning = mode === "instant" ? MODE_TUNING.instant : MODE_TUNING.thinking;
   // ✅ ARCH-AUDIT FIX (stream legacy path silently drops the long-term memory
   // summary): pickWorkingModel rebuilt its own system prompt without the
@@ -335,6 +390,65 @@ function flushTrailingSSEBuffer(
 }
 
 /**
+ * Drain the upstream SSE reader into the controller (throws on read errors —
+ * caller owns the error/cleanup contract). Mutates `state` as it goes.
+ */
+async function pumpSSEUpstream(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  decoder: TextDecoder,
+  encoder: TextEncoder,
+  controller: ReadableStreamDefaultController<Uint8Array>,
+  state: { sawContent: boolean; streamClosed: boolean },
+  think: ThinkStreamFilter,
+): Promise<void> {
+  let buffer = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done || state.streamClosed) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || ""; // keep incomplete line
+
+    for (const line of lines) {
+      if (state.streamClosed) break;
+      if (processSSEDeltaLine(line, encoder, controller, state, think)) break;
+    }
+  }
+
+  flushTrailingSSEBuffer(buffer, encoder, controller, state, think);
+  // Emit any tail the think filter held back (partial-tag safety). An
+  // unclosed <think> at stream end flushes "" — the zero-content guard
+  // below then recovers via the fallback chain.
+  const tail = think.flush();
+  if (tail && !state.streamClosed) {
+    state.sawContent = true;
+    try { controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: sanitizeReplyOutput(tail) })}\n\n`)); } catch { /* closed */ }
+  }
+}
+
+/**
+ * Zero-content recovery: OpenRouter → Groq non-streaming fallbacks, each
+ * emitted as a single SSE chunk.
+ */
+async function emitNoContentFallback(
+  request: { messages: ChatApiMessage[]; language?: string; abortSignal?: AbortSignal },
+  picked: PickedProvider,
+  encoder: TextEncoder,
+  controller: ReadableStreamDefaultController<Uint8Array>,
+): Promise<void> {
+  const fbOR = await openRouterFallback(request.messages, picked.systemPrompt, request.language, picked.tuning, false, request.abortSignal);
+  if (fbOR) {
+    try { controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: sanitizeReplyOutput(fbOR.reply) })}\n\n`)); } catch { /* controller already closed */ }
+  } else {
+    const fbGroq = await groqFallback(request.messages, picked.systemPrompt, picked.tuning, request.abortSignal);
+    if (fbGroq) {
+      try { controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: sanitizeReplyOutput(fbGroq.reply) })}\n\n`)); } catch { /* controller already closed */ }
+    }
+  }
+}
+
+/**
  * Pump an OpenAI-compatible SSE upstream (NVIDIA) into our SSE controller.
  * If no usable content arrives, recover via OpenRouter then Groq.
  */
@@ -349,31 +463,8 @@ async function pumpNvidiaStream(
   const reader = upstream.getReader();
   const think = new ThinkStreamFilter();
   const state = { sawContent: false, streamClosed: false };
-  let buffer = "";
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done || state.streamClosed) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || ""; // keep incomplete line
-
-      for (const line of lines) {
-        if (state.streamClosed) break;
-        if (processSSEDeltaLine(line, encoder, controller, state, think)) break;
-      }
-    }
-
-    flushTrailingSSEBuffer(buffer, encoder, controller, state, think);
-    // Emit any tail the think filter held back (partial-tag safety). An
-    // unclosed <think> at stream end flushes "" — the zero-content guard
-    // below then recovers via the fallback chain.
-    const tail = think.flush();
-    if (tail && !state.streamClosed) {
-      state.sawContent = true;
-      try { controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: sanitizeReplyOutput(tail) })}\n\n`)); } catch { /* closed */ }
-    }
+    await pumpSSEUpstream(reader, decoder, encoder, controller, state, think);
   } catch (e) {
     try { controller.error(e); } catch { /* already closed */ }
     return;
@@ -383,15 +474,7 @@ async function pumpNvidiaStream(
 
   if (!state.sawContent) {
     logger.warn("[Chatbot/Stream] NVIDIA returned no visible content — trying OpenRouter then Groq...");
-    const fbOR = await openRouterFallback(request.messages, picked.systemPrompt, request.language, picked.tuning, false, request.abortSignal);
-    if (fbOR) {
-      try { controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: sanitizeReplyOutput(fbOR.reply) })}\n\n`)); } catch { /* controller already closed */ }
-    } else {
-      const fbGroq = await groqFallback(request.messages, picked.systemPrompt, picked.tuning, request.abortSignal);
-      if (fbGroq) {
-        try { controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: sanitizeReplyOutput(fbGroq.reply) })}\n\n`)); } catch { /* controller already closed */ }
-      }
-    }
+    await emitNoContentFallback(request, picked, encoder, controller);
   }
 
   try { controller.enqueue(encoder.encode("data: [DONE]\n\n")); } catch { /* controller already closed */ }
@@ -445,7 +528,7 @@ async function streamNvidiaProvider(
     nvidiaHeaderTimeout.done();
   }
 
-  if (!response || !response.ok || !response.body) {
+  if (!response?.ok || !response.body) {
     if (response && (response.status === 401 || response.status === 403)) {
       chatHealth.nvidiaKeyValid = false;
     }
@@ -563,6 +646,51 @@ async function evaluateGroqStreamResponse(
 }
 
 /**
+ * Outcome of one Groq model's attempt cascade:
+ *   aborted   — caller abort fired mid-attempts (propagate immediately)
+ *   success   — a stream was established
+ *   exhausted — every attempt failed; the caller does bookkeeping + next model
+ */
+type GroqModelAttemptOutcome =
+  | { kind: "aborted"; result: { error: string } }
+  | { kind: "success"; result: StreamedSuccess }
+  | { kind: "exhausted" };
+
+/**
+ * Try every per-model timeout for ONE Groq model (see streamGroqProvider).
+ */
+async function runGroqModelAttempts(
+  request: { messages: ChatApiMessage[]; language?: string; abortSignal?: AbortSignal },
+  picked: PickedProvider,
+  encoder: TextEncoder,
+  modelId: string,
+  timeouts: number[],
+): Promise<GroqModelAttemptOutcome> {
+  for (let attempt = 0; attempt < timeouts.length; attempt++) {
+    if (request.abortSignal?.aborted) return { kind: "aborted", result: { error: "aborted" } }; // ✅ AUDIT RUN-2 FIX
+    const response = await tryGroqStreamFetch(request, picked, modelId, timeouts[attempt], attempt, timeouts.length);
+    if (!response) {
+      if (attempt < timeouts.length - 1) continue;
+      break;
+    }
+
+    const evaluation = await evaluateGroqStreamResponse(response, modelId, attempt, timeouts.length);
+    if (evaluation.kind === "nextModel") break;
+    if (evaluation.kind === "retry") continue;
+
+    // SUCCESS
+    chatHealth.groqConsecFails = 0;
+    chatHealth.groqLastSuccess = Date.now();
+    chatHealth.groqKeyValid = true;
+    logger.info(`[Chatbot/Stream/Groq] ${modelId} SUCCESS`);
+
+    const transformStreamOC = buildSSEContentTransformStream(encoder, (usage) => reportTokenUsage("groq-stream", modelId, usage));
+    return { kind: "success", result: { stream: response.body!.pipeThrough(transformStreamOC), model: modelId } };
+  }
+  return { kind: "exhausted" };
+}
+
+/**
  * Groq stream — try each Groq model in cascade.
  * Per-attempt timeouts come from the mode tuning (instant: 12s/20s,
  * thinking: 60s/90s).
@@ -571,7 +699,7 @@ async function streamGroqProvider(
   request: { messages: ChatApiMessage[]; language?: string; abortSignal?: AbortSignal },
   picked: PickedProvider,
   encoder: TextEncoder,
-): Promise<{ stream: ReadableStream<Uint8Array>; model: string } | { error: string }> {
+): Promise<StreamResult> {
   const timeouts: number[] = picked.tuning.groqStreamTimeouts;
 
   const liveModels = liveGroqModels();
@@ -581,27 +709,8 @@ async function streamGroqProvider(
     if (!isDiscoveredModelId("groq", modelId)) continue;
     chatHealth.groqCurrentModelIndex = i;
 
-    for (let attempt = 0; attempt < timeouts.length; attempt++) {
-      if (request.abortSignal?.aborted) return { error: "aborted" }; // ✅ AUDIT RUN-2 FIX
-      const response = await tryGroqStreamFetch(request, picked, modelId, timeouts[attempt], attempt, timeouts.length);
-      if (!response) {
-        if (attempt < timeouts.length - 1) continue;
-        break;
-      }
-
-      const evaluation = await evaluateGroqStreamResponse(response, modelId, attempt, timeouts.length);
-      if (evaluation.kind === "nextModel") break;
-      if (evaluation.kind === "retry") continue;
-
-      // SUCCESS
-      chatHealth.groqConsecFails = 0;
-      chatHealth.groqLastSuccess = Date.now();
-      chatHealth.groqKeyValid = true;
-      logger.info(`[Chatbot/Stream/Groq] ${modelId} SUCCESS`);
-
-      const transformStreamOC = buildSSEContentTransformStream(encoder, (usage) => reportTokenUsage("groq-stream", modelId, usage));
-      return { stream: response.body!.pipeThrough(transformStreamOC), model: modelId };
-    }
+    const outcome = await runGroqModelAttempts(request, picked, encoder, modelId, timeouts);
+    if (outcome.kind !== "exhausted") return outcome.result;
 
     chatHealth.groqConsecFails++;
     chatHealth.groqLastFailTime = Date.now();
@@ -618,14 +727,11 @@ async function streamGroqProvider(
 // ════════════════════════════════════════════════════════════════════════
 
 /**
- * OpenRouter stream — direct fetch + transform that extracts `delta.content`.
- * If the picked model fails, sweeps tier-1 then tier-2 models before giving up.
+ * Candidate sweep order for the OpenRouter stream lane: the picked model,
+ * then (instant mode) its fast-model lane, then every chat-lane tier model
+ * not already covered and below the fail threshold.
  */
-async function streamOpenRouterProvider(
-  request: { messages: ChatApiMessage[]; language?: string; abortSignal?: AbortSignal },
-  picked: PickedProvider,
-  encoder: TextEncoder,
-): Promise<{ stream: ReadableStream<Uint8Array>; model: string } | { error: string }> {
+function buildOpenRouterCandidates(picked: PickedProvider): string[] {
   const candidates: string[] = [picked.modelId];
   // Instant mode: fast MoE lane comes right after the preferred model —
   // the thinking tier-1 model is tried only after every fast option.
@@ -639,6 +745,86 @@ async function streamOpenRouterProvider(
     if (!isChatLaneModel(m.id)) continue; // gate: specialists never write chat answers
     if (!candidates.includes(m.id) && (modelFailCount[m.id] || 0) < 3) candidates.push(m.id);
   }
+  return candidates;
+}
+
+/**
+ * One OpenRouter streaming fetch — with the header-only timeout armed per
+ * fetch and the web-plugin 402/400 disable-and-retry built in.
+ */
+async function fetchOpenRouterStreamResponse(
+  request: { messages: ChatApiMessage[]; language?: string; abortSignal?: AbortSignal },
+  picked: PickedProvider,
+  modelId: string,
+  wantsWeb: boolean,
+): Promise<Response> {
+  const orBody = (withPlugin: boolean) => JSON.stringify({
+    model: modelId,
+    messages: [
+      { role: "system", content: picked.systemPrompt },
+      ...request.messages.map((m) => ({ role: m.role, content: m.content })),
+    ],
+    temperature: picked.tuning.temperature,
+    max_tokens: picked.tuning.maxTokens,
+    stream: true,
+    ...(withPlugin ? { plugins: [WEB_PLUGIN_BODY] } : {}),
+  });
+  // ✅ ROOT-CURE (2026-11-13): header-only timeout per fetch — disarmed as
+  // soon as headers arrive, so a long generation streams to completion
+  // instead of being silently truncated at openRouterStreamTimeoutMs.
+  const headerTimeout = headerTimeoutSignal(request.abortSignal, picked.tuning.openRouterStreamTimeoutMs);
+  let response: Response;
+  try {
+    response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${OPENROUTER_API_KEY}`,
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://ahmedelbaz.qzz.io",
+        "X-Title": "Elbaz LMS Chatbot",
+      },
+      body: orBody(wantsWeb),
+      // ✅ Review fix: caller abort cancels the in-flight OpenRouter fetch.
+      signal: headerTimeout.signal,
+    });
+  } finally {
+    headerTimeout.done();
+  }
+
+  if (!response.ok && wantsWeb && (response.status === 402 || response.status === 400)) {
+    disableWebPluginFor();
+    discardStreamBody(response); // the mostly-consumed first response must not pin its socket
+    logger.warn(`[Chatbot/Stream/OpenRouter] web plugin rejected (HTTP ${response.status}) — retrying ${modelId} without it`);
+    const retryTimeout = headerTimeoutSignal(request.abortSignal, picked.tuning.openRouterStreamTimeoutMs);
+    try {
+      response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${OPENROUTER_API_KEY}`,
+          "Content-Type": "application/json",
+          "HTTP-Referer": "https://ahmedelbaz.qzz.io",
+          "X-Title": "Elbaz LMS Chatbot",
+        },
+        body: orBody(false),
+        signal: retryTimeout.signal,
+      });
+    } finally {
+      retryTimeout.done();
+    }
+  }
+  return response;
+}
+
+/**
+ * OpenRouter stream — direct fetch + transform that extracts `delta.content`.
+ * If the picked model fails, sweeps tier-1 then tier-2 models before giving up.
+ */
+async function streamOpenRouterProvider(
+  request: { messages: ChatApiMessage[]; language?: string; abortSignal?: AbortSignal },
+  picked: PickedProvider,
+  encoder: TextEncoder,
+): Promise<StreamResult> {
+  const candidates = buildOpenRouterCandidates(picked);
 
   // Sweep budget: real network attempts only. HTTP 404 means the model id no
   // longer exists on OpenRouter (pool drift) — those rejects arrive in ~50ms,
@@ -651,61 +837,8 @@ async function streamOpenRouterProvider(
     // Web plugin (thinking accuracy lane): OpenRouter-only, honoring the
     // shared breaker. On 402/400 → disable + retry THIS model without it.
     const wantsWeb = picked.webSearch === true && !isWebPluginDisabled();
-    const orBody = (withPlugin: boolean) => JSON.stringify({
-      model: modelId,
-      messages: [
-        { role: "system", content: picked.systemPrompt },
-        ...request.messages.map((m) => ({ role: m.role, content: m.content })),
-      ],
-      temperature: picked.tuning.temperature,
-      max_tokens: picked.tuning.maxTokens,
-      stream: true,
-      ...(withPlugin ? { plugins: [WEB_PLUGIN_BODY] } : {}),
-    });
     try {
-      // ✅ ROOT-CURE (2026-11-13): header-only timeout per fetch — disarmed as
-      // soon as headers arrive, so a long generation streams to completion
-      // instead of being silently truncated at openRouterStreamTimeoutMs.
-      const headerTimeout = headerTimeoutSignal(request.abortSignal, picked.tuning.openRouterStreamTimeoutMs);
-      let response: Response;
-      try {
-        response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            "Authorization": `Bearer ${OPENROUTER_API_KEY}`,
-            "Content-Type": "application/json",
-            "HTTP-Referer": "https://ahmedelbaz.qzz.io",
-            "X-Title": "Elbaz LMS Chatbot",
-          },
-          body: orBody(wantsWeb),
-          // ✅ Review fix: caller abort cancels the in-flight OpenRouter fetch.
-          signal: headerTimeout.signal,
-        });
-      } finally {
-        headerTimeout.done();
-      }
-
-      if (!response.ok && wantsWeb && (response.status === 402 || response.status === 400)) {
-        disableWebPluginFor();
-        discardStreamBody(response); // the mostly-consumed first response must not pin its socket
-        logger.warn(`[Chatbot/Stream/OpenRouter] web plugin rejected (HTTP ${response.status}) — retrying ${modelId} without it`);
-        const retryTimeout = headerTimeoutSignal(request.abortSignal, picked.tuning.openRouterStreamTimeoutMs);
-        try {
-          response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-            method: "POST",
-            headers: {
-              "Authorization": `Bearer ${OPENROUTER_API_KEY}`,
-              "Content-Type": "application/json",
-              "HTTP-Referer": "https://ahmedelbaz.qzz.io",
-              "X-Title": "Elbaz LMS Chatbot",
-            },
-            body: orBody(false),
-            signal: retryTimeout.signal,
-          });
-        } finally {
-          retryTimeout.done();
-        }
-      }
+      const response = await fetchOpenRouterStreamResponse(request, picked, modelId, wantsWeb);
 
       if (!response.ok || !response.body) {
         if (response.status === 404) {
@@ -805,32 +938,19 @@ async function streamOpenRouterFallback(
 // ════════════════════════════════════════════════════════════════════════
 
 /**
- * MAIN VISION streaming entry point — mirrors getStreamResponse but with a
- * vision-only provider chain and a friendly bilingual failure message.
+ * PASS 1 (READ) + prompt build for the vision two-pass stream. Vision model
+ * extracts a factual description (bounded, non-streaming); the returned
+ * augmented messages + persona prompt feed the PASS 2 answer cascade.
  */
-async function getVisionStreamResponse(request: {
-  messages: ChatApiMessage[];
-  language?: string;
-  mode?: "thinking" | "instant";
-  catalog?: string;
-  /** ✅ TOKEN OPTIMIZATION (v3.6.0): catalog block style (full | lite). */
-  catalogMode?: "full" | "lite";
-  /** Rolling summary of this user's older conversations (chat-history.ts). */
-  historySummary?: string;
-  /** ✅ SCREEN CONTEXT: validated user-screen snapshot (chatbot-screen.ts). */
-  screen?: ParsedScreenContext;
-  /** LIVE SCREEN: the last user message image is a frame of the user's
-   *  actual screen (source: "screen_capture") — arms the screen-teacher
-   *  prompt for grounded step-by-step guidance. */
-  screenCapture?: boolean;
-  /** ✅ Persistence escalation (rounds ≥ 1): skip the dynamic router — same contract as getStreamResponse. */
-  preferLegacy?: boolean;
-  /** ✅ AUDIT RUN-2 FIX: the vision stream walk honors the caller's abort. */
-  abortSignal?: AbortSignal;
-}): Promise<{ stream: ReadableStream<Uint8Array>; model: string } | { error: string }> {
+async function buildVisionPass2Context(request: StreamRequest): Promise<{
+  mode: "thinking" | "instant";
+  tuning: ModeTuning;
+  pass2Messages: ChatApiMessage[];
+  systemPrompt: string;
+  pass2WebIntent: boolean;
+}> {
   const mode: "thinking" | "instant" = request.mode === "instant" ? "instant" : "thinking";
   const tuning = MODE_TUNING[mode];
-  const encoder = new TextEncoder();
 
   // ── PASS 1 (READ): vision model extracts a factual description (bounded,
   // non-streaming — the description is short and the reasoning pass streams).
@@ -861,6 +981,22 @@ async function getVisionStreamResponse(request: {
   // persona prompt on EVERY lane (dynamic router, legacy backbone, fallback).
   const systemPrompt = getSystemPrompt(request.language, mode, request.catalog, true, request.historySummary, request.screen, request.screenCapture, routingSignal, true, request.catalogMode, saadatContext, cablesContext, refsContext);
 
+  // ✅ TOKEN OPTIMIZATION (v3.6.0): web grounding gated by intent — the
+  // description+question text decides (versions/prices/news need live data;
+  // a screenshot walkthrough usually does not).
+  const pass2WebIntent = webIntentFromMessages(pass2Messages);
+
+  return { mode, tuning, pass2Messages, systemPrompt, pass2WebIntent };
+}
+
+/**
+ * MAIN VISION streaming entry point — mirrors getStreamResponse but with a
+ * vision-only provider chain and a friendly bilingual failure message.
+ */
+async function getVisionStreamResponse(request: StreamRequest): Promise<StreamResult> {
+  const encoder = new TextEncoder();
+  const { mode, tuning, pass2Messages, systemPrompt, pass2WebIntent } = await buildVisionPass2Context(request);
+
   // ── PASS 2 (ANSWER): streaming reasoning-first cascade over the TEXT
   // description — the strongest available model writes the answer.
   // Vision+image requests get a PATIENTER budget than plain instant text:
@@ -870,10 +1006,6 @@ async function getVisionStreamResponse(request: {
   // ✅ ROOT-CURE (2026-11-13): the vision lane honors the persistence
   // escalation (preferLegacy) exactly like the text path — persistence
   // rounds ≥ 1 skip the dynamic walk instead of re-burning its budget.
-  // ✅ TOKEN OPTIMIZATION (v3.6.0): web grounding gated by intent — the
-  // description+question text decides (versions/prices/news need live data;
-  // a screenshot walkthrough usually does not).
-  const pass2WebIntent = webIntentFromMessages(pass2Messages);
   if (!request.preferLegacy) {
     const routed = await routeChatStream({
       messages: pass2Messages,
@@ -897,7 +1029,18 @@ async function getVisionStreamResponse(request: {
   const pass2Request = { ...request, messages: pass2Messages };
   // ✅ ROOT-CURE (2026-11-13): vision=true — the legacy lane's prompt carries
   // the screen-teacher / image-analysis block too (see pickWorkingModel).
-  const picked = await pickWorkingModel(pass2Messages, request.language, mode, request.catalog, request.historySummary, request.screen, request.screenCapture, true, request.catalogMode, pass2WebIntent);
+  const picked = await pickWorkingModel({
+    messages: pass2Messages,
+    language: request.language,
+    mode,
+    catalog: request.catalog,
+    historySummary: request.historySummary,
+    screen: request.screen,
+    screenCapture: request.screenCapture,
+    vision: true,
+    catalogMode: request.catalogMode,
+    webSearch: pass2WebIntent,
+  });
   if (picked) {
     if (picked.provider === "nvidia") {
       return await streamNvidiaProvider(pass2Request, picked, encoder);
@@ -928,39 +1071,80 @@ async function getVisionStreamResponse(request: {
 // MAIN STREAMING ENTRY POINT
 // ════════════════════════════════════════════════════════════════════════
 
-export async function getStreamResponse(request: {
-  messages: ChatApiMessage[];
-  language?: string;
-  mode?: "thinking" | "instant";
-  /** Real course-catalog text (api/lib/course-catalog.ts) — injected into the system prompt. */
-  catalog?: string;
-  /** ✅ TOKEN OPTIMIZATION (v3.6.0): catalog block style (full | lite). */
-  catalogMode?: "full" | "lite";
-  /** Image attached to the last user message — force vision-only routing. */
-  vision?: boolean;
-  /** Rolling summary of this user's older conversations (chat-history.ts). */
-  historySummary?: string;
-  /** ✅ SCREEN CONTEXT: validated user-screen snapshot (chatbot-screen.ts) —
-   *  grounds every answer in the user's CURRENT open screen. */
-  screen?: ParsedScreenContext;
-  /** LIVE SCREEN: the last user message image is a frame of the user's
-   *  actual screen (source: "screen_capture") — arms the screen-teacher
-   *  prompt for grounded step-by-step guidance. */
-  screenCapture?: boolean;
-  /** Persistence escalation (walk rounds ≥ 2): skip the dynamic router and
-   *  go straight to the resilient legacy backbone — a storming dynamic pool
-   *  must never re-burn every round's budget before Groq/NVIDIA answer. */
-  preferLegacy?: boolean;
-  /** ✅ ARCH-AUDIT FIX: forwarded to the dynamic walk — a walk abandoned by
-   *  the endpoint (hard cap / client disconnect) stops burning quota. */
-  abortSignal?: AbortSignal;
-  /** ✅ BYOK (bring-your-own-key): the authenticated user's own OpenAI-
-   *  compatible provider (api/lib/chatbot-byok.ts). Tried FIRST with the same
-   *  system prompt before the platform walk; any failure falls straight back
-   *  into the platform cascade. Text lane only (vision keeps the platform
-   *  two-pass pipeline). */
-  byok?: ByokConfig | null;
-}): Promise<{ stream: ReadableStream<Uint8Array>; model: string } | { error: string }> {
+/**
+ * BYOK lane (bring-your-own-key): try the user's own provider first with the
+ * identical system prompt. Returns null when the lane did not answer (fall
+ * through to the platform cascade), or the stream / abort error otherwise.
+ */
+async function tryByokLane(request: StreamRequest, byok: ByokConfig): Promise<StreamResult | null> {
+  const routerMode: "thinking" | "instant" = request.mode === "instant" ? "instant" : "thinking";
+  const byokTuning = MODE_TUNING[routerMode];
+  const byokSignal = extractRoutingSignal(request.messages);
+  const byokSaadatContext = buildSaadatContextBlock(byokSignal, request.language === "ar" ? "ar" : "en", routerMode);
+  const byokCablesContext = buildCablesContextBlock(byokSignal, request.language === "ar" ? "ar" : "en", routerMode);
+  const byokCablesIntentActive = hasCablesIntent(byokSignal);
+  const byokRefsContext = buildRefsContextBlock(byokSignal, request.language === "ar" ? "ar" : "en", routerMode, { cablesIntentActive: byokCablesIntentActive });
+  const byokResult = await tryByokStream({
+    config: byok,
+    messages: request.messages,
+    systemPrompt: getSystemPrompt(request.language, routerMode, request.catalog, false, request.historySummary, request.screen, request.screenCapture, byokSignal, false, request.catalogMode, byokSaadatContext, byokCablesContext, byokRefsContext),
+    tuning: byokTuning,
+    abortSignal: request.abortSignal,
+  });
+  if (byokResult) return { stream: byokResult.stream, model: byokResult.model };
+  // Caller abort mid-BYOK: same literal contract as the provider sweepers
+  // below (streamGroqProvider et al.) — the endpoint loop stops on it.
+  if (request.abortSignal?.aborted) return { error: "aborted" };
+  return null;
+}
+
+/**
+ * DYNAMIC ROUTER (v9) stream lane — admin-managed providers first. Returns
+ * null when the dynamic pool cannot serve (empty, all cooling down, budget
+ * spent, or the lane is disabled) so the caller falls through to the legacy
+ * cascade — availability can only increase.
+ */
+async function tryDynamicRouterStream(request: StreamRequest): Promise<StreamResult | null> {
+  if (request.preferLegacy) return null;
+  const routerMode: "thinking" | "instant" = request.mode === "instant" ? "instant" : "thinking";
+  const routerTuning = MODE_TUNING[routerMode];
+  // ✅ TOKEN OPTIMIZATION (v3.6.0): web grounding gated by intent (once per
+  // request — the latest user message decides; legacy behavior = always-on
+  // in thinking, so any doubt keeps grounding ON).
+  const routerWebIntent = webIntentFromMessages(request.messages);
+  // ✅ v1.1.2 FIX (live E2E audit): the dynamic-router stream lane built its
+  // system prompt WITHOUT the Saadat RAG block — the legacy chain passed
+  // saadatContext but this lane dropped it, so streamed academic answers
+  // served by a pool provider lost ALL book grounding (methodology, ±0.5%
+  // numbers, prefilled citation). Same build as runTextCascade in chatbot.ts.
+  const routerSignal = extractRoutingSignal(request.messages);
+  const routerSaadatContext = buildSaadatContextBlock(routerSignal, request.language === "ar" ? "ar" : "en", routerMode);
+  const routerCablesContext = buildCablesContextBlock(routerSignal, request.language === "ar" ? "ar" : "en", routerMode);
+  const routerCablesIntentActive = hasCablesIntent(routerSignal);
+  const routerRefsContext = buildRefsContextBlock(routerSignal, request.language === "ar" ? "ar" : "en", routerMode, { cablesIntentActive: routerCablesIntentActive });
+  const routed = await routeChatStream({
+    messages: request.messages,
+    systemPrompt: getSystemPrompt(request.language, routerMode, request.catalog, false, request.historySummary, request.screen, request.screenCapture, routerSignal, false, request.catalogMode, routerSaadatContext, routerCablesContext, routerRefsContext),
+    mode: routerMode,
+    vision: false,
+    language: request.language,
+    // Instant lane hoists the general-purpose fast model above code/mini
+    // models so Arabic/English instructions (language mirror) are followed.
+    preferredModelId: routerTuning.openRouterPreferredModel,
+    // ✅ ARCH-AUDIT FIX: caller abort propagates into the candidate walk.
+    abortSignal: request.abortSignal,
+    // Web grounding: thinking = documented-answer lane (OpenRouter plugin),
+    // now intent-gated — pure calculation questions skip the injected search.
+    webSearch: routerMode === "thinking" && routerWebIntent,
+    gen: routerMode === "instant"
+      ? { temperature: routerTuning.temperature, maxTokens: routerTuning.maxTokens, attemptTimeoutMs: 10_000, globalBudgetMs: 12_000 }
+      : { temperature: routerTuning.temperature, maxTokens: routerTuning.maxTokens, attemptTimeoutMs: 20_000, globalBudgetMs: 22_000 },
+  });
+  if (routed.ok) return { stream: routed.result.stream, model: routed.result.model };
+  return null;
+}
+
+export async function getStreamResponse(request: StreamRequest): Promise<StreamResult> {
   // ── TWO-PASS VISION gate (BEFORE the dynamic router!) ──
   // Image requests follow the product policy: a vision model READS the image
   // first (factual extraction), then the reasoning-first TEXT cascade answers
@@ -978,71 +1162,30 @@ export async function getStreamResponse(request: {
   // escalation (preferLegacy, walk rounds ≥ 2) skips the lane — it already
   // had its shot this request, retries go straight to the platform backbone.
   if (request.byok && !request.vision && !request.preferLegacy) {
-    const routerMode: "thinking" | "instant" = request.mode === "instant" ? "instant" : "thinking";
-    const byokTuning = MODE_TUNING[routerMode];
-    const byokSignal = extractRoutingSignal(request.messages);
-    const byokSaadatContext = buildSaadatContextBlock(byokSignal, request.language === "ar" ? "ar" : "en", routerMode);
-    const byokCablesContext = buildCablesContextBlock(byokSignal, request.language === "ar" ? "ar" : "en", routerMode);
-    const byokCablesIntentActive = hasCablesIntent(byokSignal);
-    const byokRefsContext = buildRefsContextBlock(byokSignal, request.language === "ar" ? "ar" : "en", routerMode, { cablesIntentActive: byokCablesIntentActive });
-    const byokResult = await tryByokStream({
-      config: request.byok,
-      messages: request.messages,
-      systemPrompt: getSystemPrompt(request.language, routerMode, request.catalog, false, request.historySummary, request.screen, request.screenCapture, byokSignal, false, request.catalogMode, byokSaadatContext, byokCablesContext, byokRefsContext),
-      tuning: byokTuning,
-      abortSignal: request.abortSignal,
-    });
-    if (byokResult) return { stream: byokResult.stream, model: byokResult.model };
-    // Caller abort mid-BYOK: same literal contract as the provider sweepers
-    // below (streamGroqProvider et al.) — the endpoint loop stops on it.
-    if (request.abortSignal?.aborted) return { error: "aborted" };
+    const byokPick = await tryByokLane(request, request.byok);
+    if (byokPick) return byokPick;
   }
 
   // ─── DYNAMIC ROUTER (v9) — admin-managed providers first ─────────────
   // Streams from any provider the admin configured (priority → tier order,
-  // automatic model↔provider failover). When the dynamic pool cannot serve
-  // (empty, all cooling down, budget spent) we fall through to the
-  // battle-tested legacy cascade below — availability can only increase.
-  // Persistence escalation: rounds ≥ 2 (preferLegacy) skip this walk.
+  // automatic model↔provider failover). Persistence escalation: rounds ≥ 2
+  // (preferLegacy) skip this walk.
   if (!request.preferLegacy) {
-    const routerMode: "thinking" | "instant" = request.mode === "instant" ? "instant" : "thinking";
-    const routerTuning = MODE_TUNING[routerMode];
-    // ✅ TOKEN OPTIMIZATION (v3.6.0): web grounding gated by intent (once per
-    // request — the latest user message decides; legacy behavior = always-on
-    // in thinking, so any doubt keeps grounding ON).
-    const routerWebIntent = webIntentFromMessages(request.messages);
-    // ✅ v1.1.2 FIX (live E2E audit): the dynamic-router stream lane built its
-    // system prompt WITHOUT the Saadat RAG block — the legacy chain passed
-    // saadatContext but this lane dropped it, so streamed academic answers
-    // served by a pool provider lost ALL book grounding (methodology, ±0.5%
-    // numbers, prefilled citation). Same build as runTextCascade in chatbot.ts.
-    const routerSignal = extractRoutingSignal(request.messages);
-    const routerSaadatContext = buildSaadatContextBlock(routerSignal, request.language === "ar" ? "ar" : "en", routerMode);
-    const routerCablesContext = buildCablesContextBlock(routerSignal, request.language === "ar" ? "ar" : "en", routerMode);
-    const routerCablesIntentActive = hasCablesIntent(routerSignal);
-    const routerRefsContext = buildRefsContextBlock(routerSignal, request.language === "ar" ? "ar" : "en", routerMode, { cablesIntentActive: routerCablesIntentActive });
-    const routed = await routeChatStream({
-      messages: request.messages,
-      systemPrompt: getSystemPrompt(request.language, routerMode, request.catalog, false, request.historySummary, request.screen, request.screenCapture, routerSignal, false, request.catalogMode, routerSaadatContext, routerCablesContext, routerRefsContext),
-      mode: routerMode,
-      vision: false,
-      language: request.language,
-      // Instant lane hoists the general-purpose fast model above code/mini
-      // models so Arabic/English instructions (language mirror) are followed.
-      preferredModelId: routerTuning.openRouterPreferredModel,
-      // ✅ ARCH-AUDIT FIX: caller abort propagates into the candidate walk.
-      abortSignal: request.abortSignal,
-      // Web grounding: thinking = documented-answer lane (OpenRouter plugin),
-      // now intent-gated — pure calculation questions skip the injected search.
-      webSearch: routerMode === "thinking" && routerWebIntent,
-      gen: routerMode === "instant"
-        ? { temperature: routerTuning.temperature, maxTokens: routerTuning.maxTokens, attemptTimeoutMs: 10_000, globalBudgetMs: 12_000 }
-        : { temperature: routerTuning.temperature, maxTokens: routerTuning.maxTokens, attemptTimeoutMs: 20_000, globalBudgetMs: 22_000 },
-    });
-    if (routed.ok) return { stream: routed.result.stream, model: routed.result.model };
+    const routed = await tryDynamicRouterStream(request);
+    if (routed) return routed;
   }
 
-  const picked = await pickWorkingModel(request.messages, request.language, request.mode || "thinking", request.catalog, request.historySummary, request.screen, request.screenCapture, undefined, request.catalogMode, request.mode !== "instant" && webIntentFromMessages(request.messages));
+  const picked = await pickWorkingModel({
+    messages: request.messages,
+    language: request.language,
+    mode: request.mode || "thinking",
+    catalog: request.catalog,
+    historySummary: request.historySummary,
+    screen: request.screen,
+    screenCapture: request.screenCapture,
+    catalogMode: request.catalogMode,
+    webSearch: request.mode !== "instant" && webIntentFromMessages(request.messages),
+  });
 
   if (!picked) {
     return buildStreamErrorResponse("noProvider", request.language);

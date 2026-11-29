@@ -90,17 +90,21 @@ function stripControlChars(s: string): string {
 }
 
 function clampStr(s: unknown, max: number): string {
-  return typeof s === "string" ? stripControlChars(s.replace(/\r\n/g, "\n")).trim().slice(0, max) : "";
+  return typeof s === "string" ? stripControlChars(s.replaceAll("\r\n", "\n")).trim().slice(0, max) : "";
 }
 
 /** ASCII file stem: keep [A-Za-z0-9-_], collapse the rest to '-', trim edges. */
 export function sanitizeFilename(raw: string): string {
-  const cleaned = raw
+  const collapsed = raw
     .slice(0, 60)
     .replace(/[^A-Za-z0-9-_]+/g, "-")
-    .replace(/-{2,}/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .toLowerCase();
+    .replace(/-{2,}/g, "-");
+  // Edge-dash trim by scan — an anchored /^-+|-+$/ regex backtracks super-linearly (S8786).
+  let start = 0;
+  let end = collapsed.length;
+  while (start < end && collapsed[start] === "-") start++;
+  while (end > start && collapsed[end - 1] === "-") end--;
+  const cleaned = collapsed.slice(start, end).toLowerCase();
   return cleaned || "elbaz-document";
 }
 
@@ -113,7 +117,7 @@ function normalizeTable(raw: unknown): DocTable | null {
     ? t.rows
         .slice(0, MAX_ROWS)
         .map((r) => (Array.isArray(r) ? r.slice(0, headers.length).map((c) => clampStr(c, 300)) : []))
-        .filter((r) => r.length === headers.length && r.some((c) => c))
+        .filter((r) => r.length === headers.length && r.some(Boolean))
     : [];
   if (rows.length === 0) return null;
   return { headers, rows };
@@ -124,10 +128,10 @@ function normalizeSection(raw: unknown): DocSection | null {
   const s = raw as Partial<DocSection>;
   const heading = clampStr(s.heading, 120) || undefined;
   const paragraphs = Array.isArray(s.paragraphs)
-    ? s.paragraphs.slice(0, MAX_PARAGRAPHS).map((p) => clampStr(p, 1200)).filter((p) => p)
+    ? s.paragraphs.slice(0, MAX_PARAGRAPHS).map((p) => clampStr(p, 1200)).filter(Boolean)
     : [];
   const bullets = Array.isArray(s.bullets)
-    ? s.bullets.slice(0, MAX_BULLETS).map((b) => clampStr(b, 500)).filter((b) => b)
+    ? s.bullets.slice(0, MAX_BULLETS).map((b) => clampStr(b, 500)).filter(Boolean)
     : [];
   const table = normalizeTable(s.table);
   if (!heading && paragraphs.length === 0 && bullets.length === 0 && !table) return null;
@@ -143,6 +147,44 @@ export function isDocFormat(f: unknown): f is DocFormat {
   return typeof f === "string" && (DOC_FORMATS as readonly string[]).includes(f);
 }
 
+function collectSections(sectionsRaw: unknown): DocSection[] {
+  const sections: DocSection[] = [];
+  if (!Array.isArray(sectionsRaw)) return sections;
+  for (const s of sectionsRaw.slice(0, MAX_SECTIONS)) {
+    const ns = normalizeSection(s);
+    if (ns) sections.push(ns);
+  }
+  return sections;
+}
+
+function collectCitations(citationsRaw: unknown): string[] {
+  return Array.isArray(citationsRaw)
+    ? citationsRaw.slice(0, MAX_CITATIONS).map((c) => clampStr(c, 300)).filter(Boolean)
+    : [];
+}
+
+function tableCharCount(table: DocTable): number {
+  let chars = 0;
+  for (const h of table.headers) chars += h.length;
+  for (const row of table.rows) for (const c of row) chars += c.length;
+  return chars;
+}
+
+function sectionCharCount(s: DocSection): number {
+  let chars = (s.heading ?? "").length;
+  for (const p of s.paragraphs ?? []) chars += p.length;
+  for (const b of s.bullets ?? []) chars += b.length;
+  if (s.table) chars += tableCharCount(s.table);
+  return chars;
+}
+
+function contentCharCount(title: string, subtitle: string, sections: readonly DocSection[], citations: readonly string[]): number {
+  let chars = title.length + subtitle.length;
+  for (const s of sections) chars += sectionCharCount(s);
+  for (const c of citations) chars += c.length;
+  return chars;
+}
+
 /**
  * Validate + normalize a raw (model-emitted) spec. Never throws — every
  * failure returns a typed error so the fence can degrade gracefully.
@@ -154,29 +196,12 @@ export function normalizeDocSpec(raw: unknown): SpecResult {
   const title = clampStr(r.title, 160);
   if (!title) return { ok: false, error: "title missing" };
 
-  const sectionsRaw = Array.isArray(r.sections) ? r.sections : [];
-  const sections: DocSection[] = [];
-  for (const s of sectionsRaw.slice(0, MAX_SECTIONS)) {
-    const ns = normalizeSection(s);
-    if (ns) sections.push(ns);
-  }
+  const sections = collectSections(r.sections);
   if (sections.length === 0) return { ok: false, error: "no usable sections" };
 
-  const citations = Array.isArray(r.citations)
-    ? r.citations.slice(0, MAX_CITATIONS).map((c) => clampStr(c, 300)).filter((c) => c)
-    : [];
-
-  let contentChars = title.length + (clampStr(r.subtitle, 200).length || 0);
-  for (const s of sections) {
-    if (s.heading) contentChars += s.heading.length;
-    for (const p of s.paragraphs ?? []) contentChars += p.length;
-    for (const b of s.bullets ?? []) contentChars += b.length;
-    if (s.table) {
-      for (const h of s.table.headers) contentChars += h.length;
-      for (const row of s.table.rows) for (const c of row) contentChars += c.length;
-    }
-  }
-  for (const c of citations) contentChars += c.length;
+  const citations = collectCitations(r.citations);
+  const subtitle = clampStr(r.subtitle, 200);
+  const contentChars = contentCharCount(title, subtitle, sections, citations);
   if (contentChars > MAX_CONTENT_CHARS) return { ok: false, error: `content too large (${contentChars} > ${MAX_CONTENT_CHARS})` };
 
   return {
@@ -185,7 +210,7 @@ export function normalizeDocSpec(raw: unknown): SpecResult {
       format: isDocFormat(r.format) ? r.format : "pdf",
       filename: sanitizeFilename(clampStr(r.filename, 60)),
       title,
-      ...(clampStr(r.subtitle, 200) ? { subtitle: clampStr(r.subtitle, 200) } : {}),
+      ...(subtitle ? { subtitle } : {}),
       sections,
       ...(citations.length ? { citations } : {}),
       contentChars,

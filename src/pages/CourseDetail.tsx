@@ -596,6 +596,9 @@ function LessonNotesPanel({ lessonId, courseId, playerRef, lang, onSeek }: Lesso
 
   const ar = lang === "ar";
 
+  const savingNoteLabel = ar ? "جاري الحفظ..." : "Saving...";
+  const saveNoteLabel = ar ? "حفظ الملحوظة" : "Save note";
+
   return (
     <div className="mb-8 rounded-xl border border-[#1f2d44] bg-[#111827] p-6">
       <div className="flex items-center justify-between gap-3">
@@ -642,7 +645,7 @@ function LessonNotesPanel({ lessonId, courseId, playerRef, lang, onSeek }: Lesso
               disabled={!draft.trim() || createNote.isPending}
               className="rounded-lg bg-[#06b6d4] px-4 py-1.5 text-xs font-semibold text-[#04121c] transition-colors hover:bg-[#0891b2] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {createNote.isPending ? (ar ? "جاري الحفظ..." : "Saving...") : (ar ? "حفظ الملحوظة" : "Save note")}
+              {createNote.isPending ? savingNoteLabel : saveNoteLabel}
             </button>
           </div>
         </div>
@@ -727,7 +730,6 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
   const [transferReference, setTransferReference] = useState("");
   const [copiedChannel, setCopiedChannel] = useState<string | null>(null);
   const [manualTransactionId, setManualTransactionId] = useState<string | null>(null);
-  const [, setLastTransactionId] = useState<string | null>(null);
   const [paymentError, setPaymentError] = useState<string | null>(null);
 
   // Promo code states
@@ -816,12 +818,12 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
   const gateDays = Number.isFinite(gateDaysRaw) && gateDaysRaw >= 1 ? gateDaysRaw : 30;
   const gateChannel = subGateCfg?.channelUrl?.trim() || "https://www.youtube.com/@AhmedElbazEng";
   const [gateUnlocked, setGateUnlocked] = useState(() => isSubscribeUnlocked());
-  const [subTicket, setSubTicketState] = useState(() => getStoredSubscribeTicket());
+  const [subTicket, setSubTicket] = useState(() => getStoredSubscribeTicket());
   const subscribeGateActive = gateEnabled && !gateUnlocked;
   const handleGateUnlocked = useCallback(() => {
     unlockSubscribe(gateDays);
     // The gate stored the server-issued ticket right before calling us.
-    setSubTicketState(getStoredSubscribeTicket());
+    setSubTicket(getStoredSubscribeTicket());
     setGateUnlocked(true);
   }, [gateDays]);
 
@@ -852,7 +854,7 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
     clearSubscribeUnlock(); // clears marker AND ticket
     clearSubscribeTicket();
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSubTicketState(null);
+    setSubTicket(null);
     setGateUnlocked(false);
   }, [subscribeRequired]);
 
@@ -907,18 +909,20 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
   // optional-chained, and the hook unregisters on unmount/route change so a
   // stale course title can never leak onto another page's snapshot.
   const screenLesson = course?.lessons?.find((l) => l.id === activeLesson);
+  let screenMeta: string | undefined;
+  if (showQuiz) {
+    screenMeta = lang === "ar" ? "الكويز مفتوح الآن" : "Quiz is open";
+  } else if (screenLesson) {
+    screenMeta = lang === "ar"
+      ? `الدرس المفتوح: ${screenLesson.titleAr}`
+      : `Open lesson: ${screenLesson.titleEn}`;
+  }
   useScreenDetails(
     title
       ? {
           kind: "course",
           title,
-          meta: showQuiz
-            ? (lang === "ar" ? "الكويز مفتوح الآن" : "Quiz is open")
-            : screenLesson
-              ? (lang === "ar"
-                ? `الدرس المفتوح: ${screenLesson.titleAr}`
-                : `Open lesson: ${screenLesson.titleEn}`)
-              : undefined,
+          meta: screenMeta,
         }
       : null,
   );
@@ -1028,7 +1032,6 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
       if (data.requiresRedirect && data.paymentUrl) {
         // ✅ PAID COURSE: Redirect to Paymob payment page
         trackPlatform("payment_initiated", { courseId: course?.id });
-        setLastTransactionId(data.transactionId);
         setPaymentStep("redirecting");
 
         // Save transaction ID in case user closes the tab
@@ -1340,6 +1343,26 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
     ? percentageDiscountText
     : fixedDiscountText;
 
+  const transferSubmitLabel = lang === "ar" ? "تم التحويل — إرسال الطلب" : "Transfer done — submit request";
+
+  // Poster-slot overlay when no accessible lesson is playing: the login wall
+  // stays inline below; this covers the enroll-wall / pick-a-lesson hints.
+  const lessonSlotHint = !isEnrolled && course.isPremium ? (
+    <>
+      <Lock className="mx-auto h-12 w-12 text-[#f59e0b]" />
+      <p className="mt-3 text-sm text-[#f0f4f8]">
+        {lang === "en" ? "Enroll to unlock all lessons" : "سجل للوصول لجميع الدروس"}
+      </p>
+    </>
+  ) : (
+    <>
+      <PlayCircle className="mx-auto h-12 w-12 text-[#06b6d4]" />
+      <p className="mt-3 text-sm text-[#f0f4f8]">
+        {lang === "en" ? "Select a lesson to start" : "اختر درساً للبدء"}
+      </p>
+    </>
+  );
+
   return (
     <div className="min-h-screen bg-[#0a0e17] pt-[calc(6rem+env(safe-area-inset-top,0px))]">
       <Seo
@@ -1566,20 +1589,8 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
                                 </Link>
                               </div>
                             </>
-                          ) : !isEnrolled && course.isPremium ? (
-                            <>
-                              <Lock className="mx-auto h-12 w-12 text-[#f59e0b]" />
-                              <p className="mt-3 text-sm text-[#f0f4f8]">
-                                {lang === "en" ? "Enroll to unlock all lessons" : "سجل للوصول لجميع الدروس"}
-                              </p>
-                            </>
                           ) : (
-                            <>
-                              <PlayCircle className="mx-auto h-12 w-12 text-[#06b6d4]" />
-                              <p className="mt-3 text-sm text-[#f0f4f8]">
-                                {lang === "en" ? "Select a lesson to start" : "اختر درساً للبدء"}
-                              </p>
-                            </>
+                            lessonSlotHint
                           )}
                         </div>
                       </div>
@@ -1796,11 +1807,9 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
                   // for signed-in users without enrollment.
                   const selectable = canAccess || !isAuthenticated;
                   const isActive = activeLesson === lesson.id;
-                  const lessonStateClass = canAccess
+                  const lessonStateClass = canAccess || selectable
                     ? "hover:bg-[#1a2233]"
-                    : selectable
-                      ? "hover:bg-[#1a2233]"
-                      : "opacity-50 cursor-not-allowed";
+                    : "opacity-50 cursor-not-allowed";
                   const lessonRowClass = isActive
                     ? "bg-[rgba(6,182,212,0.1)] border border-[rgba(6,182,212,0.2)]"
                     : lessonStateClass;
@@ -2186,11 +2195,7 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
                       onClick={handleManualPayment}
                       disabled={manualPaymentMutation.isPending || availableManualChannels.length === 0}
                     >
-                      {manualPaymentMutation.isPending
-                        ? t("loading")
-                        : lang === "ar"
-                          ? "تم التحويل — إرسال الطلب"
-                          : "Transfer done — submit request"}
+                      {manualPaymentMutation.isPending ? t("loading") : transferSubmitLabel}
                     </Button>
                   </>
                 )}

@@ -469,18 +469,18 @@ describe("Chatbot Module", () => {
       });
 
       const withNvidia = await importChatbot({ nvidia: true });
-      const pick1 = await withNvidia.pickWorkingModel(
-        [{ role: "user", content: "hi" }],
-        "en"
-      );
+      const pick1 = await withNvidia.pickWorkingModel({
+        messages: [{ role: "user", content: "hi" }],
+        language: "en",
+      });
       expect(pick1?.provider).toBe("nvidia");
 
       vi.resetModules(); // fresh module state before re-importing
       const withoutNvidia = await importChatbot();
-      const pick2 = await withoutNvidia.pickWorkingModel(
-        [{ role: "user", content: "hi" }],
-        "en"
-      );
+      const pick2 = await withoutNvidia.pickWorkingModel({
+        messages: [{ role: "user", content: "hi" }],
+        language: "en",
+      });
       expect(pick2?.provider).toBe("openrouter");
       // Best (strongest) tier-1 model chosen
       expect(pick2?.modelId).toBe("nvidia/nemotron-3-ultra-550b-a55b:free");
@@ -556,12 +556,12 @@ describe("Chatbot Module", () => {
       mockFetch.mockImplementation(async () => ({ ok: true, json: async () => ({}) }));
 
       const mod = await importChatbot({ nvidia: true, groq: true });
-      const instantPick = await mod.pickWorkingModel([{ role: "user", content: "hi" }], "en", "instant");
+      const instantPick = await mod.pickWorkingModel({ messages: [{ role: "user", content: "hi" }], language: "en", mode: "instant" });
       expect(instantPick?.provider).toBe("groq");
 
       vi.resetModules();
       const mod2 = await importChatbot({ nvidia: true, groq: true });
-      const thinkingPick = await mod2.pickWorkingModel([{ role: "user", content: "hi" }], "en", "thinking");
+      const thinkingPick = await mod2.pickWorkingModel({ messages: [{ role: "user", content: "hi" }], language: "en", mode: "thinking" });
       expect(thinkingPick?.provider).toBe("nvidia");
     });
 
@@ -646,7 +646,7 @@ describe("Chatbot Module", () => {
       expect(thinkRes.model).toBe("nvidia/nemotron-3-ultra-550b-a55b:free");
 
       // 2) streaming picker (thinking) reuses the healthy tier-1 model
-      const thinkingPick = await mod.pickWorkingModel([{ role: "user", content: "hi" }], "en", "thinking");
+      const thinkingPick = await mod.pickWorkingModel({ messages: [{ role: "user", content: "hi" }], language: "en", mode: "thinking" });
       expect(thinkingPick?.modelId).toBe("nvidia/nemotron-3-ultra-550b-a55b:free");
 
       // 3) instant must NOT reuse nemotron — it starts from its fast model
@@ -658,7 +658,7 @@ describe("Chatbot Module", () => {
       expect(instantRes.model).not.toBe(thinkRes.model);
 
       // 4) streaming picker agrees: instant stays on its fast model
-      const instantPick = await mod.pickWorkingModel([{ role: "user", content: "hi" }], "en", "instant");
+      const instantPick = await mod.pickWorkingModel({ messages: [{ role: "user", content: "hi" }], language: "en", mode: "instant" });
       expect(instantPick?.provider).toBe("openrouter");
       expect(instantPick?.modelId).toBe("openai/gpt-oss-120b:free");
     });

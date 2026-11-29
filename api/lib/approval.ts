@@ -104,6 +104,16 @@ export type DecisionResult =
   | { ok: true; status: ApprovalStatus; decidedAt: Date }
   | { ok: false; reason: "not_found" | "not_pending" | "db_error" };
 
+const APPROVAL_STATUS_BY_ACTION: Record<ApprovalAction, ApprovalStatus> = {
+  approve: "approved",
+  reject: "rejected",
+};
+
+/** Single error-text helper — the decision/notification paths are best-effort and must never throw while formatting a failure. */
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 /**
  * Apply an approval decision.
  *
@@ -184,9 +194,7 @@ export async function decideApproval(params: {
     // approved — instead of at registration. Best-effort + idempotent (see
     // grantReferralRewardForInvitee); both the dashboard and the email-action
     // paths go through this single decision function.
-    if (params.action === "approve") {
-      await grantReferralRewardForInvitee(params.userId);
-    }
+    await grantReferralRewardOnApproval(params.action, params.userId);
 
     logger.info("[Approval] decision applied", {
       userId: params.userId,
@@ -195,14 +203,21 @@ export async function decideApproval(params: {
       source: params.source,
       adminUserId: params.adminUserId,
     });
-    return { ok: true, status: params.action === "approve" ? "approved" : "rejected", decidedAt: now };
+    return { ok: true, status: APPROVAL_STATUS_BY_ACTION[params.action], decidedAt: now };
   } catch (err) {
     logger.error("[Approval] decision failed", {
       userId: params.userId,
       action: params.action,
-      error: err instanceof Error ? err.message : String(err),
+      error: errorText(err),
     });
     return { ok: false, reason: "db_error" };
+  }
+}
+
+/** The referrer reward lands only when the invitee is actually approved (idempotent; see grantReferralRewardForInvitee). */
+async function grantReferralRewardOnApproval(action: ApprovalAction, userId: number): Promise<void> {
+  if (action === "approve") {
+    await grantReferralRewardForInvitee(userId);
   }
 }
 
@@ -282,6 +297,13 @@ export function adminAlertEmail(): string | null {
   return "ahmdelbaz28@gmail.com";
 }
 
+/** Equivalent to `.replace(/\/+$/, "")` without the super-linear regex (S8786): strips every trailing "/". */
+function stripTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === "/") end--;
+  return url.slice(0, end);
+}
+
 /** ✅ ROOT-CURE (owner report 2026-11-26, "قبول/رفض الإيميل مش بينفذ"): the
  *  base URL the email's Approve/Reject buttons point at. The canonical domain
  *  sits behind a Cloudflare managed challenge that mail-app webviews and
@@ -293,9 +315,9 @@ export function adminAlertEmail(): string | null {
  *  the sole authority (see the shield exemption for /api/approval/action).
  *  Falls back to FRONTEND_URL when unset (canonical-domain behavior). */
 export function approvalActionBaseUrl(): string {
-  const v = (env.APPROVAL_ACTION_BASE_URL || "").trim().replace(/\/+$/, "");
-  if (/^https:\/\//.test(v)) return v;
-  return env.FRONTEND_URL.replace(/\/+$/, "");
+  const v = stripTrailingSlashes((env.APPROVAL_ACTION_BASE_URL || "").trim());
+  if (v.startsWith("https://")) return v;
+  return stripTrailingSlashes(env.FRONTEND_URL);
 }
 
 async function loadAdminIds(): Promise<number[]> {
@@ -306,6 +328,29 @@ async function loadAdminIds(): Promise<number[]> {
     .where(and(eq(users.role, "admin"), ne(users.approvalStatus, "rejected")))
     .limit(50);
   return rows.map((r) => r.id);
+}
+
+/** Send once, then ONE retry for TRANSIENT failures only (network unreachable,
+ *  provider 5xx). A config/validation failure (missing key, 4xx) will fail
+ *  again identically — retrying it just delays the truthful notification. */
+async function sendApprovalAlertWithRetry(
+  message: Parameters<typeof sendEmailWithDiagnostics>[0],
+): Promise<Awaited<ReturnType<typeof sendEmailWithDiagnostics>>> {
+  let result = await sendEmailWithDiagnostics(message);
+  if (!result.ok && isTransientEmailFailure(result)) {
+    await new Promise((r) => setTimeout(r, 3000));
+    result = await sendEmailWithDiagnostics(message);
+  }
+  return result;
+}
+
+/** Verdict suffix for the in-app admin notification — carries the email outcome so the dashboard always tells the truth. */
+function adminFanoutVerdictSuffix(hasInbox: boolean, emailOk: boolean, emailVerdict: string | null): string {
+  if (!hasInbox) return "";
+  if (emailOk) {
+    return " ✅ بريد التنبيه أُرسل إلى صندوقك — يمكنك القبول/الرفض من رابطه أو من هذه اللوحة.";
+  }
+  return ` ⚠️ تعذّر إرسال بريد التنبيه (${emailVerdict}) — اعتمد الحساب من هذه اللوحة مباشرة أو اضغط "إعادة الإرسال".`;
 }
 
 /**
@@ -363,14 +408,7 @@ export async function notifyAdminsOfRegistration(params: {
         text: emailDoc.text,
         deliveryClass: "approval-alert",
       };
-      let result = await sendEmailWithDiagnostics(message);
-      // ONE retry for TRANSIENT failures only (network unreachable, provider
-      // 5xx). A config/validation failure (missing key, 4xx) will fail again
-      // identically — retrying it just delays the truthful notification.
-      if (!result.ok && isTransientEmailFailure(result)) {
-        await new Promise((r) => setTimeout(r, 3000));
-        result = await sendEmailWithDiagnostics(message);
-      }
+      const result = await sendApprovalAlertWithRetry(message);
       emailOk = result.ok;
       emailVerdict = result.ok
         ? null
@@ -381,7 +419,7 @@ export async function notifyAdminsOfRegistration(params: {
         logger.warn("[Approval] alert email failed (best-effort)", { userId, reason: emailVerdict });
       }
     } catch (err) {
-      emailVerdict = err instanceof Error ? err.message : String(err);
+      emailVerdict = errorText(err);
       logger.warn("[Approval] alert email threw (best-effort)", { userId, error: emailVerdict });
     }
   } else {
@@ -393,23 +431,22 @@ export async function notifyAdminsOfRegistration(params: {
     const adminIds = await loadAdminIds();
     const title = "طلب انضمام جديد — Needs approval";
     const base = `${name || username} (@${username}) سجل في المنصة ويحتاج موافقتك — new registration awaiting your approval`;
-    const verdictSuffix = to
-      ? emailOk
-        ? " ✅ بريد التنبيه أُرسل إلى صندوقك — يمكنك القبول/الرفض من رابطه أو من هذه اللوحة."
-        : ` ⚠️ تعذّر إرسال بريد التنبيه (${emailVerdict}) — اعتمد الحساب من هذه اللوحة مباشرة أو اضغط "إعادة الإرسال".`
-      : "";
+    const verdictSuffix = adminFanoutVerdictSuffix(to !== null, emailOk, emailVerdict);
     const message = `${base}${verdictSuffix}`;
-    for (const adminId of adminIds) {
-      await pushNotificationEvent("system", title, message, adminId, {
-        approvalRequest: { userId, username, name, email, emailAlertOk: emailOk, emailAlertReason: emailVerdict },
-        url: "/admin?tab=users",
-      });
-    }
+    // Independent per-admin pushes — fanned out concurrently.
+    await Promise.all(
+      adminIds.map(async (adminId) => {
+        await pushNotificationEvent("system", title, message, adminId, {
+          approvalRequest: { userId, username, name, email, emailAlertOk: emailOk, emailAlertReason: emailVerdict },
+          url: "/admin?tab=users",
+        });
+      }),
+    );
     logger.info("[Approval] admin fan-out pushed", { userId, admins: adminIds.length, emailOk });
   } catch (err) {
     logger.warn("[Approval] admin notification push failed (best-effort)", {
       userId,
-      error: err instanceof Error ? err.message : String(err),
+      error: errorText(err),
     });
   }
 }

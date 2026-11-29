@@ -75,11 +75,21 @@ export default function SubscribeGate({ lang, channelUrl, days, onUnlocked }: Su
   const unlockPending = issueTicket.isPending;
   const unlockFailed = issueTicket.isError;
 
+  // Labels hoisted as flat consts — no nested ternaries / nested templates (S3358/S4624).
+  const pendingLabel = isAr ? "جاري التحقق..." : "Verifying...";
+  const readyLabel = isAr ? "اشتركت — افتح الفيديوهات" : "Done — open the videos";
+  const unlockLabel = unlockPending ? pendingLabel : readyLabel;
+  const arDaysNote = days > 0 ? ` — وبعد ما تشترك مرة على الجهاز ده مش هنرد اسألك لمدة ${days} يوم` : "";
+  const enDaysNote = days > 0 ? ` — once subscribed on this device we won't ask again for ${days} days` : "";
+  const footerNote = isAr
+    ? `الفيديوهات مغلقة لحد ما تكمّل الاشتراك${arDaysNote}`
+    : `Videos stay locked until the subscribe flow is done${enDaysNote}`;
+
   return (
-    <div
+    <dialog
+      open
       className="relative flex h-full w-full flex-col items-center justify-center overflow-y-auto bg-gradient-to-br from-[#0a1220] via-[#0d1526] to-[#101b30] px-4 py-6 text-center"
       data-testid="subscribe-gate"
-      role="dialog"
       aria-label={isAr ? "اشترك في القناة لمتابعة الفيديوهات" : "Subscribe to the channel to continue watching"}
     >
       <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-[rgba(255,59,48,0.12)] ring-1 ring-[rgba(255,59,48,0.35)]">
@@ -117,9 +127,7 @@ export default function SubscribeGate({ lang, channelUrl, days, onUnlocked }: Su
             data-testid="subscribe-gate-unlock"
           >
             <BellRing className="h-4 w-4" aria-hidden="true" />
-            {isAr
-              ? (unlockPending ? "جاري التحقق..." : "اشتركت — افتح الفيديوهات")
-              : (unlockPending ? "Verifying..." : "Done — open the videos")}
+            {unlockLabel}
           </button>
         )}
       </div>
@@ -133,10 +141,8 @@ export default function SubscribeGate({ lang, channelUrl, days, onUnlocked }: Su
       )}
 
       <p className="mt-4 text-[10px] leading-relaxed text-[#5b6b85]">
-        {isAr
-          ? `الفيديوهات مغلقة لحد ما تكمّل الاشتراك${days > 0 ? ` — وبعد ما تشترك مرة على الجهاز ده مش هنرد اسألك لمدة ${days} يوم` : ""}`
-          : `Videos stay locked until the subscribe flow is done${days > 0 ? ` — once subscribed on this device we won't ask again for ${days} days` : ""}`}
+        {footerNote}
       </p>
-    </div>
+    </dialog>
   );
 }

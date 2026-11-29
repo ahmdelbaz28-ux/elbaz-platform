@@ -31,12 +31,12 @@ export interface FeedbackInput {
   rating: FeedbackRating;
   question: string;
   answer: string;
-  comment?: string | undefined;
-  language?: "ar" | "en" | undefined;
-  mode?: "thinking" | "instant" | undefined;
-  model?: string | undefined;
-  source?: "web" | "telegram" | undefined;
-  userId?: number | null | undefined;
+  comment?: string;
+  language?: "ar" | "en";
+  mode?: "thinking" | "instant";
+  model?: string;
+  source?: "web" | "telegram";
+  userId?: number | null;
 }
 
 function clip(value: string, max: number): string {
@@ -80,7 +80,7 @@ export interface FeedbackRow {
 }
 
 /** Admin review feed — newest first, optional rating filter, bounded limit. */
-export async function listChatbotFeedback(opts: { limit?: number; rating?: "up" | "down" | undefined } = {}): Promise<FeedbackRow[]> {
+export async function listChatbotFeedback(opts: { limit?: number; rating?: "up" | "down" } = {}): Promise<FeedbackRow[]> {
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
   try {
     const base = getDb().select({

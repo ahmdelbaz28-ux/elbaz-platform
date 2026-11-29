@@ -35,16 +35,28 @@ function fmtDate(value: Date | string | null, lang: "ar" | "en"): string {
   return lang === "ar" ? AR_DATE.format(d) : EN_DATE.format(d);
 }
 
+function catLabel(c: string, isRTL: boolean): string {
+  if (c === "all") return isRTL ? "الكل" : "All";
+  return c;
+}
+
+function articleCountLabel(total: number, isRTL: boolean): string {
+  if (isRTL) return `${total} مقال`;
+  const suffix = total === 1 ? "" : "s";
+  return `${total} article${suffix}`;
+}
+
 /* ── Article Card ── */
 
 function ArticleCard({ item, lang, cvClass }: { readonly item: ArticleListItem; readonly lang: "ar" | "en"; readonly cvClass?: string }) {
   const title = lang === "ar" ? item.titleAr : item.titleEn;
   const excerpt = (lang === "ar" ? item.excerptAr : item.excerptEn) || (lang === "ar" ? item.excerptEn : item.excerptAr) || "";
+  const cvSuffix = cvClass ? ` ${cvClass}` : "";
 
   return (
     <Link
       to={`/articles/${encodeURIComponent(item.slug)}`}
-      className={`group flex flex-col rounded-xl border border-border bg-primary p-5 transition-all duration-200 hover:border-[rgba(6,182,212,0.35)] hover:shadow-[0_8px_32px_rgba(6,182,212,0.06)]${cvClass ? ` ${cvClass}` : ""}`}
+      className={`group flex flex-col rounded-xl border border-border bg-primary p-5 transition-all duration-200 hover:border-[rgba(6,182,212,0.35)] hover:shadow-[0_8px_32px_rgba(6,182,212,0.06)]${cvSuffix}`}
     >
       {item.coverImage && (
         <div className="mb-4 aspect-[16/8] overflow-hidden rounded-lg border border-border">
@@ -79,6 +91,62 @@ function ArticleCard({ item, lang, cvClass }: { readonly item: ArticleListItem; 
   );
 }
 
+/* ── Loading State ── */
+
+function ArticlesLoading({ lang }: { readonly lang: "ar" | "en" }) {
+  const isRTL = lang === "ar";
+  return (
+    <div className="flex flex-col items-center justify-center gap-3 py-28">
+      <Loader2 className="h-9 w-9 animate-spin text-accent-secondary" />
+      <p className="text-xs text-text-faint">{isRTL ? "لحظة من فضلك..." : "One moment..."}</p>
+    </div>
+  );
+}
+
+/* ── Empty State ── */
+
+function ArticlesEmptyState({ lang, filtering }: { readonly lang: "ar" | "en"; readonly filtering: boolean }) {
+  const isRTL = lang === "ar";
+  let heading: string;
+  let subtext: string;
+  if (filtering) {
+    heading = isRTL ? "لا مقالات مطابقة" : "No matching articles";
+    subtext = isRTL ? "جرب كلمة بحث أخرى أو فئة مختلفة" : "Try another keyword or category";
+  } else {
+    heading = isRTL ? "لا مقالات منشورة بعد" : "Nothing published yet";
+    subtext = isRTL ? "تابعنا — مقالات جديدة قادمة قريباً" : "Stay tuned — new articles are coming soon";
+  }
+  return (
+    <div className="py-28 text-center">
+      <Newspaper className="mx-auto mb-5 h-12 w-12 text-border" />
+      <h3 className="text-lg font-semibold text-foreground">{heading}</h3>
+      <p className="mt-2 text-sm text-text-faint">{subtext}</p>
+    </div>
+  );
+}
+
+/* ── Grid Body (empty-vs-list) ── */
+
+function ArticlesBody({ items, lang, total, filtering }: { readonly items: ArticleListItem[]; readonly lang: "ar" | "en"; readonly total: number; readonly filtering: boolean }) {
+  const isRTL = lang === "ar";
+  if (items.length === 0) {
+    return <ArticlesEmptyState lang={lang} filtering={filtering} />;
+  }
+  return (
+    <>
+      <p className="mb-4 text-xs text-text-faint">{articleCountLabel(total, isRTL)}</p>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {items.map((item, i) => (
+          // content-visibility render-skip from the 9th card on:
+          // the first screenful always paints fully (CLS-safe), the
+          // growing tail stops rendering until scrolled near.
+          <ArticleCard key={item.id} item={item} lang={lang} cvClass={i >= 8 ? "cv-auto" : undefined} />
+        ))}
+      </div>
+    </>
+  );
+}
+
 /* ── Main Component ── */
 
 export default function Articles() {
@@ -97,7 +165,6 @@ export default function Articles() {
   const items = (data?.items ?? []) as ArticleListItem[];
   const total = data?.total ?? 0;
   const categoryList = ["all", ...(cats ?? [])];
-  const catLabel = (c: string) => (c === "all" ? (isRTL ? "الكل" : "All") : c);
   const filtering = Boolean(search) || activeCat !== "all";
 
   // ─── Render ───
@@ -162,7 +229,7 @@ export default function Articles() {
                       : "border border-border bg-primary text-text-muted hover:border-accent-secondary/40 hover:text-foreground"
                   }`}
                 >
-                  {catLabel(c)}
+                  {catLabel(c, isRTL)}
                 </button>
               ))}
             </div>
@@ -172,34 +239,9 @@ export default function Articles() {
         {/* ─── Articles Grid ─── */}
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
           {isLoading ? (
-            <div className="flex flex-col items-center justify-center gap-3 py-28">
-              <Loader2 className="h-9 w-9 animate-spin text-accent-secondary" />
-              <p className="text-xs text-text-faint">{isRTL ? "لحظة من فضلك..." : "One moment..."}</p>
-            </div>
-          ) : items.length === 0 ? (
-            <div className="py-28 text-center">
-              <Newspaper className="mx-auto mb-5 h-12 w-12 text-border" />
-              <h3 className="text-lg font-semibold text-foreground">
-                {filtering ? (isRTL ? "لا مقالات مطابقة" : "No matching articles") : (isRTL ? "لا مقالات منشورة بعد" : "Nothing published yet")}
-              </h3>
-              <p className="mt-2 text-sm text-text-faint">
-                {filtering ? (isRTL ? "جرب كلمة بحث أخرى أو فئة مختلفة" : "Try another keyword or category") : (isRTL ? "تابعنا — مقالات جديدة قادمة قريباً" : "Stay tuned — new articles are coming soon")}
-              </p>
-            </div>
+            <ArticlesLoading lang={lang} />
           ) : (
-            <>
-              <p className="mb-4 text-xs text-text-faint">
-                {isRTL ? `${total} مقال` : `${total} article${total === 1 ? "" : "s"}`}
-              </p>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {items.map((item, i) => (
-                  // content-visibility render-skip from the 9th card on:
-                  // the first screenful always paints fully (CLS-safe), the
-                  // growing tail stops rendering until scrolled near.
-                  <ArticleCard key={item.id} item={item} lang={lang} cvClass={i >= 8 ? "cv-auto" : undefined} />
-                ))}
-              </div>
-            </>
+            <ArticlesBody items={items} lang={lang} total={total} filtering={filtering} />
           )}
         </div>
       </div>

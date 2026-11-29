@@ -77,7 +77,10 @@ async function getCourseCount(): Promise<number> {
 function normalizePath(rawPath: string): string {
   const noQuery = rawPath.split("?")[0].split("#")[0];
   if (noQuery.length > 1) {
-    return noQuery.replace(/\/+$/, "") || "/";
+    // Trailing-slash trim by scan — an anchored /\/+$/ regex backtracks super-linearly (S8786).
+    let end = noQuery.length;
+    while (end > 0 && noQuery[end - 1] === "/") end--;
+    return noQuery.slice(0, end) || "/";
   }
   return noQuery;
 }
@@ -113,10 +116,10 @@ async function applyNonce(
     // shell. Reuse the codebase's own script-safe JSON serializer (escapes <, >,
     // U+2028/2029 — the same treatment seo-meta.ts applies to JSON-LD).
     const safeEnvJson = JSON.stringify(envWithBuild)
-      .replaceAll("<", "\\u003c")
-      .replaceAll(">", "\\u003e")
-      .replaceAll("\u2028", "\\u2028")
-      .replaceAll("\u2029", "\\u2029");
+      .replaceAll("<", String.raw`\u003c`)
+      .replaceAll(">", String.raw`\u003e`)
+      .replaceAll("\u2028", String.raw`\u2028`)
+      .replaceAll("\u2029", String.raw`\u2029`);
     const envScript = `<script nonce="${nonce}">globalThis.__ENV__=${safeEnvJson};</script>`;
     out = out.replace(/<meta name="csp-nonce"[^>]*>/, `$&${envScript}`);
   } catch {
@@ -161,7 +164,7 @@ export function createSpaHandler(getBuildId: () => string | null) {
     // MUST also run BEFORE the cache headers below: hashed assets carry their
     // own long-lived Cache-Control from cacheMiddleware and must not be
     // overwritten with no-cache.
-    if (path.match(/\.(js|css|html?|png|jpg|jpeg|svg|ico|woff2?|ttf|eot|webmanifest|webp|avif|gif|map|txt|xml|json)$/)) {
+    if (path.match(/\.(js|css|html?|json|txt|xml|map|webmanifest)$/) || path.match(/\.(png|jpg|jpeg|svg|ico|woff2?|ttf|eot|webp|avif|gif)$/)) {
       return next(); // → serveStatic serves the raw file (or 404 if missing)
     }
 
