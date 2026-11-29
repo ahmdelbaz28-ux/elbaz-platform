@@ -13,6 +13,7 @@ import sys
 import time
 
 HOST, PORT = "127.0.0.1", 3999
+KILO_PROVIDER_PREFIX = "kilocode/"
 fails: list[str] = []
 
 
@@ -22,13 +23,23 @@ def check(name, cond, detail=""):
         fails.append(name)
 
 
-def post_stream(body, timeout=120):
-    conn = http.client.HTTPConnection(HOST, PORT, timeout=timeout)
-    headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
-    started = time.time()
-    conn.request("POST", "/api/chatbot/stream", body=json.dumps(body), headers=headers)
-    resp = conn.getresponse()
-    ctype = resp.getheader("Content-Type") or ""
+def append_sse_payload(payload, events):
+    """Append events for one `data: ` payload; return True on the [DONE] terminator."""
+    if payload == "[DONE]":
+        events.append(("done", ""))
+        return True
+    try:
+        parsed = json.loads(payload)
+    except Exception:
+        return False
+    for kind in ("model", "text", "error"):
+        if kind in parsed:
+            events.append((kind, parsed[kind]))
+            break
+    return False
+
+
+def read_sse_events(resp, started, timeout):
     events = []
     while True:
         line = resp.fp.readline()
@@ -40,23 +51,21 @@ def post_stream(body, timeout=120):
         if s.startswith(":"):
             events.append(("ping", s))
             continue
-        if s.startswith("data: "):
-            payload = s[6:].strip()
-            if payload == "[DONE]":
-                events.append(("done", ""))
-                break
-            try:
-                parsed = json.loads(payload)
-            except Exception:
-                continue
-            if "model" in parsed:
-                events.append(("model", parsed["model"]))
-            elif "text" in parsed:
-                events.append(("text", parsed["text"]))
-            elif "error" in parsed:
-                events.append(("error", parsed["error"]))
+        if s.startswith("data: ") and append_sse_payload(s[6:].strip(), events):
+            break
         if time.time() - started > timeout - 5:
             break
+    return events
+
+
+def post_stream(body, timeout=120):
+    conn = http.client.HTTPConnection(HOST, PORT, timeout=timeout)
+    headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+    started = time.time()
+    conn.request("POST", "/api/chatbot/stream", body=json.dumps(body), headers=headers)
+    resp = conn.getresponse()
+    ctype = resp.getheader("Content-Type") or ""
+    events = read_sse_events(resp, started, timeout)
     total_ms = int((time.time() - started) * 1000)
     conn.close()
     return ctype, events, total_ms
@@ -76,7 +85,7 @@ models = [p for k, p in events if k == "model"]
 print(f"instant reply ({total}ms) via {models}: {reply[:180]!r}")
 check("INSTANT: SSE stream served", "text/event-stream" in ctype)
 check("INSTANT: non-empty strong reply", len(reply) > 60, f"len={len(reply)}")
-check("INSTANT: served by kilocode first", any(m.startswith("kilocode/") for m in models), f"models={models}")
+check("INSTANT: served by kilocode first", any(m.startswith(KILO_PROVIDER_PREFIX) for m in models), f"models={models}")
 check("INSTANT: no error event", not any(k == "error" for k, _ in events))
 
 # ── 2. THINKING lane ──
@@ -88,7 +97,7 @@ reply = text_of(events)
 models = [p for k, p in events if k == "model"]
 print(f"thinking reply ({total}ms) via {models}: {reply[:180]!r}")
 check("THINKING: non-empty reply", len(reply) > 80, f"len={len(reply)}")
-check("THINKING: served by kilocode first", any(m.startswith("kilocode/") for m in models), f"models={models}")
+check("THINKING: served by kilocode first", any(m.startswith(KILO_PROVIDER_PREFIX) for m in models), f"models={models}")
 check("THINKING: no error event", not any(k == "error" for k, _ in events))
 
 # ── 3. VISION lane — 1×1 red PNG, question in Arabic ──
@@ -107,7 +116,7 @@ reply = text_of(events)
 models = [p for k, p in events if k == "model"]
 print(f"vision reply ({total}ms) via {models}: {reply[:120]!r}")
 check("VISION: answered", len(reply) > 0, f"reply={reply[:60]!r}")
-check("VISION: served by kilocode (super-vl ladder)", any(m.startswith("kilocode/") for m in models), f"models={models}")
+check("VISION: served by kilocode (super-vl ladder)", any(m.startswith(KILO_PROVIDER_PREFIX) for m in models), f"models={models}")
 
 print()
 if fails:

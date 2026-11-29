@@ -34,7 +34,8 @@ let pass = 0;
 let fail = 0;
 function check(label: string, ok: boolean, detail = ""): void {
   const safe = detail.replace(/\p{Cc}+/gu, " ");
-  console.log(`${ok ? "  ✓" : "  ✗ FAIL"} ${label}${safe ? ` — ${safe}` : ""}`);
+  const suffix = safe ? ` — ${safe}` : "";
+  console.log(`${ok ? "  ✓" : "  ✗ FAIL"} ${label}${suffix}`);
   if (ok) {
     pass++;
   } else {

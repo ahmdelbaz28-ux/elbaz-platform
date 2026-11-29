@@ -44,9 +44,22 @@ const res = await fetch(`${BASE}/api/chatbot/`, {
 });
 const body = (await res.json()) as { success?: boolean; reply?: string };
 const reply = (body.reply ?? "").replace(/\s+/g, " ");
+// File-offer probe (S8786): the overlapping \s*/gap quantifiers made the
+// original single regex super-linear. Equivalent two-step match: anchor the
+// prompt phrase (optional أن + action verb), then require a file word within
+// the same bounded 30-char gap.
+const PROMPT_RE = /(هل تريد|أستطيع)\s*(?:أن)?\s*(?:أعمل|أجهز)?/gi;
+const GAP_RE = /^[^.؟]{0,30}(?:ملف|PDF|تقرير)/i;
+const suggestsFile = (s: string): boolean => {
+  for (const m of s.matchAll(PROMPT_RE)) {
+    const from = (m.index ?? 0) + m[0].length;
+    if (GAP_RE.test(s.slice(from, from + 35))) return true;
+  }
+  return false;
+};
 console.log(`status=${res.status} len=${reply.length}`);
 console.log(`saudi/DPS citation present: ${/DPS|السعودي/i.test(reply)}`);
 console.log(`no elsewedy citation: ${!/السويدي|Elsewedy/i.test(reply)}`);
 console.log(`no egy-code citation: ${!/الكود المصري|الدليل الإرشادي/i.test(reply)}`);
-console.log(`no file offer: ${!/(هل تريد|أستطيع)\s*(أن)?\s*(أعمل|أجهز)?[^.؟]{0,30}(ملف|PDF|تقرير)/i.test(reply)}`);
+console.log(`no file offer: ${!suggestsFile(reply)}`);
 console.log(`reply: ${reply.slice(0, 400)}`);

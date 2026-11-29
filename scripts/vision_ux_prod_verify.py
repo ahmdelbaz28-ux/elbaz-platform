@@ -14,6 +14,8 @@ from playwright.sync_api import sync_playwright
 PROD = "https://ahmedelbaz.qzz.io"
 OUT = "/home/z/my-project/work/elbaz-platform/scripts/shots_vision_ux"
 USER, PASS = os.environ.get("PROBE_USER", ""), os.environ.get("PROBE_PASSWORD", "")  # scrubbed (audit run-3, committed-prod-probe-credentials): read from env
+TYPING_CARET_SEL = ".animate-typing-cursor"
+VISIBLE_INPUT_SEL = "input:visible:not([type='password'])"
 results, fails = [], []
 
 def check(name, cond, detail=""):
@@ -42,7 +44,35 @@ def send(pg, text, attach=None):
         pg.wait_for_timeout(800)
     pg.keyboard.press("Enter")
 
-def watch_typing(pg, max_ms=300_000, min_len=25):
+def stream_sample(pg, started, samples):
+    """One sample of the streaming bubble; returns (caret_visible, has_text)."""
+    try:
+        caret = pg.locator(TYPING_CARET_SEL).count() > 0
+        bubble = pg.locator(".chatbot-bubble").last
+        txt = bubble.inner_text(timeout=800) if bubble.count() > 0 else ""
+        if txt:
+            samples.append((int((time.time() - started) * 1000), len(txt)))
+        return caret, bool(txt)
+    except Exception:
+        return False, False
+
+def textarea_enabled(pg):
+    try:
+        return pg.locator("textarea:visible").first.get_attribute("disabled") is None
+    except Exception:
+        return False
+
+def typing_settled(pg):
+    return not pg.locator(TYPING_CARET_SEL).count()
+
+def stream_final_text(pg):
+    try:
+        return pg.locator(".chatbot-bubble").last.inner_text(timeout=2000)
+    except Exception:
+        pass
+    return ""
+
+def watch_typing(pg, max_ms=300_000):
     """Sample the STREAMING bubble at 300ms. Measures the user-visible reveal:
     caret presence while text grows, number of growth steps, and whether the
     text arrived progressively (many growth steps) vs one dump (1-2 steps)."""
@@ -52,36 +82,19 @@ def watch_typing(pg, max_ms=300_000, min_len=25):
     text_ticks = 0
     deadline = started + max_ms / 1000
     while time.time() < deadline:
-        try:
-            caret = pg.locator(".animate-typing-cursor").count() > 0
-            bubble = pg.locator(".chatbot-bubble").last
-            txt = bubble.inner_text(timeout=800) if bubble.count() > 0 else ""
-            if caret:
-                caret_ticks += 1
-            if txt:
-                text_ticks += 1
-                samples.append((int((time.time() - started) * 1000), len(txt)))
-        except Exception:
-            pass
+        caret, has_text = stream_sample(pg, started, samples)
+        if caret:
+            caret_ticks += 1
+        if has_text:
+            text_ticks += 1
         # committed: textarea enabled again and no caret for 2 consecutive reads
-        try:
-            enabled = pg.locator("textarea:visible").first.get_attribute("disabled") is None
-        except Exception:
-            enabled = False
-        if enabled and samples and not pg.locator(".animate-typing-cursor").count():
+        if textarea_enabled(pg) and samples and typing_settled(pg):
             pg.wait_for_timeout(700)
-            if not pg.locator(".animate-typing-cursor").count():
+            if typing_settled(pg):
                 break
         pg.wait_for_timeout(300)
-    final = ""
-    try:
-        final = pg.locator(".chatbot-bubble").last.inner_text(timeout=2000)
-    except Exception:
-        pass
-    growth_steps = 0
-    for i in range(1, len(samples)):
-        if samples[i][1] > samples[i - 1][1]:
-            growth_steps += 1
+    final = stream_final_text(pg)
+    growth_steps = sum(1 for i in range(1, len(samples)) if samples[i][1] > samples[i - 1][1])
     first_len = samples[0][1] if samples else 0
     return {
         "text": final, "samples": samples, "growth_steps": growth_steps,
@@ -105,18 +118,18 @@ def main():
         pg = ctx.new_page()
         pg.goto(PROD + "/login", wait_until="domcontentloaded", timeout=60000)
         try:
-            pg.wait_for_selector("input:visible:not([type='password'])", timeout=90_000)
+            pg.wait_for_selector(VISIBLE_INPUT_SEL, timeout=90_000)
         except Exception:
             shot(pg, "L0_login_blocked")
             pg.reload(wait_until="domcontentloaded", timeout=60000)
-            pg.wait_for_selector("input:visible:not([type='password'])", timeout=60_000)
+            pg.wait_for_selector(VISIBLE_INPUT_SEL, timeout=60_000)
         pg.wait_for_timeout(1500)
         for sel in ["button:has-text('موافق')", "button:has-text('قبول')", "button:has-text('Accept')"]:
             try:
                 pg.locator(sel).first.click(timeout=1500); pg.wait_for_timeout(400); break
             except Exception:
                 continue
-        pg.locator("input:visible:not([type='password'])").first.fill(USER)
+        pg.locator(VISIBLE_INPUT_SEL).first.fill(USER)
         pg.locator("input:visible[type='password']").first.fill(PASS)
         pg.locator("button[type='submit']").first.click()
         pg.wait_for_timeout(4000)

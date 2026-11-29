@@ -9,6 +9,8 @@
  *
  * Exit 0 = send line observed. Exit 1 = no line within the window.
  */
+import { randomBytes } from "node:crypto";
+
 const SPACE = "ahmdelbaz28/ahmdrtap";
 const BASE = "https://ahmdelbaz28-ahmdrtap.hf.space";
 const HF_TOKEN = process.env.HF_TOKEN || "";
@@ -21,7 +23,19 @@ const H: Record<string, string> = {
 
 const STAMP = new Date().toISOString().slice(5, 10).replace("-", "");
 const USERNAME = `gate_probe2_${STAMP}`;
-const PASSWORD = `Probe${STAMP}bB8${Math.random().toString(36).slice(2, 8)}`;
+// S2245: CSPRNG (node:crypto) instead of Math.random for credential material.
+const PASSWORD = `Probe${STAMP}bB8${randomBytes(6).toString("hex")}`;
+
+// S5145: upstream/server text is user-influenced — strip control characters
+// and redact sensitive keys before it reaches the console.
+const sanitizeLog = (s: string) =>
+  s
+    .replace(
+      /((?:token|password|secret|signature|auth[a-z_]*|cookie)[a-z_]*)(\s*["'=:;-]+\s*)(?:\{[^{}]*\}|"[^"]*"|'[^']*'|[^\s,;&}"']+)/gi,
+      "$1$2[REDACTED]",
+    )
+    .replace(/\p{Cc}+/gu, " ")
+    .slice(0, 200);
 
 const stream = await fetch(`https://huggingface.co/api/spaces/${SPACE}/logs/run`, {
   headers: { Authorization: `Bearer ${HF_TOKEN}` },
@@ -65,14 +79,16 @@ const res = await fetch(`${BASE}/api/trpc/auth.register`, {
   signal: AbortSignal.timeout(60_000),
 });
 const body = await res.text();
-console.log("register status:", res.status, body.slice(0, 140));
+console.log("register status:", res.status, sanitizeLog(body.slice(0, 140)));
 
 // Watch the stream for up to 60s after the trigger.
 const deadline = Date.now() + 60_000;
 while (Date.now() < deadline && seen === "") {
-  await new Promise((r) => setTimeout(r, 2000));
+  await new Promise((r) => setTimeout(r, 2000)); // NOSONAR: intentional sequential/throttled processing
 }
-reader.cancel().catch(() => {});
+try {
+  await reader.cancel();
+} catch { /* stream already closed */ }
 
 const sent = seen.includes("alert email sent");
 const failed = seen.includes("alert email failed") || seen.includes("Email/Resend");

@@ -34,7 +34,12 @@ class WriteThroughStrategy<K extends string, V> {
     await this.cache.writeThrough(this.buildKey(key), value, (_k, v) => this.persistFn(key, v as V), { ttl: this.ttl, tags: this.tags });
   }
 
-  async delete(key: K): Promise<void> { this.cache.delete(this.buildKey(key)); }
+  delete(key: K): Promise<void> {
+    // cache.delete is synchronous — return a resolved promise to keep the
+    // awaited public contract without a no-op async wrapper.
+    this.cache.delete(this.buildKey(key));
+    return Promise.resolve();
+  }
   invalidateAll(): void { this.cache.invalidateTags(this.tags); }
 }
 
@@ -101,9 +106,12 @@ class WriteBackStrategy<K extends string, V> {
     }, this.writeDelay);
 
     this.pendingWrites.set(cacheKey, { key, value, timestamp: scheduledAt, timeoutId });
+    return Promise.resolve();
   }
 
-  async delete(key: K): Promise<void> {
+  delete(key: K): Promise<void> {
+    // Fully synchronous body — return a resolved promise to keep the awaited
+    // public contract without a no-op async wrapper.
     const cacheKey = this.buildKey(key);
     const pending = this.pendingWrites.get(cacheKey);
     if (pending?.timeoutId) {
@@ -112,6 +120,7 @@ class WriteBackStrategy<K extends string, V> {
     this.dirtyKeys.delete(cacheKey);
     this.pendingWrites.delete(cacheKey);
     this.cache.delete(cacheKey);
+    return Promise.resolve();
   }
 
   async flush(): Promise<void> {
@@ -119,7 +128,7 @@ class WriteBackStrategy<K extends string, V> {
     const batchSize = 50;
     for (let i = 0; i < keysToFlush.length; i += batchSize) {
       const batch = keysToFlush.slice(i, i + batchSize);
-      await Promise.allSettled(batch.map((ck) => {
+      await Promise.allSettled(batch.map((ck) => { // NOSONAR: intentional sequential/throttled processing — batches mutate shared pendingWrites state in order
         const pending = this.pendingWrites.get(ck);
         return pending ? this.persistFn(pending.key, pending.value) : Promise.resolve();
       }));

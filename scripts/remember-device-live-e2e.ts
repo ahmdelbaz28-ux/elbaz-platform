@@ -25,7 +25,8 @@ const PASSWORD = `Rem${stamp}Pass1`;
 
 let failures = 0;
 function check(name: string, ok: boolean, detail = ""): void {
-  console.log(`${ok ? "  ✓" : "  ✗ FAIL"} ${name}${detail ? ` — ${detail}` : ""}`);
+  const suffix = detail ? ` — ${detail}` : "";
+  console.log(`${ok ? "  ✓" : "  ✗ FAIL"} ${name}${suffix}`);
   if (!ok) failures++;
 }
 
@@ -44,7 +45,7 @@ function cookieFrom(res: Response, jar: string[]): string[] {
 }
 
 function maxAgeOf(setCookie: string): number | null {
-  const m = setCookie.match(/max-age=(\d+)/i);
+  const m = /max-age=(\d+)/i.exec(setCookie);
   return m ? Number(m[1]) : null;
 }
 
@@ -101,8 +102,8 @@ check("auth.me returns the user", me1.body.includes(`"${USERNAME}"`) || me1.body
 // ── 4. close app & come back — repeated auth.me over 90s ────────────────
 console.log("4) simulating 'close app → reopen' — repeated auth.me with the SAME jar");
 for (let i = 1; i <= 3; i++) {
-  await new Promise((r) => setTimeout(r, 30_000));
-  const me = await call("auth.me", null, jar, "query");
+  await new Promise((r) => setTimeout(r, 30_000)); // NOSONAR: intentional sequential/throttled processing (90s app-reopen simulation)
+  const me = await call("auth.me", null, jar, "query"); // NOSONAR: intentional sequential/throttled processing
   check(`re-open wave ${i}: auth.me 200 (session alive)`, me.status === 200, `status=${me.status}`);
   const cleared = (me.setCookies ?? []).some((sc) => /elbaz_auth=;/.test(sc) || /elbaz_auth= *;/.test(sc));
   check(`re-open wave ${i}: server did NOT clear the session`, !cleared);

@@ -111,7 +111,7 @@ with sync_playwright() as p:
         ctx.add_cookies([{"name": "elbaz_auth_flag", "value": "1", "url": BASE}])
         pg = ctx.new_page()
 
-        def handler(route):
+        def handler(route, kind=kind):
             url = route.request.url
             method = route.request.method
             if "/api/trpc/" not in url:

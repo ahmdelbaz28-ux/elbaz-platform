@@ -68,6 +68,73 @@ function trpcEnvelope(proc, body) {
   return { result: { data: { json: body ?? null } } };
 }
 
+function fixtureBody(proc) {
+  // auth.sessionProbe must answer 200 with authenticated:false (guest) —
+  // exactly the console-silent probe contract. Known procs get realistic
+  // fixtures so the homepage exercises the same pending→content swap as
+  // production; everything else: nulls.
+  if (proc.endsWith("sessionProbe")) return { authenticated: false };
+  const key = Object.keys(FIXTURES).find((k) => proc === k || proc.startsWith(k));
+  return key ? FIXTURES[key] : null;
+}
+
+// Returns true when the request was handled as a fixed API/edge route.
+function handleApiRoute(p, res) {
+  if (p === "/robots.txt") {
+    res.writeHead(200, { "Content-Type": "text/plain; charset=UTF-8", "Cache-Control": "public, max-age=3600" });
+    res.end(ROBOTS);
+    return true;
+  }
+  if (p === "/api/version") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ buildId: "lh-local-0000", version: "lh" }));
+    return true;
+  }
+  if (p === "/api/csp-report" || p === "/api/telemetry") {
+    res.writeHead(204);
+    res.end();
+    return true;
+  }
+  if (p.startsWith("/api/trpc/")) {
+    const proc = p.replace("/api/trpc/", "").split("?")[0];
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(trpcEnvelope(proc, fixtureBody(proc))));
+    return true;
+  }
+  return false;
+}
+
+const ASSET_EXTENSIONS = new Set([
+  ".js", ".css", ".htm", ".html", ".png", ".jpg", ".jpeg", ".svg", ".ico",
+  ".woff", ".woff2", ".ttf", ".eot", ".webmanifest", ".webp", ".avif", ".gif",
+  ".map", ".txt", ".xml", ".json", ".mp4",
+]);
+const IMMUTABLE_EXTENSIONS = new Set([".js", ".css", ".woff2", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".mp4"]);
+const GZIP_EXTENSIONS = new Set([".js", ".css", ".html", ".xml", ".txt", ".webmanifest"]);
+
+// Serves a static asset from ROOT. Rejects anything that resolves outside
+// the server root (path traversal) with 403.
+async function serveStaticFile(res, file, ext) {
+  const rootPrefix = ROOT.endsWith(path.sep) ? ROOT : ROOT + path.sep;
+  const resolved = path.resolve(path.join(ROOT, file));
+  if (resolved !== ROOT && !resolved.startsWith(rootPrefix)) {
+    res.writeHead(403, { "Content-Type": "text/plain" });
+    return res.end("forbidden");
+  }
+  const data = await readFile(resolved);
+  const headers = { "Content-Type": MIME[ext] || "application/octet-stream" };
+  if (IMMUTABLE_EXTENSIONS.has(ext)) {
+    headers["Cache-Control"] = "public, max-age=31536000, immutable";
+  } else if (ext === ".html") {
+    headers["Cache-Control"] = "no-cache, must-revalidate";
+  }
+  if (GZIP_EXTENSIONS.has(ext)) {
+    headers["Content-Encoding"] = "gzip";
+    return res.writeHead(200, headers).end(gzipSync(data));
+  }
+  return res.writeHead(200, headers).end(data);
+}
+
 // Realistic fixtures (shapes mirror the live DB output) so the local
 // Lighthouse run exercises the SAME pending→content swap as production.
 const FIXTURES = {
@@ -113,52 +180,13 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
 
   try {
-    if (p === "/robots.txt") {
-      res.writeHead(200, { "Content-Type": "text/plain; charset=UTF-8", "Cache-Control": "public, max-age=3600" });
-      return res.end(ROBOTS);
-    }
-    if (p === "/api/version") {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      return res.end(JSON.stringify({ buildId: "lh-local-0000", version: "lh" }));
-    }
-    if (p === "/api/csp-report" || p === "/api/telemetry") {
-      res.writeHead(204);
-      return res.end();
-    }
-    if (p.startsWith("/api/trpc/")) {
-      const proc = p.replace("/api/trpc/", "").split("?")[0];
-      // auth.sessionProbe must answer 200 with authenticated:false (guest) —
-      // exactly the console-silent probe contract. Known procs get realistic
-      // fixtures so the homepage exercises the same pending→content swap as
-      // production; everything else: nulls.
-      let body;
-      if (proc.endsWith("sessionProbe")) body = { authenticated: false };
-      else {
-        const key = Object.keys(FIXTURES).find((k) => proc === k || proc.startsWith(k));
-        body = key ? FIXTURES[key] : null;
-      }
-      res.writeHead(200, { "Content-Type": "application/json" });
-      return res.end(JSON.stringify(trpcEnvelope(proc, body)));
-    }
+    if (handleApiRoute(p, res)) return;
 
     // ── static files ──
-    let file = p === "/" ? "/index.html" : p;
     // SPA routes → index.html with placeholder replacement (like spa-handler)
-    const looksAsset = /\.(js|css|html?|png|jpg|jpeg|svg|ico|woff2?|ttf|eot|webmanifest|webp|avif|gif|map|txt|xml|json|mp4)$/.test(p);
-    if (looksAsset) {
-      const data = await readFile(path.join(ROOT, file));
-      const ext = path.extname(file);
-      const headers = { "Content-Type": MIME[ext] || "application/octet-stream" };
-      if (/\.(js|css|woff2|png|jpg|jpeg|webp|svg|mp4)$/.test(ext)) {
-        headers["Cache-Control"] = "public, max-age=31536000, immutable";
-      } else if (ext === ".html") {
-        headers["Cache-Control"] = "no-cache, must-revalidate";
-      }
-      if (/\.(js|css|html|xml|txt|webmanifest)$/.test(ext)) {
-        headers["Content-Encoding"] = "gzip";
-        return res.writeHead(200, headers).end(gzipSync(data));
-      }
-      return res.writeHead(200, headers).end(data);
+    const ext = path.extname(p);
+    if (ASSET_EXTENSIONS.has(ext)) {
+      return await serveStaticFile(res, p, ext);
     }
 
     // SPA navigation → index.html

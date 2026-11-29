@@ -24,6 +24,13 @@
  *     ADMIN_PASS='...' ADMIN_NEW_EMAIL='...' node scripts/prod_button_clickthrough.mjs
  */
 import { chromium } from "playwright";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+
+// S5443: write probe screenshots to a project-local directory instead of the
+// publicly writable /tmp.
+const OUT_DIR = path.join(process.cwd(), ".cache", "probe-out");
+mkdirSync(OUT_DIR, { recursive: true });
 
 const BASE = process.env.BASE_URL || "http://localhost:4173";
 const FWD_HOST = process.env.FWD_HOST || "";
@@ -286,7 +293,7 @@ async function main() {
   const fatal = consoleErrors.filter((e) => /ChunkLoadError|Minified React error|error boundary/i.test(e));
   check("no fatal console errors during click-through", fatal.length === 0, fatal[0] || "");
 
-  await page.screenshot({ path: "/tmp/probe_final.png", fullPage: false }).catch(() => {});
+  await page.screenshot({ path: path.join(OUT_DIR, "probe_final.png"), fullPage: false }).catch(() => {});
   await browser.close();
 
   console.log(`\n=== SUMMARY: ${passes} PASS / ${fails} FAIL ===`);

@@ -16,6 +16,43 @@ def check(name, cond, detail=""):
     (PASSED if cond else FAILED).append(name)
 
 
+def append_stream_event(events, payload, t):
+    """Parse one `data: ` payload into a timed event; return True on [DONE]."""
+    if payload == "[DONE]":
+        events.append(("done", "", t))
+        return True
+    try:
+        parsed = json.loads(payload)
+    except Exception:
+        events.append(("raw", payload, t))
+        return False
+    for kind in ("model", "text", "error"):
+        if kind in parsed:
+            events.append((kind, parsed[kind], t))
+            break
+    return False
+
+
+def read_stream_events(resp, started, timeout):
+    events = []  # (kind, payload, t_ms)
+    while True:
+        line = resp.fp.readline()
+        if not line:
+            break
+        s = line.decode("utf-8", "replace").strip()
+        t = int((time.time() - started) * 1000)
+        if not s:
+            continue
+        if s.startswith(":"):
+            events.append(("ping", s, t))
+            continue
+        if s.startswith("data: ") and append_stream_event(events, s[6:].strip(), t):
+            break
+        if time.time() - started > timeout:
+            break
+    return events
+
+
 def stream_chat(mode, question, timeout=200):
     conn = http.client.HTTPSConnection(BASE_HOST, timeout=timeout)
     headers = {
@@ -35,36 +72,7 @@ def stream_chat(mode, question, timeout=200):
     resp = conn.getresponse()
     ttfb = int((time.time() - started) * 1000)
     ctype = resp.getheader("Content-Type") or ""
-    events = []  # (kind, payload, t_ms)
-    while True:
-        line = resp.fp.readline()
-        if not line:
-            break
-        s = line.decode("utf-8", "replace").strip()
-        t = int((time.time() - started) * 1000)
-        if not s:
-            continue
-        if s.startswith(":"):
-            events.append(("ping", s, t))
-            continue
-        if s.startswith("data: "):
-            payload = s[6:].strip()
-            if payload == "[DONE]":
-                events.append(("done", "", t))
-                break
-            try:
-                parsed = json.loads(payload)
-            except Exception:
-                events.append(("raw", payload, t))
-                continue
-            if "model" in parsed:
-                events.append(("model", parsed["model"], t))
-            elif "text" in parsed:
-                events.append(("text", parsed["text"], t))
-            elif "error" in parsed:
-                events.append(("error", parsed["error"], t))
-        if time.time() - started > timeout:
-            break
+    events = read_stream_events(resp, started, timeout)
     total = int((time.time() - started) * 1000)
     conn.close()
     return ttfb, ctype, events, total
@@ -90,7 +98,7 @@ def main():
     print(f"   P1 model={model_ev[:1]} reply-head={reply[:200]!r}")
 
     # ── P2: INSTANT via stream — fast lane ──
-    ttfb2, ctype2, events2, total2 = stream_chat("instant", "حاسب أقصى تحميل على كابل 4×25مم² نحاس 380 فولت؟")
+    _, _, events2, total2 = stream_chat("instant", "حاسب أقصى تحميل على كابل 4×25مم² نحاس 380 فولت؟")
     kinds2 = [k for k, _, _ in events2]
     reply2 = "".join(p for k, p, _ in events2 if k == "text")
     check("P2 instant streamed reply", len(reply2) > 50 and not any(k == "error" for k in kinds2), f"len={len(reply2)} total={total2}ms model={[p for k,p,_ in events2 if k=='model'][:1]}")

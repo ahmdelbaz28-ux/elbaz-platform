@@ -15,6 +15,7 @@ from playwright.sync_api import sync_playwright
 
 BASE = "https://ahmedelbaz.qzz.io"
 COURSE = f"{BASE}/courses/etap-complete-course"
+FORM_INPUT_SEL = "form input"
 USER = os.environ.get("PROBE_USER", "")  # scrubbed (audit run-3): read from env
 PASS = os.environ.get("PROBE_PASSWORD", "")  # scrubbed (audit run-3): read from env
 OUT = "/home/z/my-project/work/elbaz-platform/scripts/shots_pay"
@@ -167,13 +168,13 @@ with sync_playwright() as p:
 
     # ---------- 4) UI LOGIN AGAIN → BACK TO COURSE ----------
     try:
-        pg2.wait_for_selector("form input", timeout=15000)
+        pg2.wait_for_selector(FORM_INPUT_SEL, timeout=15000)
         t2 = pg2.title() or ""
-        print("login page loaded:", t2[:60], "| inputs:", pg2.locator("form input").count())
+        print("login page loaded:", t2[:60], "| inputs:", pg2.locator(FORM_INPUT_SEL).count())
         if "moment" in t2.lower():
             notes.append("CF challenged /login — re-login leg skipped (env limitation, not app)")
         else:
-            pg2.locator("form input").nth(0).fill(USER)
+            pg2.locator(FORM_INPUT_SEL).nth(0).fill(USER)
             pg2.locator("form input[type=password]").first.fill(PASS)
             pg2.locator("form button[type=submit]").first.click()
             pg2.wait_for_timeout(6500)

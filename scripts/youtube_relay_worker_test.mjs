@@ -16,8 +16,7 @@
  * Run: node scripts/youtube_relay_worker_test.mjs
  */
 import { createHmac } from "node:crypto";
-import { pathToFileURL } from "node:url";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SECRET = "yt-relay-harness-secret-" + "x".repeat(40);
 const TOKEN = createHmac("sha256", SECRET).update("yt-relay-v1").digest("hex");
@@ -38,7 +37,7 @@ globalThis.caches = {
 // ── Mock upstream (YouTube) fetch ──
 const upstreamCalls = [];
 const AR_TITLE_1 = "كورس ETAP المجاني | تعلم ETAP من الصفر وحتى الاحتراف";
-const AR_TITLE_2_RAW = "تحميل وتسطيب برنامج ETAP \\u0026 تسطيب #01"; // escaped form YouTube serves
+const AR_TITLE_2_RAW = String.raw`تحميل وتسطيب برنامج ETAP \u0026 تسطيب #01`; // escaped form YouTube serves
 const AR_TITLE_2_DECODED = "تحميل وتسطيب برنامج ETAP & تسطيب #01"; // what the relay must return
 
 const innertubePayload = {
@@ -110,7 +109,7 @@ let r = await call("/yt/playlist?list=PLTEST12345", { "X-Yt-Relay-Token": TOKEN 
 let body = await r.json();
 check("playlist 200 ok:true", r.status === 200 && body.ok === true, `status=${r.status} body=${JSON.stringify(body)}`);
 check("verbatim Arabic title #1 (InnerTube source)", body.items.some((v) => v.videoId === "0l7WBjMF6uo" && v.title === AR_TITLE_1), JSON.stringify(body.items));
-check("HTML escaped title decoded verbatim (\\u0026 → &)", body.items.some((v) => v.videoId === "avugPlx0sXw" && v.title === AR_TITLE_2_DECODED), JSON.stringify(body.items));
+check(String.raw`HTML escaped title decoded verbatim (\u0026 → &)`, body.items.some((v) => v.videoId === "avugPlx0sXw" && v.title === AR_TITLE_2_DECODED), JSON.stringify(body.items));
 check("sources counters (innertube/html/rss)", body.sources.innertube === 1 && body.sources.html === 1 && body.sources.rss === 1, JSON.stringify(body.sources));
 check("first serve = X-Yt-Cache: miss", r.headers.get("X-Yt-Cache") === "miss", String(r.headers.get("X-Yt-Cache")));
 

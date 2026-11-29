@@ -63,13 +63,14 @@ async function probeProvider(
       return { name, envKey, configured: true, status: "HEALTHY", latencyMs, detail };
     }
     const apiMsg = extractMessage(bodyText);
+    const apiSuffix = apiMsg ? ` — ${apiMsg}` : "";
     return {
       name,
       envKey,
       configured: true,
       status: "UNHEALTHY",
       latencyMs,
-      detail: `HTTP ${res.status}${apiMsg ? ` — ${apiMsg}` : ""}`,
+      detail: `HTTP ${res.status}${apiSuffix}`,
     };
   } catch (err) {
     const latencyMs = Date.now() - started;
@@ -146,6 +147,7 @@ async function probeChatCompletions(
       return { name, envKey, configured: true, status: "HEALTHY", latencyMs, detail: `1-token chat OK via ${model}` };
     }
     const msg = extractMessage(bodyText);
+    const msgSuffix = msg ? ` — ${msg}` : "";
     // Auth-OK heuristic (same as the Space's /health/providers endpoint):
     // a valid key on a missing/EOL model answers 404 "Function ... Not found
     // for account" or 410 "model ... end of life" — both prove auth. Fake
@@ -161,7 +163,7 @@ async function probeChatCompletions(
         detail: `auth OK — model "${model}" not served (HTTP ${res.status})`,
       };
     }
-    return { name, envKey, configured: true, status: "UNHEALTHY", latencyMs, detail: `HTTP ${res.status}${msg ? ` — ${msg}` : ""}` };
+    return { name, envKey, configured: true, status: "UNHEALTHY", latencyMs, detail: `HTTP ${res.status}${msgSuffix}` };
   } catch (err) {
     const latencyMs = Date.now() - started;
     return {
@@ -189,28 +191,22 @@ rows.push(
     hint: "free gateway key — kilo.ai (account → API keys)",
     discoverModel: true,
   }),
-);
-rows.push(
   await probeProvider("openrouter", "OPENROUTER_API_KEY", "https://openrouter.ai/api/v1/auth/key", {
     hint: "free key — openrouter.ai/keys",
     describe: (body) => {
       const d = (body as { data?: { limit?: unknown; usage?: unknown; is_free_tier?: boolean } } | null)?.data;
       const parts: string[] = [];
       if (d && typeof d === "object") {
-        if (d.limit !== null && d.limit !== undefined) parts.push(`limit ${d.limit}`);
-        if (d.usage !== null && d.usage !== undefined) parts.push(`used ${d.usage}`);
+        if (d.limit !== null && d.limit !== undefined) parts.push(`limit ${String(d.limit)}`);
+        if (d.usage !== null && d.usage !== undefined) parts.push(`used ${String(d.usage)}`);
         if (typeof d.is_free_tier === "boolean") parts.push(d.is_free_tier ? "free tier" : "paid tier");
       }
       return parts.length ? parts.join(", ") : "key accepted";
     },
   }),
-);
-rows.push(
   await probeChatCompletions("nvidia", "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1", "ibm/granite-3.0-8b-instruct", {
     hint: "free key — build.nvidia.com (Get API Key)",
   }),
-);
-rows.push(
   await probeProvider("groq", "GROQ_API_KEY", "https://api.groq.com/openai/v1/models", {
     hint: "free key — console.groq.com/keys",
     describe: countModels,
@@ -267,8 +263,10 @@ console.log("║  PROVIDER PROBE — chatbot cascade resilience                 
 console.log("╚══════════════════════════════════════════════════════════════════════╝");
 console.log(`${pad("PROVIDER", 13)}${pad("STATUS", 11)}${pad("LATENCY", 9)}DETAIL`);
 for (const r of rows) {
+  const latency = r.latencyMs ? `${r.latencyMs}ms` : "-";
+  const hint = r.hint ? `  [${r.hint}]` : "";
   console.log(
-    `${pad(r.name, 13)}${pad(r.status, 11)}${pad(r.latencyMs ? `${r.latencyMs}ms` : "-", 9)}${r.detail}${r.hint ? `  [${r.hint}]` : ""}`,
+    `${pad(r.name, 13)}${pad(r.status, 11)}${pad(latency, 9)}${r.detail}${hint}`,
   );
 }
 

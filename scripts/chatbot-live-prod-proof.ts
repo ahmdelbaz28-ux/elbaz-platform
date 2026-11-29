@@ -27,12 +27,13 @@ function check(label: string, ok: boolean, detail = ""): void {
   // ✅ S5145 (root cure): detail may carry server-provided text — control
   // characters are stripped so a hostile response can never forge log lines.
   const safeDetail = detail.replace(/\p{Cc}+/gu, " ");
+  const suffix = safeDetail ? ` — ${safeDetail}` : "";
   if (ok) {
     pass++;
-    console.log(`  ✓ ${label}${safeDetail ? ` — ${safeDetail}` : ""}`);
+    console.log(`  ✓ ${label}${suffix}`);
   } else {
     fail++;
-    console.log(`  ✗ ${label}${safeDetail ? ` — ${safeDetail}` : ""}`);
+    console.log(`  ✗ ${label}${suffix}`);
   }
 }
 
@@ -112,7 +113,9 @@ async function main(): Promise<void> {
   process.exit(fail === 0 ? 0 : 1);
 }
 
-main().catch((err) => {
+try {
+  await main();
+} catch (err) {
   console.error("FATAL:", err);
   process.exit(1);
-});
+}

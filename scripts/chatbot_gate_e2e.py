@@ -220,6 +220,33 @@ with sync_playwright() as p:
     counter = {"me": 0, "login": 0}
     mode = {"auth": "unauthorized"}
 
+    def _fulfill_login(route):
+        counter["login"] += 1
+        route.fulfill(status=200, content_type=CT_JSON,
+                      body=json.dumps(LOGIN_OK))
+
+    def _fulfill_auth_me(route, procs):
+        counter["me"] += 1
+        me = ME_OK if mode["auth"] == "ok" else ME_401
+        if len(procs) == 1:
+            status = 200 if mode["auth"] == "ok" else 401
+            route.fulfill(status=status, content_type=CT_JSON,
+                          body=json.dumps(me))
+        else:
+            envelopes = [me if pr == AUTH_ME
+                         else {"result": {"data": {"json": None}}}
+                         for pr in procs]
+            route.fulfill(status=200, content_type=CT_JSON,
+                          body=json.dumps(envelopes))
+
+    def _fulfill_empty_get(route, procs):
+        # benign empty result so unrelated page queries don't error-noise
+        if len(procs) == 1:
+            body = json.dumps({"result": {"data": {"json": None}}})
+        else:
+            body = json.dumps([{"result": {"data": {"json": None}}} for _ in procs])
+        route.fulfill(status=200, content_type=CT_JSON, body=body)
+
     def d_handler(route):
         url = route.request.url
         if T_RPC not in url:
@@ -231,31 +258,13 @@ with sync_playwright() as p:
         # other queries (e.g. "auth.me,course.all") — a path-equality mock
         # would let the whole batch hit the real sandbox server and fail
         if method == "POST" and "auth.login" in procs:
-            counter["login"] += 1
-            route.fulfill(status=200, content_type=CT_JSON,
-                          body=json.dumps(LOGIN_OK))
+            _fulfill_login(route)
             return
         if AUTH_ME in procs:
-            counter["me"] += 1
-            me = ME_OK if mode["auth"] == "ok" else ME_401
-            if len(procs) == 1:
-                status = 200 if mode["auth"] == "ok" else 401
-                route.fulfill(status=status, content_type=CT_JSON,
-                              body=json.dumps(me))
-            else:
-                envelopes = [me if pr == AUTH_ME
-                             else {"result": {"data": {"json": None}}}
-                             for pr in procs]
-                route.fulfill(status=200, content_type=CT_JSON,
-                              body=json.dumps(envelopes))
+            _fulfill_auth_me(route, procs)
             return
         if method == "GET":
-            # benign empty result so unrelated page queries don't error-noise
-            if len(procs) == 1:
-                body = json.dumps({"result": {"data": {"json": None}}})
-            else:
-                body = json.dumps([{"result": {"data": {"json": None}}} for _ in procs])
-            route.fulfill(status=200, content_type=CT_JSON, body=body)
+            _fulfill_empty_get(route, procs)
             return
         return route.continue_()
     pg.route("**/api/trpc/**", d_handler)

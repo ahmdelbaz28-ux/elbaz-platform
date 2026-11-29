@@ -86,27 +86,37 @@ def dismiss_cookies(pg):
     except Exception:
         pass
 
+def _in_challenge(pg):
+    """True when the page is still showing the Cloudflare challenge title."""
+    try:
+        title = pg.title()
+    except Exception:
+        title = ""
+    return bool(title) and any(t in title for t in ("لحظة", "Just a moment", "Attention"))
+
+
+def _challenge_iframe_boxes(pg):
+    boxes = []
+    for sel in ["iframe[src*='challenges.cloudflare.com']",
+                "iframe[title*='Cloudflare']",
+                "iframe[title*='تحدي']"]:
+        try:
+            loc = pg.locator(sel).first
+            bb = loc.bounding_box(timeout=3000)
+            if bb:
+                boxes.append(bb)
+        except Exception:
+            continue
+    return boxes
+
+
 def pass_cloudflare(pg, max_rounds=6):
     """Solve the interactive CF challenge ('لحظة…' / 'Just a moment…') by
     clicking the Turnstile checkbox inside the challenge widget iframe."""
     for _ in range(max_rounds):
-        try:
-            title = pg.title()
-        except Exception:
-            title = ""
-        if not title or not any(t in title for t in ("لحظة", "Just a moment", "Attention")):
+        if not _in_challenge(pg):
             return True
-        boxes = []
-        for sel in ["iframe[src*='challenges.cloudflare.com']",
-                    "iframe[title*='Cloudflare']",
-                    "iframe[title*='تحدي']"]:
-            try:
-                loc = pg.locator(sel).first
-                bb = loc.bounding_box(timeout=3000)
-                if bb:
-                    boxes.append(bb)
-            except Exception:
-                continue
+        boxes = _challenge_iframe_boxes(pg)
         if boxes:
             bb = boxes[0]
             pg.mouse.click(bb["x"] + 32, bb["y"] + bb["height"] / 2)

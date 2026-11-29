@@ -118,7 +118,7 @@ def probe(origin: str) -> dict:
             result["probe"] = page.evaluate(PROBE_JS)
             result["ok"] = True
         except Exception as exc:  # noqa: BLE001 — diagnostic must never crash
-            result["error"] = str(exc).slice if False else str(exc)[:300]
+            result["error"] = str(exc)[:300]
         result["console_tail"] = console_lines[-12:]
         browser.close()
         return result

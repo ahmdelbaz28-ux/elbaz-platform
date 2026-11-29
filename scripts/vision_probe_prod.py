@@ -70,5 +70,6 @@ print("reply_head:", text[:220])
 # probe used to bless "عذراً، تعذّر قراءة الصورة…" replies as healthy.
 honesty_failure = ("تعذّر قراءة الصورة" in text) or ("could not be read" in text.lower())
 ok = len(text) > 30 and not errors and not honesty_failure
-print("VISION PROBE:", "PASS ✓" if ok else "FAIL ✗" + (" (honesty-note reply — image was NOT read)" if honesty_failure else ""))
+honesty_note = " (honesty-note reply — image was NOT read)" if honesty_failure else ""
+print("VISION PROBE:", "PASS ✓" if ok else "FAIL ✗" + honesty_note)
 sys.exit(0 if ok else 1)

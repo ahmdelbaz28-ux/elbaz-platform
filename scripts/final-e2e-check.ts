@@ -51,6 +51,6 @@ for (const ev of body.events ?? []) {
   console.log(`   url:   ${cleanLog(ev.url ?? "-")}`);
   console.log(`   msg:   ${cleanLog(ev.message.slice(0, 80))}...`);
 }
-const yt = (body.events ?? []).find((e) => e.type === "youtube");
-console.log("\nRESULT:", yt ? "PASS — logged-in user receives the new-episode notification ✓" : "FAIL — no youtube event");
-process.exit(yt ? 0 : 1);
+const hasYoutubeEvent = (body.events ?? []).some((e) => e.type === "youtube");
+console.log("\nRESULT:", hasYoutubeEvent ? "PASS — logged-in user receives the new-episode notification ✓" : "FAIL — no youtube event");
+process.exit(hasYoutubeEvent ? 0 : 1);

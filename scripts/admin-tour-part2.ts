@@ -19,6 +19,8 @@
  *
  * Exit 0 = every contract held.
  */
+import { randomBytes } from "node:crypto";
+
 const BASE = "https://ahmdelbaz28-ahmdrtap.hf.space";
 const H0: Record<string, string> = {
   "X-Forwarded-Host": "ahmedelbaz.qzz.io",
@@ -33,12 +35,14 @@ if (!ADMIN_PASS) {
 }
 const STAMP = new Date().toISOString().slice(5, 10).replace("-", "");
 const U5 = `gate_probe5_${STAMP}`;
-const P5 = `Tour2${STAMP}eE5${Math.random().toString(36).slice(2, 8)}`;
+// S2245: CSPRNG (node:crypto) instead of Math.random for credential material.
+const P5 = `Tour2${STAMP}eE5${randomBytes(6).toString("hex")}`;
 
 let failures = 0;
 function check(name: string, ok: boolean, detail = ""): void {
   const safeDetail = detail.replace(/\p{Cc}+/gu, " ");
-  console.log(`${ok ? "  PASS" : "  FAIL"} ${name}${safeDetail ? ` — ${safeDetail}` : ""}`);
+  const suffix = safeDetail ? ` — ${safeDetail}` : "";
+  console.log(`${ok ? "  PASS" : "  FAIL"} ${name}${suffix}`);
   if (!ok) failures++;
 }
 
@@ -48,9 +52,10 @@ function makeJar(): { get(): string; absorb(res: Response): void } {
     get: () => jar,
     absorb(res: Response): void {
       const anyHeaders = res.headers as unknown as { getSetCookie?: () => string[] };
+      const fallback = res.headers.get("set-cookie");
       const set = typeof anyHeaders.getSetCookie === "function"
         ? anyHeaders.getSetCookie()
-        : (res.headers.get("set-cookie") ? [res.headers.get("set-cookie") as string] : []);
+        : fallback ? [fallback] : [];
       for (const c of set) {
         const pair = c.split(";")[0];
         const name = pair.split("=")[0].trim();
@@ -106,7 +111,8 @@ if (login.status !== 200) process.exit(2);
 // ── 2. queue state + fresh probe with a KNOWN password ───────────────────────
 console.log("2) حالة الطابور + حساب فحص جديد");
 const q = jsonOf((await trpc("admin.pendingApprovals", undefined, "GET", adminJar)).body) as { items?: { id: number; username: string }[]; total?: number };
-console.log(`  pending total=${q.total} — ${(q.items ?? []).map((i) => `#${i.id}:${i.username}`).join(", ") || "none"}`);
+const queueList = (q.items ?? []).map((i) => `#${i.id}:${i.username}`).join(", ");
+console.log(`  pending total=${q.total} — ${queueList || "none"}`);
 check("probe4 (#271) still pending", (q.items ?? []).some((i) => i.id === 271));
 check("probe3 (#270) NOT in queue (approved)", !(q.items ?? []).some((i) => i.id === 270));
 check("owner's #5 AHMEDBAZ still pending (لا نلمسه)", (q.items ?? []).some((i) => i.id === 5));
@@ -164,7 +170,8 @@ const usersList = await trpc("admin.users", { page: 1, limit: 100 }, "GET", admi
 const udata = jsonOf(usersList.body) as { items?: { username: string }[] };
 check("dashboard users tab loads", usersList.status === 200 && (udata.items ?? []).length > 0, `count=${(udata.items ?? []).length}`);
 const qf = jsonOf((await trpc("admin.pendingApprovals", undefined, "GET", adminJar)).body) as { items?: { id: number; username: string }[]; total?: number };
-console.log(`  pending final total=${qf.total} — ${(qf.items ?? []).map((i) => `#${i.id}:${i.username}`).join(", ") || "none"}`);
+const finalQueueList = (qf.items ?? []).map((i) => `#${i.id}:${i.username}`).join(", ");
+console.log(`  pending final total=${qf.total} — ${finalQueueList || "none"}`);
 check("only the owner's own account (#5) remains pending", qf.total === 1 && (qf.items ?? []).every((i) => i.id === 5), `total=${qf.total}`);
 
 // ── summary ──────────────────────────────────────────────────────────────────

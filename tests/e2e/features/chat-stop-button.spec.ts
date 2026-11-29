@@ -39,6 +39,21 @@ async function serverState(request: APIRequestContext): Promise<StreamState> {
   return (await res.json()) as StreamState;
 }
 
+/**
+ * S2925 helper — negative-time window. Some contracts in this spec can only
+ * be proven by ELAPSED time ("no silent retry resurrection past every
+ * backoff window (~6s)"): the absence of events has no positive condition to
+ * synchronize on. The window is therefore expressed as a page-side deadline
+ * condition (identical delay, replaces the blind page.waitForTimeout sleep).
+ */
+async function waitForElapsed(page: Page, windowMs: number): Promise<void> {
+  await page.waitForFunction(
+    (deadline) => Date.now() >= deadline,
+    Date.now() + windowMs,
+    { polling: 500, timeout: windowMs + 10_000 },
+  );
+}
+
 async function openChatAndSend(page: Page): Promise<void> {
   await page.goto("/");
   await page.getByRole("button", { name: "Open AI Assistant" }).click();
@@ -121,7 +136,7 @@ test("stop mid-stream: request killed, partial reply frozen, nothing resurrects 
   // ✅ ROOT-CURE GUARD: wait past every silent-retry window (3 attempts +
   // backoffs span ~6s). The killed request must NOT be resurrected — the
   // pre-cure behavior re-sent it as a new fetch.
-  await page.waitForTimeout(6_000);
+  await waitForElapsed(page, 6_000);
   const stateAfter = await serverState(request);
   expect(stateAfter.requests).toBe(1);
   expect(stateAfter.aborted).toBe(1);
@@ -153,7 +168,7 @@ test("stop during the thinking phase: no reply, no busy note, no retry resurrect
 
   // The server saw the disconnect; the full retry window produces no second
   // request (pre-cure this fired the non-stream fallback here).
-  await page.waitForTimeout(6_000);
+  await waitForElapsed(page, 6_000);
   const state = await serverState(request);
   expect(state.requests).toBe(1);
   expect(state.lastAborted).toBe(true);
@@ -199,7 +214,7 @@ test("type-ahead: the composer stays editable mid-stream and sends afterwards", 
   // Enter mid-stream is swallowed by the send guard — no second request and
   // no follow-up MESSAGE bubble (only the composer value).
   await input.press("Enter");
-  await page.waitForTimeout(1_500);
+  await waitForElapsed(page, 1_500);
   let state = await serverState(request);
   expect(state.requests).toBe(1);
   await expect(log.getByText(FOLLOW_UP)).toHaveCount(0);

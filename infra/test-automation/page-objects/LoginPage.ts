@@ -57,7 +57,7 @@ export class LoginPage {
     ];
     for (const selector of errorSelectors) {
       const element = this.page.locator(selector).first();
-      if ((await element.isVisible().catch(() => false)) && (await element.textContent())) {
+      if ((await element.isVisible().catch(() => false)) && (await element.textContent())) { // NOSONAR: intentional sequential short-circuit on the first visible error selector
         return (await element.textContent())!.trim();
       }
     }

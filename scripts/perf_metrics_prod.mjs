@@ -23,7 +23,7 @@ async function measure(page, url, label) {
       new PerformanceObserver((list) => {
         const entries = list.getEntries();
         if (entries.length) {
-          const last = entries[entries.length - 1];
+          const last = entries.at(-1);
           out.lcp = Math.round(last.startTime);
           out.lcpElement = (last.element?.tagName ?? "?") + "." + String(last.element?.className ?? "").split(" ")[0].slice(0, 30);
         }
@@ -64,10 +64,20 @@ async function main() {
   const page = await ctx.newPage();
 
   const home = await measure(page, `${BASE}/`, "HOME ");
-  const courses = await measure(page, `${BASE}/courses`, "COURSES ");
+  await measure(page, `${BASE}/courses`, "COURSES ");
 
   const verdicts = [];
-  const judge = (name, v, good, warn) => verdicts.push(`${name}: ${v} ${v <= good ? "GOOD" : v <= warn ? "OK" : "POOR"}`);
+  const judge = (name, v, good, warn) => {
+    let label;
+    if (v <= good) {
+      label = "GOOD";
+    } else if (v <= warn) {
+      label = "OK";
+    } else {
+      label = "POOR";
+    }
+    verdicts.push(`${name}: ${v} ${label}`);
+  };
   judge("TTFB", home.ttfb, 800, 1800);
   judge("FCP", home.fcp, 1800, 3000);
   judge("LCP", home.lcp, 2500, 4000);
@@ -76,4 +86,9 @@ async function main() {
   console.log("\n" + verdicts.join("\n"));
   await browser.close();
 }
-main().catch((e) => { console.error("PERF-CRASH", e?.message ?? e); process.exit(2); });
+try {
+  await main();
+} catch (e) {
+  console.error("PERF-CRASH", e?.message ?? e);
+  process.exit(2);
+}

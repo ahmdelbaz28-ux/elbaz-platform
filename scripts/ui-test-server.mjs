@@ -35,11 +35,13 @@ function recordStreamBody(raw) {
     const msgs = Array.isArray(parsed?.messages) ? parsed.messages : [];
     const lastUser = [...msgs].reverse().find((m) => m?.role === "user");
     const content = lastUser?.content;
-    chatStream.lastBodyText = typeof content === "string"
-      ? content
-      : (Array.isArray(content)
-        ? (content.find((p) => p?.type === "text")?.text ?? "")
-        : "");
+    let bodyText = "";
+    if (typeof content === "string") {
+      bodyText = content;
+    } else if (Array.isArray(content)) {
+      bodyText = content.find((p) => p?.type === "text")?.text ?? "";
+    }
+    chatStream.lastBodyText = bodyText;
     const imagePart = Array.isArray(content)
       ? content.find((p) => p?.type === "image_url")
       : undefined;
@@ -66,12 +68,15 @@ const MIME = {
   ".txt": "text/plain",
 };
 
+const RANGE_RE = /^bytes=(\d*)-(\d*)$/;
+
 function serveFile(res, filePath, withRange = false, rangeHeader = "") {
   const size = statSync(filePath).size;
-  if (withRange && rangeHeader.match(/^bytes=(\d*)-(\d*)$/)) {
-    const [, s, e] = rangeHeader.match(/^bytes=(\d*)-(\d*)$/);
-    const start = s === "" ? 0 : parseInt(s, 10);
-    const end = e === "" ? size - 1 : Math.min(parseInt(e, 10), size - 1);
+  const rangeMatch = withRange ? RANGE_RE.exec(rangeHeader) : null;
+  if (rangeMatch) {
+    const [, s, e] = rangeMatch;
+    const start = s === "" ? 0 : Number.parseInt(s, 10);
+    const end = e === "" ? size - 1 : Math.min(Number.parseInt(e, 10), size - 1);
     res.writeHead(206, {
       "Content-Type": MIME[extname(filePath)] || "application/octet-stream",
       "Content-Length": end - start + 1,
@@ -230,12 +235,16 @@ const STUB_ADMIN_PAYMENTS = {
   total: 1,
 };
 
+// Fixed fixture client IP for the admin audit-log stub — a documentation-
+// range address used as deterministic E2E test data, never routed anywhere.
+const STUB_AUDIT_IP = "10.0.0.1";
+
 const STUB_AUDIT = {
   items: [
     {
       id: 9, actorId: 1, actorUsername: "admin", procedure: "admin.sendBroadcast",
       kind: "mutation", status: "ok", inputSummary: '{"type":"system"}',
-      ip: "10.0.0.1", createdAt: "2026-11-19T10:00:00.000Z",
+      ip: STUB_AUDIT_IP, createdAt: "2026-11-19T10:00:00.000Z",
     },
   ],
   total: 1,
@@ -303,6 +312,14 @@ if (method === "POST") {
 }
 const input = readTrpcInput(url, rawBody);
 
+if (stubGateProc(proc, req, res, input)) return true;
+if (stubDashboardProc(proc, res)) return true;
+if (stubAdminProc(proc, res)) return true;
+return false; // not stubbed here — fall through to the generic 404
+}
+
+// ── Gate + auth-related procedures (subscribe-gate E2E) ──────────────────────
+function stubGateProc(proc, req, res, input) {
 switch (proc) {
     case "settings.getSection": {
       if (input?.section !== "subscribeGate") {
@@ -358,8 +375,14 @@ switch (proc) {
       trpcSend(res, { ticket: "e2e-signed-ticket.stubsig", days: 30 });
       return true;
     }
+    default:
+      return false;
+}
+}
 
-    // ── Student dashboard (dashboard E2E) ──
+// ── Student dashboard procedures (dashboard E2E) ─────────────────────────────
+function stubDashboardProc(proc, res) {
+switch (proc) {
     case "course.enrollments": {
       trpcSend(res, trpcStub.dashboardMode === "empty" ? [] : STUB_ENROLLMENTS);
       return true;
@@ -376,8 +399,14 @@ switch (proc) {
       trpcSend(res, trpcStub.dashboardMode === "empty" ? [] : STUB_PAYMENTS);
       return true;
     }
+    default:
+      return false;
+}
+}
 
-    // ── Admin dashboard (admin E2E) ──
+// ── Admin dashboard procedures (admin E2E) ───────────────────────────────────
+function stubAdminProc(proc, res) {
+switch (proc) {
     case "admin.stats": {
       trpcSend(res, { totalUsers: 128, totalCourses: 9, totalEnrollments: 312, openTickets: 4, totalRevenue: 45750 });
       return true;
@@ -417,7 +446,7 @@ switch (proc) {
       return true;
     }
     default:
-      return false; // not stubbed here — fall through to the generic 404
+      return false;
 }
 }
 
@@ -425,206 +454,243 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   const path = decodeURIComponent(url.pathname);
 
-  // API stubs
-  if (path === "/api/version") {
+  if (await handleApiStubs(req, res, url, path)) return;
+  serveStatic(req, res, path);
+});
+
+// Simple JSON API stubs (disjoint from every other stub route).
+const SIMPLE_API_STUBS = new Map([
+  ["/api/version", { version: "ui-test" }],
+  ["/api/env", { GOOGLE_CLIENT_ID: "" }],
+  ["/api/health", { status: "ok" }],
+]);
+
+async function handleApiStubs(req, res, url, path) {
+  const simpleApi = SIMPLE_API_STUBS.get(path);
+  if (simpleApi) {
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ version: "ui-test" }));
-    return;
-  }
-  if (path === "/api/env") {
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ GOOGLE_CLIENT_ID: "" }));
-    return;
-  }
-  if (path === "/api/health") {
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ status: "ok" }));
-    return;
+    res.end(JSON.stringify(simpleApi));
+    return true;
   }
 
   // ── Auth stub (chat stop-button + subscribe-gate E2E): tRPC auth.me ──
-  // Mirrors the REAL server contract: NO elbaz_auth_flag cookie ⇒ 401
-  // UNAUTHORIZED. Answering success unconditionally used to flip EVERY
-  // guest into "authenticated" through the zombie-session probe — which
-  // rerouted the video flow through lessonVideo and made the guest gate
-  // path (previewVideo) unreachable in tests.
   if (path === "/api/trpc/auth.me") {
-    const cookiePairs = (req.headers.cookie || "")
-      .split(";")
-      .map((c) => c.trim())
-      .filter(Boolean);
-    const hasFlag = cookiePairs.some((c) => c.startsWith("elbaz_auth_flag="));
-    if (!hasFlag) {
-      res.writeHead(401, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({
-        error: {
-          json: {
-            message: "Not authenticated",
-            code: -32001,
-            data: { code: "UNAUTHORIZED", httpStatus: 401, path: "auth.me" },
-          },
-        },
-      }));
-      return;
-    }
-    // Admin E2E: elbaz_e2e_role=admin upgrades the stubbed identity so
-    // ProtectedRoute(requireAdmin) lets the test through. Default stays "user"
-    // — existing specs rely on the plain-user contract.
-    const roleCookie = cookiePairs.find((c) => c.startsWith("elbaz_e2e_role="));
-    const role = roleCookie && roleCookie.split("=").slice(1).join("=").trim() === "admin" ? "admin" : "user";
-    res.writeHead(200, { "Content-Type": "application/json" });
+    handleAuthMe(req, res);
+    return true;
+  }
+
+  if (handleChatStubs(req, res, path)) return true;
+
+  // ── E2E telemetry + control routes ──
+  if (path.startsWith("/api/__e2e/") && handleE2EControl(req, res, url, path)) return true;
+
+  if (path.startsWith("/api/trpc/") && url.pathname.startsWith("/api/trpc/")) {
+    const handled = await handleTrpcStub(req, res, path, url);
+    if (handled) return true;
+  }
+  // Unmatched API route — JSON 404 (never the SPA document; code parsing
+  // JSON must not choke on HTML).
+  if (path.startsWith("/api/")) {
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "not stubbed" }));
+    return true;
+  }
+  return false;
+}
+
+// Mirrors the REAL server contract: NO elbaz_auth_flag cookie ⇒ 401
+// UNAUTHORIZED. Answering success unconditionally used to flip EVERY
+// guest into "authenticated" through the zombie-session probe — which
+// rerouted the video flow through lessonVideo and made the guest gate
+// path (previewVideo) unreachable in tests.
+function handleAuthMe(req, res) {
+  const cookiePairs = (req.headers.cookie || "")
+    .split(";")
+    .map((c) => c.trim())
+    .filter(Boolean);
+  const hasFlag = cookiePairs.some((c) => c.startsWith("elbaz_auth_flag="));
+  if (!hasFlag) {
+    res.writeHead(401, { "Content-Type": "application/json" });
     res.end(JSON.stringify({
-      result: {
-        data: {
-          json: {
-            id: "e2e-user-1",
-            username: role === "admin" ? "admin" : "e2e-tester",
-            name: role === "admin" ? "أحمد الباز" : "مستخدم تجريبي",
-            email: role === "admin" ? "admin@ahmedelbaz.qzz.io" : "e2e@test.local",
-            role,
-          },
+      error: {
+        json: {
+          message: "Not authenticated",
+          code: -32001,
+          data: { code: "UNAUTHORIZED", httpStatus: 401, path: "auth.me" },
         },
       },
     }));
     return;
   }
+  // Admin E2E: elbaz_e2e_role=admin upgrades the stubbed identity so
+  // ProtectedRoute(requireAdmin) lets the test through. Default stays "user"
+  // — existing specs rely on the plain-user contract.
+  const roleCookie = cookiePairs.find((c) => c.startsWith("elbaz_e2e_role="));
+  const role = roleCookie?.split("=").slice(1).join("=").trim() === "admin" ? "admin" : "user";
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({
+    result: {
+      data: {
+        json: {
+          id: "e2e-user-1",
+          username: role === "admin" ? "admin" : "e2e-tester",
+          name: role === "admin" ? "أحمد الباز" : "مستخدم تجريبي",
+          email: role === "admin" ? "admin@ahmedelbaz.qzz.io" : "e2e@test.local",
+          role,
+        },
+      },
+    },
+  }));
+}
 
-  // ── Chat history stub: empty history keeps the local conversation ──
+// ── Chatbot stubs (chat stop-button E2E) ─────────────────────────────────────
+function handleChatStubs(req, res, path) {
+  // Chat history stub: empty history keeps the local conversation
   if (path === "/api/chatbot/history" && req.method === "GET") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ success: true, messages: [] }));
-    return;
+    return true;
   }
   if (path === "/api/chatbot/history" && req.method === "DELETE") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ success: true }));
-    return;
+    return true;
   }
-
-  // ── Chatbot SSE stub (chat stop-button E2E) ──
-  // Streams a slow Arabic reply so the test can press STOP mid-stream, and
-  // records what happened to the connection: the client MUST abort it (the
-  // server sees `close` before the final [DONE]) and MUST NOT re-request
-  // (request counter === 1 — the silent-retry resurrection guard).
   if (path === "/api/chatbot/stream" && req.method === "POST") {
-    chatStream.requests += 1;
-    chatStream.lastAborted = false;
-    chatStream.lastCompleted = false;
-    chatStream.chunksSent = 0;
-    let rawBody = "";
-    req.on("data", (c) => { rawBody += c; });
-    req.on("end", () => recordStreamBody(rawBody));
-    if (chatStream.mode === "all-fail") {
-      // Soft-busy shape the client's retry chain treats as retryable — used by
-      // the vision-retry E2E to reach the error bubble + retry button.
-      res.writeHead(503, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ success: false, error: "The service is under heavy load right now" }));
-      return;
-    }
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-    });
-    res.write(`data: ${JSON.stringify({ model: "e2e-model" })}\n\n`);
-    const mode = chatStream.mode;
-    let timer = null;
-    let finished = false; // close-after-end is a NORMAL request cycle, not an abort
-    const finish = () => {
-      if (timer) clearInterval(timer);
-      timer = null;
-      finished = true;
-      chatStream.lastCompleted = true;
-      chatStream.completed += 1;
-      try { res.write("data: [DONE]\n\n"); res.end(); } catch { /* client gone */ }
-    };
-    const chunks = [
-      "مرحبا بك! ",
-      "المخطط الأحادي (SLD) ",
-      "هو الرسم الأساسي ",
-      "لأي منظومة كهربية، ",
-      "وETAP يتيح لك تحليله ",
-      "بشكل رقمي متكامل، ",
-      "من حساب الأحمال ",
-      "إلى دراسة القصر والدارة القصرية. ",
-      "هذه الجملة الأخيرة طويلة عمدا ",
-      "حتى يجد الاختبار وقتا كافيا ",
-      "لضغط زر الإيقاف ",
-      "قبل اكتمال الرد بالكامل.",
-    ];
-    if (mode === "refs-citations") {
-      // Technical-references rendering contract (layer-10 audit): a refs
-      // answer ending with markdown table + citation lines — the UI must
-      // render them verbatim, never mangled (Latin IDs inside RTL text).
-      const refsChunks = [
-        "بناءً على قائمة أسعار شنايدر مصر 2026، قاطع Masterpact MTZ1 بتيار 1600 أمبير:\n\n",
-        "| الوصف | Product ID | السعر (EGP) |\n|---|---|---|\n| MTZ1 16H1 3P Fixed | TABEAAANN | 196,383 |\n| MTZ1 16H2 3P Fixed | TACFAAANN | 215,104 |\n\n",
-        "التحقق: القيمة مطابقة لقائمة الأسعار ضمن ±0.5%.\n",
-        "[Schneider Electric Egypt — Breakers & Switches Price List 2026، 1 - ACB Range، ص.10، Product ID: TABEAAANN]\n",
-        "[SEC DPS-01 — Estimation of Customer Load Guideline، Table 11، ص.32]",
-      ];
-      let ri = 0;
-      timer = setInterval(() => {
-        if (ri >= refsChunks.length) { finish(); return; }
-        chatStream.chunksSent += 1;
-        chatStream.lastText += refsChunks[ri];
-        try { res.write(`data: ${JSON.stringify({ text: refsChunks[ri] })}\n\n`); } catch { /* client gone */ }
-        ri += 1;
-      }, 150);
-      return;
-    }
-    if (mode === "silent-delay") {
-      // Thinking phase: model event only, first text chunk after 10s —
-      // lets the test press STOP before anything visible arrived.
-      timer = setTimeout(finish, 10_000);
-    } else {
-      let i = 0;
-      timer = setInterval(() => {
-        if (i >= chunks.length) { finish(); return; }
-        chatStream.chunksSent += 1;
-        chatStream.lastText += chunks[i];
-        try { res.write(`data: ${JSON.stringify({ text: chunks[i] })}\n\n`); } catch { /* client gone */ }
-        i += 1;
-      }, 600);
-    }
-    // ✅ Client-disconnect detection — MUST watch the RESPONSE stream, not
-    // the request: since the request body is consumed for telemetry, Node
-    // fires `req.close` the moment the body completes (a normal POST), which
-    // the old handler misread as an abort and destroyed the SSE response
-    // right after the first event (ERR_INCOMPLETE_CHUNKED_ENCODING → the
-    // client silently fell back to the non-stream endpoint).
-    // `res.close` with `writableEnded === false` is a REAL premature close.
-    res.on("close", () => {
-      if (finished || res.writableEnded) return; // response completed normally
-      if (timer) { clearInterval(timer); timer = null; }
-      chatStream.aborted += 1;
-      chatStream.lastAborted = true;
-    });
-    return;
+    handleChatStream(req, res);
+    return true;
   }
   if (path === "/api/chatbot" && req.method === "POST") {
-    if (chatStream.mode === "all-fail") {
-      res.writeHead(503, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ success: false, error: "The service is under heavy load right now" }));
-      return;
-    }
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ success: true, reply: "رد كامل من الطرف غير المتدفق (fallback).", model: "e2e-model" }));
+    handleChatFallback(res);
+    return true;
+  }
+  return false;
+}
+
+function handleChatFallback(res) {
+  if (chatStream.mode === "all-fail") {
+    res.writeHead(503, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ success: false, error: "The service is under heavy load right now" }));
     return;
   }
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ success: true, reply: "رد كامل من الطرف غير المتدفق (fallback).", model: "e2e-model" }));
+}
 
-  // ── E2E telemetry: what did the stream stub observe? ──
+// ── Chatbot SSE stub (chat stop-button E2E) ──
+// Streams a slow Arabic reply so the test can press STOP mid-stream, and
+// records what happened to the connection: the client MUST abort it (the
+// server sees `close` before the final [DONE]) and MUST NOT re-request
+// (request counter === 1 — the silent-retry resurrection guard).
+function handleChatStream(req, res) {
+  chatStream.requests += 1;
+  chatStream.lastAborted = false;
+  chatStream.lastCompleted = false;
+  chatStream.chunksSent = 0;
+  let rawBody = "";
+  req.on("data", (c) => { rawBody += c; });
+  req.on("end", () => recordStreamBody(rawBody));
+  if (chatStream.mode === "all-fail") {
+    // Soft-busy shape the client's retry chain treats as retryable — used by
+    // the vision-retry E2E to reach the error bubble + retry button.
+    res.writeHead(503, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ success: false, error: "The service is under heavy load right now" }));
+    return;
+  }
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache",
+    Connection: "keep-alive",
+  });
+  res.write(`data: ${JSON.stringify({ model: "e2e-model" })}\n\n`);
+  const mode = chatStream.mode;
+  let timer = null;
+  let finished = false; // close-after-end is a NORMAL request cycle, not an abort
+  const finish = () => {
+    if (timer) clearInterval(timer);
+    timer = null;
+    finished = true;
+    chatStream.lastCompleted = true;
+    chatStream.completed += 1;
+    try { res.write("data: [DONE]\n\n"); res.end(); } catch { /* client gone */ }
+  };
+  const chunks = [
+    "مرحبا بك! ",
+    "المخطط الأحادي (SLD) ",
+    "هو الرسم الأساسي ",
+    "لأي منظومة كهربية، ",
+    "وETAP يتيح لك تحليله ",
+    "بشكل رقمي متكامل، ",
+    "من حساب الأحمال ",
+    "إلى دراسة القصر والدارة القصرية. ",
+    "هذه الجملة الأخيرة طويلة عمدا ",
+    "حتى يجد الاختبار وقتا كافيا ",
+    "لضغط زر الإيقاف ",
+    "قبل اكتمال الرد بالكامل.",
+  ];
+  if (mode === "refs-citations") {
+    // Technical-references rendering contract (layer-10 audit): a refs
+    // answer ending with markdown table + citation lines — the UI must
+    // render them verbatim, never mangled (Latin IDs inside RTL text).
+    const refsChunks = [
+      "بناءً على قائمة أسعار شنايدر مصر 2026، قاطع Masterpact MTZ1 بتيار 1600 أمبير:\n\n",
+      "| الوصف | Product ID | السعر (EGP) |\n|---|---|---|\n| MTZ1 16H1 3P Fixed | TABEAAANN | 196,383 |\n| MTZ1 16H2 3P Fixed | TACFAAANN | 215,104 |\n\n",
+      "التحقق: القيمة مطابقة لقائمة الأسعار ضمن ±0.5%.\n",
+      "[Schneider Electric Egypt — Breakers & Switches Price List 2026، 1 - ACB Range، ص.10، Product ID: TABEAAANN]\n",
+      "[SEC DPS-01 — Estimation of Customer Load Guideline، Table 11، ص.32]",
+    ];
+    let ri = 0;
+    timer = setInterval(() => {
+      if (ri >= refsChunks.length) { finish(); return; }
+      chatStream.chunksSent += 1;
+      chatStream.lastText += refsChunks[ri];
+      try { res.write(`data: ${JSON.stringify({ text: refsChunks[ri] })}\n\n`); } catch { /* client gone */ }
+      ri += 1;
+    }, 150);
+    return;
+  }
+  if (mode === "silent-delay") {
+    // Thinking phase: model event only, first text chunk after 10s —
+    // lets the test press STOP before anything visible arrived.
+    timer = setTimeout(finish, 10_000);
+  } else {
+    let i = 0;
+    timer = setInterval(() => {
+      if (i >= chunks.length) { finish(); return; }
+      chatStream.chunksSent += 1;
+      chatStream.lastText += chunks[i];
+      try { res.write(`data: ${JSON.stringify({ text: chunks[i] })}\n\n`); } catch { /* client gone */ }
+      i += 1;
+    }, 600);
+  }
+  // ✅ Client-disconnect detection — MUST watch the RESPONSE stream, not
+  // the request: since the request body is consumed for telemetry, Node
+  // fires `req.close` the moment the body completes (a normal POST), which
+  // the old handler misread as an abort and destroyed the SSE response
+  // right after the first event (ERR_INCOMPLETE_CHUNKED_ENCODING → the
+  // client silently fell back to the non-stream endpoint).
+  // `res.close` with `writableEnded === false` is a REAL premature close.
+  res.on("close", () => {
+    if (finished || res.writableEnded) return; // response completed normally
+    if (timer) { clearInterval(timer); timer = null; }
+    chatStream.aborted += 1;
+    chatStream.lastAborted = true;
+  });
+}
+
+// ── E2E telemetry + control routes ───────────────────────────────────────────
+function handleE2EControl(req, res, url, path) {
   if (path === "/api/__e2e/stream-state") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(chatStream));
-    return;
+    return true;
   }
   if (path === "/api/__e2e/stream-mode") {
     const nextMode = url.searchParams.get("mode") || "normal";
     chatStream.mode = nextMode;
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ ok: true, mode: chatStream.mode }));
-    return;
+    return true;
   }
   if (path === "/api/__e2e/reset") {
     chatStream.requests = 0;
@@ -648,42 +714,32 @@ const server = http.createServer(async (req, res) => {
     trpcStub.broadcastCount = 0;
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ ok: true }));
-    return;
+    return true;
   }
-
   // ── Subscribe-gate stub telemetry + controls (subscribe-gate E2E) ──
   if (path === "/api/__e2e/trpc-state") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(trpcStub));
-    return;
+    return true;
   }
   if (path === "/api/__e2e/gate-mode") {
     const nextMode = url.searchParams.get("mode") === "disabled" ? "disabled" : "enabled";
     trpcStub.gateMode = nextMode;
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ ok: true, gateMode: trpcStub.gateMode }));
-    return;
+    return true;
   }
   if (path === "/api/__e2e/dashboard-mode") {
     const nextMode = url.searchParams.get("mode") === "empty" ? "empty" : "normal";
     trpcStub.dashboardMode = nextMode;
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ ok: true, dashboardMode: trpcStub.dashboardMode }));
-    return;
+    return true;
   }
+  return false;
+}
 
-  // Unmatched API route — JSON 404 (never the SPA document; code parsing
-  // JSON must not choke on HTML).
-  if (path.startsWith("/api/trpc/") && url.pathname.startsWith("/api/trpc/")) {
-    const handled = await handleTrpcStub(req, res, path, url);
-    if (handled) return;
-  }
-  if (path.startsWith("/api/")) {
-    res.writeHead(404, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error: "not stubbed" }));
-    return;
-  }
-
+function serveStatic(req, res, path) {
   const safe = normalize(path).replace(/^(\.\.[/\\])+/, "");
   let filePath = join(ROOT, safe);
   if (!filePath.startsWith(ROOT)) filePath = join(ROOT, "index.html");
@@ -703,6 +759,6 @@ const server = http.createServer(async (req, res) => {
   }
   res.writeHead(404);
   res.end("dist/public not built — run npm run build first");
-});
+}
 
 server.listen(PORT, () => console.log(`[ui-test] serving ${ROOT} on http://localhost:${PORT}`));

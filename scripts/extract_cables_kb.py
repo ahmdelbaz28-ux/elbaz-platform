@@ -2,15 +2,19 @@
 """
 ELSEWEDY POWER CABLES KB EXTRACTOR (v3 — final)
 Parses LV + MV ampacity tables from "Power Cables.pdf".
-Outputs /tmp/pdfwork/kb/elsewedy_tables.json + anomaly report.
+Outputs <workdir>/kb/elsewedy_tables.json + anomaly report.
 
 Line indexing rule: pdftotext -layout emits \f page feeds; this script splits
 on "\n" ONLY so indices match rg/sed conventions (0-based in this file).
 """
 import json, os, re
 
-SRC = "/tmp/pdfwork/elsewedy.txt"
-OUT_DIR = "/tmp/pdfwork/kb"
+# S5443: keep the extraction workspace OUT of the publicly writable /tmp —
+# default to a project-local directory; operators may override the location
+# (e.g. to an existing pdftotext dump) with CABLES_KB_WORKDIR.
+WORK_DIR = os.environ.get("CABLES_KB_WORKDIR") or os.path.join(os.getcwd(), ".cache", "pdfwork")
+SRC = os.path.join(WORK_DIR, "elsewedy.txt")
+OUT_DIR = os.path.join(WORK_DIR, "kb")
 os.makedirs(OUT_DIR, exist_ok=True)
 lines = open(SRC, encoding="utf-8").read().split("\n")
 

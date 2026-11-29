@@ -52,8 +52,10 @@ class CacheAsideStrategy<T> {
     return results;
   }
 
-  async invalidate(...args: unknown[]): Promise<boolean> {
-    return this.cache.delete(this.keyBuilder(...args));
+  invalidate(...args: unknown[]): Promise<boolean> {
+    // cache.delete is synchronous — return a resolved promise to keep the
+    // awaited public contract without a no-op async wrapper.
+    return Promise.resolve(this.cache.delete(this.keyBuilder(...args)));
   }
 
   invalidateByTags(tags?: string[]): number {
@@ -105,7 +107,7 @@ class CacheAsideStrategy<T> {
         retries++;
         const fallback = this.handleRetryFailure(cacheKey, args, retries, error);
         if (fallback !== undefined) return fallback;
-        await new Promise((r) => setTimeout(r, Math.min(100 * 2 ** retries, 1000)));
+        await new Promise((r) => setTimeout(r, Math.min(100 * 2 ** retries, 1000))); // NOSONAR: intentional sequential/throttled processing — retry backoff delay
       }
     }
     return null;

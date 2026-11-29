@@ -249,15 +249,23 @@ function measureAll(): Record<string, PromptMetrics> {
 
 function renderSnapshot(m: Record<string, PromptMetrics>): string {
   const lines: string[] = [];
-  lines.push("╔══════════════════════════════════════════════════════════════╗");
-  lines.push("║   CHATBOT EVOLUTION METER — system prompt quality report      ║");
-  lines.push("╚══════════════════════════════════════════════════════════════╝");
+  lines.push(
+    "╔══════════════════════════════════════════════════════════════╗",
+    "║   CHATBOT EVOLUTION METER — system prompt quality report      ║",
+    "╚══════════════════════════════════════════════════════════════╝",
+  );
   for (const [key, v] of Object.entries(m)) {
-    lines.push(`\n▶ ${key}  —  ${v.chars.toLocaleString("en-US")} chars ≈ ${v.tokensApprox.toLocaleString("en-US")} tokens`);
-    lines.push(`  Knowledge coverage: ${v.coveragePct}%`);
+    lines.push(`\n▶ ${key}  —  ${v.chars.toLocaleString("en-US")} chars ≈ ${v.tokensApprox.toLocaleString("en-US")} tokens`, `  Knowledge coverage: ${v.coveragePct}%`);
     for (const [cat, c] of Object.entries(v.coverage)) {
       const label = CATEGORIES.find((x) => x.key === cat)?.label ?? cat;
-      const tag = c.pct === 100 ? "✓" : c.pct >= 50 ? "◐" : "✗";
+      let tag: string;
+      if (c.pct === 100) {
+        tag = "✓";
+      } else if (c.pct >= 50) {
+        tag = "◐";
+      } else {
+        tag = "✗";
+      }
       lines.push(`   ${tag} ${c.pct.toString().padStart(3)}%  ${label}`);
       for (const miss of c.missing) lines.push(`        · missing: ${miss}`);
     }
@@ -290,12 +298,14 @@ if (argcmp > -1 && process.argv[argcmp + 1]) {
   }
   const base = JSON.parse(readFileSync(file, "utf8")).prompts as Record<string, PromptMetrics>;
   const lines: string[] = [];
-  lines.push("╔══════════════════════════════════════════════════════════════╗");
-  lines.push("║   CHATBOT EVOLUTION — BASELINE → CURRENT comparison           ║");
-  lines.push("╚══════════════════════════════════════════════════════════════╝");
-  lines.push("");
-  lines.push("key             chars(base→now)          tokens(base→now)       coverage(base→now)   integrity");
-  lines.push("─".repeat(100));
+  lines.push(
+    "╔══════════════════════════════════════════════════════════════╗",
+    "║   CHATBOT EVOLUTION — BASELINE → CURRENT comparison           ║",
+    "╚══════════════════════════════════════════════════════════════╝",
+    "",
+    "key             chars(base→now)          tokens(base→now)       coverage(base→now)   integrity",
+    "─".repeat(100),
+  );
   let anyFail = false;
   for (const key of Object.keys(metrics)) {
     const b = base[key], c = metrics[key];
@@ -313,8 +323,7 @@ if (argcmp > -1 && process.argv[argcmp + 1]) {
     );
   }
   // Per-category delta for the AR thinking prompt (the flagship).
-  lines.push("");
-  lines.push("AR:thinking per-category knowledge coverage delta:");
+  lines.push("", "AR:thinking per-category knowledge coverage delta:");
   for (const cat of Object.keys(metrics["ar:thinking"].coverage)) {
     const b = base["ar:thinking"].coverage[cat]?.pct ?? 0;
     const c = metrics["ar:thinking"].coverage[cat].pct;

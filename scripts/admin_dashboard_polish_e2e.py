@@ -41,6 +41,8 @@ MOCK_PORT = 4598
 MOCK_BASE = f"http://127.0.0.1:{MOCK_PORT}"
 BASE = f"http://127.0.0.1:{PORT}"
 JSON_CT = "application/json"
+PROC_AUTH_ME = "auth.me"
+ADMIN_PATH = "/admin"
 
 subprocess.run(["mkdir", "-p", OUT], check=True)
 
@@ -79,7 +81,7 @@ PAYMENTS = [
 
 # Which GET/POST procedure returns which payload (query names include the dot).
 GET_PROCEDURES = {
-    "auth.me": ADMIN_USER,
+    PROC_AUTH_ME: ADMIN_USER,
     "admin.stats": STATS,
     "admin.analytics": ANALYTICS,
     "admin.users": {"items": USERS, "total": len(USERS)},
@@ -102,17 +104,17 @@ class MockHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def log_message(self, *a):
-        pass
+        """Intentional no-op: silence per-request logging of the mock server."""
 
     def do_GET(self):
         name = urllib.parse.urlparse(self.path).path.split("/api/trpc/")[-1].split("?")[0]
-        if name == "auth.me":
+        if name == PROC_AUTH_ME:
             cookie = self.headers.get("Cookie") or ""
             if "elbaz_auth=" in cookie:
                 self._send(200, {"result": {"data": {"json": ADMIN_USER}}})
             else:
                 self._send(401, {"error": {"json": {"message": "UNAUTHORIZED", "code": -32001,
-                                                     "data": {"code": "UNAUTHORIZED", "httpStatus": 401, "path": "auth.me"}}}})
+                                                     "data": {"code": "UNAUTHORIZED", "httpStatus": 401, "path": PROC_AUTH_ME}}}})
             return
         if name in GET_PROCEDURES:
             self._send(200, {"result": {"data": {"json": GET_PROCEDURES[name]}}})
@@ -133,7 +135,7 @@ class SpaHandler(http.server.BaseHTTPRequestHandler):
     """Static files + /api relay to the mock (service-worker-proof hop)."""
 
     def log_message(self, *a):
-        pass
+        """Intentional no-op: silence per-request logging of the SPA server."""
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
@@ -223,9 +225,9 @@ with sync_playwright() as p:
     ctx.add_init_script(INIT_SHIMS.replace("AR_LANG", "ar"))
     inject_auth_cookies(ctx)
     pg = ctx.new_page()
-    pg.goto(BASE + "/admin", wait_until="domcontentloaded", timeout=45000)
+    pg.goto(BASE + ADMIN_PATH, wait_until="domcontentloaded", timeout=45000)
     pg.wait_for_timeout(4500)
-    check("A1 stays on /admin (admin auth accepted)", "/admin" in pg.url, pg.url)
+    check("A1 stays on /admin (admin auth accepted)", ADMIN_PATH in pg.url, pg.url)
     check("A2a hero band renders", pg.locator(".admin-hero-band").count() >= 1)
     check("A2b date chip renders", pg.get_by_text("عرض الموقع").count() >= 1)
     check("A3 five stat cards", pg.locator(".admin-stat-card").count() == 5, str(pg.locator(".admin-stat-card").count()))
@@ -253,7 +255,7 @@ with sync_playwright() as p:
     ctx2.add_init_script(INIT_SHIMS.replace("AR_LANG", "ar"))
     inject_auth_cookies(ctx2)
     pg2 = ctx2.new_page()
-    pg2.goto(BASE + "/admin", wait_until="domcontentloaded", timeout=45000)
+    pg2.goto(BASE + ADMIN_PATH, wait_until="domcontentloaded", timeout=45000)
     pg2.wait_for_timeout(4500)
     overflow = pg2.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
     check("A9 no horizontal overflow on mobile", overflow <= 0, f"overflowPx={overflow}")
@@ -264,7 +266,7 @@ with sync_playwright() as p:
     ctx3.add_init_script(INIT_SHIMS.replace("AR_LANG", "en"))
     inject_auth_cookies(ctx3)
     pg3 = ctx3.new_page()
-    pg3.goto(BASE + "/admin", wait_until="domcontentloaded", timeout=45000)
+    pg3.goto(BASE + ADMIN_PATH, wait_until="domcontentloaded", timeout=45000)
     pg3.wait_for_timeout(4000)
     check("A10 EN view renders", pg3.get_by_text("View site").count() >= 1 and pg3.get_by_text("Quick actions").count() >= 1)
     pg3.screenshot(path=f"{OUT}/admin-dashboard-desktop-en.png", full_page=True)

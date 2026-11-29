@@ -33,47 +33,30 @@ const check = (name, pass, detail = "") => {
   if (!pass) fails += 1;
 };
 
-async function main() {
-  const browser = await chromium.launch();
-  const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 } });
-  if (FWD) await ctx.setExtraHTTPHeaders({ "X-Forwarded-Host": FWD, "X-Forwarded-Proto": "https" });
+const interceptRoutes = async (route) => {
+  const url = new URL(route.request().url());
+  if (url.pathname === "/sw.js") {
+    await route.fulfill({ status: 200, contentType: "application/javascript", body: "// sw disabled in probe" });
+    return;
+  }
+  try {
+    const res = await route.fetch();
+    await route.fulfill({ response: res });
+  } catch { await route.continue().catch(() => {}); }
+};
 
-  const pageErrors = [];
-  ctx.on("pageerror", (e) => pageErrors.push(String(e).slice(0, 200)));
+const initCookieConsent = () => {
+  try {
+    localStorage.setItem("elbaz_cookie_consent", JSON.stringify({ necessary: true, analytics: false, marketing: false }));
+  } catch { /* ignore */ }
+};
 
-  await ctx.route("**/*", async (route) => {
-    const url = new URL(route.request().url());
-    if (url.pathname === "/sw.js") {
-      await route.fulfill({ status: 200, contentType: "application/javascript", body: "// sw disabled in probe" });
-      return;
-    }
-    try {
-      const res = await route.fetch();
-      await route.fulfill({ response: res });
-    } catch { await route.continue().catch(() => {}); }
-  });
-  await ctx.addInitScript(() => {
-    try {
-      localStorage.setItem("elbaz_cookie_consent", JSON.stringify({ necessary: true, analytics: false, marketing: false }));
-    } catch { /* ignore */ }
-  });
+const noErrorBoundary = async (page, label) => {
+  const bad = await page.evaluate(() => (document.body?.innerText ?? "").includes("حدث خطأ ما"));
+  check(`ErrorBoundary clean after ${label}`, !bad, bad ? "حدث خطأ ما rendered" : "clean");
+};
 
-  const page = await ctx.newPage();
-  const noErrorBoundary = async (label) => {
-    const bad = await page.evaluate(() => (document.body?.innerText ?? "").includes("حدث خطأ ما"));
-    check(`ErrorBoundary clean after ${label}`, !bad, bad ? "حدث خطأ ما rendered" : "clean");
-  };
-
-  // ── 1. HOME ───────────────────────────────────────────────────────────────
-  await page.goto(`${BASE}/`, { waitUntil: "load", timeout: 60000 });
-  await page.waitForFunction(
-    () => (document.getElementById("root")?.innerText ?? "").trim().length > 30,
-    { timeout: 30000 }
-  );
-  const heroText = await page.evaluate(() => (document.body.innerText ?? "").slice(0, 150).replace(/\n+/g, " | "));
-  check("1. home mounts with hero content", heroText.length > 30, heroText.slice(0, 70));
-  await noErrorBoundary("home");
-
+const probeLanguageToggle = async (page) => {
   // ── 2. LANGUAGE TOGGLE ────────────────────────────────────────────────────
   const langBefore = await page.evaluate(() => document.documentElement.getAttribute("dir") ?? document.documentElement.getAttribute("lang") ?? "?");
   const toggle = page.locator("[data-testid='language-toggle']").first();
@@ -90,37 +73,113 @@ async function main() {
   } else {
     check("2a. language toggle present", false, "selector not found");
   }
-  await noErrorBoundary("language toggle");
+};
 
+const probeChatbotFab = async (page) => {
   // ── 3. CHATBOT FAB ────────────────────────────────────────────────────────
   // The FAB mounts after requestIdleCallback (≤3s) — wait for it explicitly.
   const fabMounted = await page
     .waitForSelector("button[aria-label*='المساعد الذكي'], button[aria-label*='Open AI Assistant']", { timeout: 8000 })
     .then(() => true)
     .catch(() => false);
-  if (fabMounted) {
-    // FAB hides on scroll — scroll to top first (YouTube-style hide)
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.waitForTimeout(600);
-    try {
-      // Guest click → auth gate toasts + navigates to /login (wired proof).
-      // Signed-in click → chat window opens. Both are valid outcomes.
-      await page.locator("button[aria-label*='المساعد الذكي'], button[aria-label*='Open AI Assistant']").first().click({ timeout: 8000 });
-      await page.waitForTimeout(2000);
-      const urlNow = page.url();
-      const chatOpen = await page.evaluate(() =>
-        !!document.querySelector("textarea[placeholder*='رسالتك'], textarea[placeholder*='message'], textarea[placeholder*='Type']")
-      );
-      const gatedToLogin = urlNow.includes("/login");
-      check("3. chatbot FAB wired (guest → /login gate; user → chat window)", chatOpen || gatedToLogin,
-        chatOpen ? "chat textarea visible" : gatedToLogin ? "guest redirected to /login" : `stayed on ${urlNow.slice(0, 50)}`);
-    } catch (e) {
-      check("3. chatbot FAB wired", false, String(e).slice(0, 90));
-    }
-  } else {
+  if (!fabMounted) {
     check("3. chatbot FAB present", false, "FAB not found");
+    return;
   }
-  await noErrorBoundary("chatbot fab");
+  // FAB hides on scroll — scroll to top first (YouTube-style hide)
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(600);
+  try {
+    // Guest click → auth gate toasts + navigates to /login (wired proof).
+    // Signed-in click → chat window opens. Both are valid outcomes.
+    await page.locator("button[aria-label*='المساعد الذكي'], button[aria-label*='Open AI Assistant']").first().click({ timeout: 8000 });
+    await page.waitForTimeout(2000);
+    const urlNow = page.url();
+    const chatOpen = await page.evaluate(() =>
+      !!document.querySelector("textarea[placeholder*='رسالتك'], textarea[placeholder*='message'], textarea[placeholder*='Type']")
+    );
+    const gatedToLogin = urlNow.includes("/login");
+    let fabDetail;
+    if (chatOpen) {
+      fabDetail = "chat textarea visible";
+    } else if (gatedToLogin) {
+      fabDetail = "guest redirected to /login";
+    } else {
+      fabDetail = `stayed on ${urlNow.slice(0, 50)}`;
+    }
+    check("3. chatbot FAB wired (guest → /login gate; user → chat window)", chatOpen || gatedToLogin, fabDetail);
+  } catch (e) {
+    check("3. chatbot FAB wired", false, String(e).slice(0, 90));
+  }
+};
+
+const probeCoursePage = async (page, base) => {
+  // ── 5. COURSE CARD → COURSE PAGE ─────────────────────────────────────────
+  const slugs = await page.$$eval("a[href^='/courses/']", (as) =>
+    as.map((a) => a.getAttribute("href"))
+      .filter((h) => h && h.length > "/courses/".length && !h.includes("#"))
+      .map((h) => h.replace("/courses/", "").split(/[?#]/)[0])
+  );
+  const unique = [...new Set(slugs)];
+  check("5a. course cards harvested", unique.length > 0, `found ${unique.length}`);
+  if (unique.length) {
+    const target = `${base}/courses/${unique[0]}`;
+    await page.goto(target, { waitUntil: "load", timeout: 60000 });
+    await page.waitForFunction(() => (document.getElementById("root")?.innerText ?? "").trim().length > 30, { timeout: 25000 });
+    await page.waitForTimeout(1800); // sections hydrate (lesson list is async)
+    const body = await page.evaluate(() => (document.body?.innerText ?? ""));
+    const looksLikeCourse = body.includes("محتويات") || body.includes("الدرس") || body.includes("Course") || body.includes("lesson") || body.length > 300;
+    check("5b. course page renders content", looksLikeCourse, `slug=${unique[0]}`);
+    await noErrorBoundary(page, "course page");
+
+    // ── 6. LESSON/GATE PRESENT ──────────────────────────────────────────────
+    const gateOrLesson = await page.evaluate(() => {
+      const t = document.body?.innerText ?? "";
+      return {
+        gate: t.includes("اشترك") || !!document.querySelector("[data-testid='subscribe-gate']"),
+        lesson: /course content|محتوى|الدرس|lesson/i.test(t) || !!document.querySelector("[data-youtube-player], iframe"),
+      };
+    });
+    let gateDetail;
+    if (gateOrLesson.gate) {
+      gateDetail = "subscribe gate";
+    } else if (gateOrLesson.lesson) {
+      gateDetail = "lesson/player";
+    } else {
+      gateDetail = "none";
+    }
+    check("6. course page shows lesson/gate surface", gateOrLesson.gate || gateOrLesson.lesson, gateDetail);
+  }
+};
+
+async function main() {
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 } });
+  if (FWD) await ctx.setExtraHTTPHeaders({ "X-Forwarded-Host": FWD, "X-Forwarded-Proto": "https" });
+
+  const pageErrors = [];
+  ctx.on("pageerror", (e) => pageErrors.push(String(e).slice(0, 200)));
+
+  await ctx.route("**/*", interceptRoutes);
+  await ctx.addInitScript(initCookieConsent);
+
+  const page = await ctx.newPage();
+
+  // ── 1. HOME ───────────────────────────────────────────────────────────────
+  await page.goto(`${BASE}/`, { waitUntil: "load", timeout: 60000 });
+  await page.waitForFunction(
+    () => (document.getElementById("root")?.innerText ?? "").trim().length > 30,
+    { timeout: 30000 }
+  );
+  const heroText = await page.evaluate(() => (document.body.innerText ?? "").slice(0, 150).replace(/\n+/g, " | "));
+  check("1. home mounts with hero content", heroText.length > 30, heroText.slice(0, 70));
+  await noErrorBoundary(page, "home");
+
+  await probeLanguageToggle(page);
+  await noErrorBoundary(page, "language toggle");
+
+  await probeChatbotFab(page);
+  await noErrorBoundary(page, "chatbot fab");
   await page.keyboard.press("Escape").catch(() => {});
   await page.goto(`${BASE}/`, { waitUntil: "load", timeout: 60000 }).catch(() => {});
 
@@ -138,37 +197,9 @@ async function main() {
     await page.waitForTimeout(1500);
     check("4. navbar navigates to /courses", page.url().includes("/courses"), "fallback direct goto");
   }
-  await noErrorBoundary("courses");
+  await noErrorBoundary(page, "courses");
 
-  // ── 5. COURSE CARD → COURSE PAGE ─────────────────────────────────────────
-  const slugs = await page.$$eval("a[href^='/courses/']", (as) =>
-    as.map((a) => a.getAttribute("href"))
-      .filter((h) => h && h.length > "/courses/".length && !h.includes("#"))
-      .map((h) => h.replace("/courses/", "").split(/[?#]/)[0])
-  );
-  const unique = [...new Set(slugs)];
-  check("5a. course cards harvested", unique.length > 0, `found ${unique.length}`);
-  if (unique.length) {
-    const target = `${BASE}/courses/${unique[0]}`;
-    await page.goto(target, { waitUntil: "load", timeout: 60000 });
-    await page.waitForFunction(() => (document.getElementById("root")?.innerText ?? "").trim().length > 30, { timeout: 25000 });
-    await page.waitForTimeout(1800); // sections hydrate (lesson list is async)
-    const body = await page.evaluate(() => (document.body?.innerText ?? ""));
-    const looksLikeCourse = body.includes("محتويات") || body.includes("الدرس") || body.includes("Course") || body.includes("lesson") || body.length > 300;
-    check("5b. course page renders content", looksLikeCourse, `slug=${unique[0]}`);
-    await noErrorBoundary("course page");
-
-    // ── 6. LESSON/GATE PRESENT ──────────────────────────────────────────────
-    const gateOrLesson = await page.evaluate(() => {
-      const t = document.body?.innerText ?? "";
-      return {
-        gate: t.includes("اشترك") || !!document.querySelector("[data-testid='subscribe-gate']"),
-        lesson: /course content|محتوى|الدرس|lesson/i.test(t) || !!document.querySelector("[data-youtube-player], iframe"),
-      };
-    });
-    check("6. course page shows lesson/gate surface", gateOrLesson.gate || gateOrLesson.lesson,
-      gateOrLesson.gate ? "subscribe gate" : gateOrLesson.lesson ? "lesson/player" : "none");
-  }
+  await probeCoursePage(page, BASE);
 
   // ── 7. LOGIN: wrong password → backend wiring (response capture) ───────
   await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 60000 });
@@ -188,7 +219,7 @@ async function main() {
   check("7. login wired to backend (wrong password → 401/error surfaced)", gotAuthError,
     `http=${loginStatus} | ${gotAuthError ? "auth feedback shown" : "no feedback"}`);
   page.off("response", onLoginResp);
-  await noErrorBoundary("login");
+  await noErrorBoundary(page, "login");
 
   // ── 8. REGISTER PAGE REACHABLE ───────────────────────────────────────────
   const regLink = page.locator("a[href='/register']").first();
@@ -216,7 +247,7 @@ async function main() {
   const adminBody = await page.evaluate(() => (document.body?.innerText ?? ""));
   const adminGuarded = adminUrl.includes("login") || /سجّل|تسجيل الدخول|login|غير مصرح|forbidden/i.test(adminBody) || adminBody.trim().length < 400;
   check("10. /admin guarded for anonymous visitors", adminGuarded, adminUrl.slice(0, 60));
-  await noErrorBoundary("guards");
+  await noErrorBoundary(page, "guards");
 
   // ── 11. PAGE ERRORS ──────────────────────────────────────────────────────
   const realErrors = pageErrors.filter((e) =>
@@ -229,4 +260,9 @@ async function main() {
   process.exit(fails ? 1 : 0);
 }
 
-main().catch((e) => { console.error("PROBE-CRASH", e?.message ?? e); process.exit(2); });
+try {
+  await main();
+} catch (e) {
+  console.error("PROBE-CRASH", e?.message ?? e);
+  process.exit(2);
+}

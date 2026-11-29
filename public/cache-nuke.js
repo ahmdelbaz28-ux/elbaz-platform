@@ -167,6 +167,11 @@
         try { window.location.reload(); } catch (err) {
           try { console.error("[Cache-Nuke] reload failed:", err && err.message); } catch (_) {}
         }
+        // the callback above cannot reject — trailing catch is belt & braces
+        return undefined;
+      })
+      .catch(function (err) {
+        try { console.error("[Cache-Nuke] reload path failed:", err && err.message); } catch (_) {}
       });
   }
 

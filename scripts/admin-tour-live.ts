@@ -18,6 +18,8 @@
  *
  * Exit 0 = every contract held.
  */
+import { randomBytes } from "node:crypto";
+
 const BASE = "https://ahmdelbaz28-ahmdrtap.hf.space";
 const H0: Record<string, string> = {
   "X-Forwarded-Host": "ahmedelbaz.qzz.io",
@@ -33,20 +35,23 @@ if (!ADMIN_PASS) {
 const STAMP = new Date().toISOString().slice(5, 10).replace("-", "");
 const U3 = `gate_probe3_${STAMP}`;
 const U4 = `gate_probe4_${STAMP}`;
-const P3 = `Tour${STAMP}cC7${Math.random().toString(36).slice(2, 8)}`;
-const P4 = `Tour${STAMP}dD6${Math.random().toString(36).slice(2, 8)}`;
+// S2245: CSPRNG (node:crypto) instead of Math.random for credential material.
+const P3 = `Tour${STAMP}cC7${randomBytes(6).toString("hex")}`;
+const P4 = `Tour${STAMP}dD6${randomBytes(6).toString("hex")}`;
 
 let failures = 0;
 function check(name: string, ok: boolean, detail = ""): void {
   const safeDetail = detail.replace(/\p{Cc}+/gu, " ");
-  console.log(`${ok ? "  PASS" : "  FAIL"} ${name}${safeDetail ? ` — ${safeDetail}` : ""}`);
+  const suffix = safeDetail ? ` — ${safeDetail}` : "";
+  console.log(`${ok ? "  PASS" : "  FAIL"} ${name}${suffix}`);
   if (!ok) failures++;
 }
 
 let cookieJar = "";
 function absorbCookies(res: Response): void {
   const anyHeaders = res.headers as unknown as { getSetCookie?: () => string[] };
-  const set = typeof anyHeaders.getSetCookie === "function" ? anyHeaders.getSetCookie() : (res.headers.get("set-cookie") ? [res.headers.get("set-cookie") as string] : []);
+  const fallback = res.headers.get("set-cookie");
+  const set = typeof anyHeaders.getSetCookie === "function" ? anyHeaders.getSetCookie() : fallback ? [fallback] : [];
   for (const c of set) {
     const pair = c.split(";")[0];
     const name = pair.split("=")[0].trim();
@@ -96,7 +101,8 @@ check("auth cookie jar has elbaz_auth", cookieJar.includes("elbaz_auth"));
 // ── 2. the live pending queue ────────────────────────────────────────────────
 console.log("2) طابور الموافقات (الداش بورد)");
 const q1 = jsonOf((await trpc("admin.pendingApprovals", undefined, "GET")).body) as { items?: { id: number; username: string }[]; total?: number };
-console.log(`  pending total=${q1.total} — ${(q1.items ?? []).map((i) => `#${i.id}:${i.username}`).join(", ") || "none"}`);
+const queueList = (q1.items ?? []).map((i) => `#${i.id}:${i.username}`).join(", ");
+console.log(`  pending total=${q1.total} — ${queueList || "none"}`);
 const findId = (u: string) => (q1.items ?? []).find((i) => i.username === u)?.id;
 check("earlier probe gate_probe_1124 (#268) in queue", findId("gate_probe_1124") === 268);
 check("earlier probe gate_probe2_1124 (#269) in queue", findId("gate_probe2_1124") === 269);

@@ -27,7 +27,8 @@ function check(name: string, ok: boolean, detail = ""): void {
   // detail may carry server-provided text — control characters are stripped
   // so a hostile response can never forge log lines.
   const safeDetail = detail.replace(/\p{Cc}+/gu, " ");
-  console.log(`${ok ? "  ✓" : "  ✗ FAIL"} ${name}${safeDetail ? ` — ${safeDetail}` : ""}`);
+  const suffix = safeDetail ? ` — ${safeDetail}` : "";
+  console.log(`${ok ? "  ✓" : "  ✗ FAIL"} ${name}${suffix}`);
   if (!ok) failures++;
 }
 
@@ -44,7 +45,22 @@ async function chat(messages: unknown[], mode: "thinking" | "instant"): Promise<
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const hasDocgenFence = (s: string) => /```docgen/i.test(s);
-const SUGGESTION_RE = /(هل تريد|تحب|أقدر|أستطيع)\s*(أن)?\s*(أعمل|أجهز|أولد|أرسل|أنشئ|عمل|توليد)?[^.؟\n]{0,40}(ملف|PDF|PDF؟|وورد|Word|docx|تقرير)|(اطلب مني|لو حابب أعمل|say the word)/i;
+// SUGGESTION detection (S5843+S8786): the original single pattern mixed
+// overlapping \s*/gap quantifiers (super-linear backtracking, complexity 34).
+// Equivalent two-step match: 1) anchor the offer/prompt phrase (optional أن
+// + action verb), 2) require a file word within the same bounded 40-char gap.
+const OFFER_RE = /(اطلب مني|لو حابب أعمل|say the word)/i;
+const PROMPT_RE = /(هل تريد|تحب|أقدر|أستطيع)\s*(?:أن)?\s*(?:أعمل|أجهز|أولد|أرسل|أنشئ|عمل|توليد)?/gi;
+// file word directly after a ≤40-char terminator-free gap
+const GAP_RE = /^[^.؟\n]{0,40}(?:ملف|PDF|PDF؟|وورد|Word|docx|تقرير)/i;
+const suggestsFile = (s: string): boolean => {
+  if (OFFER_RE.test(s)) return true;
+  for (const m of s.matchAll(PROMPT_RE)) {
+    const from = (m.index ?? 0) + m[0].length;
+    if (GAP_RE.test(s.slice(from, from + 45))) return true;
+  }
+  return false;
+};
 
 // ── 0. health: is the Space serving the NEW build? ────────────────────────
 console.log("0) نبض المنصة (سؤال داخل النطاق)");
@@ -66,7 +82,7 @@ const noFile = await chat(
 check("HTTP 200 + reply", noFile.status === 200 && noFile.reply.length > 0, `status=${noFile.status} err=${noFile.error.slice(0, 60)}`);
 const n = noFile.reply;
 check("NO docgen fence (no file without an explicit request)", !hasDocgenFence(n), hasDocgenFence(n) ? "VIOLATION: docgen fence present" : "");
-check("NO file-generation suggestion/offer", !SUGGESTION_RE.test(n.replace(/```[\s\S]*?```/g, "")), "");
+check("NO file-generation suggestion/offer", !suggestsFile(n.replace(/```[\s\S]*?```/g, "")), "");
 check("substantive technical answer (>200 chars)", n.length > 200, `len=${n.length}`);
 
 // ── 2. FORMAT MENTION ≠ FILE REQUEST ─────────────────────────────────────

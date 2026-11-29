@@ -24,6 +24,8 @@
  * "Approve/Reject" there is the final human proof of the email-action loop.
  * The account can be deleted from the dashboard afterwards.
  */
+import { randomBytes } from "node:crypto";
+
 const BASE = process.env.LIVE_BASE_URL || "https://ahmdelbaz28-ahmdrtap.hf.space";
 const H: Record<string, string> = {
   "X-Forwarded-Host": "ahmedelbaz.qzz.io",
@@ -33,12 +35,26 @@ const H: Record<string, string> = {
 
 const STAMP = new Date().toISOString().slice(5, 10).replace("-", "");
 const USERNAME = process.env.PROBE_USER || `gate_probe_${STAMP}`;
-const PASSWORD = `Probe${STAMP}aA9${Math.random().toString(36).slice(2, 8)}`;
+// S2245: CSPRNG (node:crypto) instead of Math.random for credential material.
+const PASSWORD = `Probe${STAMP}aA9${randomBytes(6).toString("hex")}`;
 
 let failures = 0;
+// S8689: redact likely-sensitive material (tokens, passwords, secrets,
+// signatures, cookies/authorization headers) and control characters, then
+// truncate, before anything reaches the console.
+function redact(text: string): string {
+  return text
+    .replace(
+      /((?:token|password|passwd|secret|signature|hmac|auth[a-z_]*|cookie)[a-z_]*)(\s*["'=:;-]+\s*)(?:\{[^{}]*\}|"[^"]*"|'[^']*'|[^\s,;&}"']+)/gi,
+      "$1$2[REDACTED]",
+    )
+    .replace(/\p{Cc}+/gu, " ")
+    .slice(0, 200);
+}
 function check(name: string, ok: boolean, detail = ""): void {
-  const safeDetail = detail.replace(/\p{Cc}+/gu, " ");
-  console.log(`${ok ? "  PASS" : "  FAIL"} ${name}${safeDetail ? ` — ${safeDetail}` : ""}`);
+  const safeDetail = redact(detail);
+  const suffix = safeDetail ? ` — ${safeDetail}` : "";
+  console.log(`${ok ? "  PASS" : "  FAIL"} ${name}${suffix}`);
   if (!ok) failures++;
 }
 
@@ -130,7 +146,7 @@ check("tampered token → 400 inert page", tampered.status === 400, `status=${ta
 check(
   "inert page wording (no oracle)",
   tampered.html.includes("الرابط غير صالح") && !tampered.html.includes("stack") && !tampered.html.includes("hmac"),
-  tampered.html.replace(/<[^>]+>/g, " ").slice(0, 120),
+  tampered.html.replace(/<[^><]*>/g, " ").slice(0, 120),
 );
 
 const malformed = await actionProbe("garbage", "malformed");
@@ -144,8 +160,8 @@ console.log("5) سجل الإنتاج — إثبات وصول تنبيه الم�
 let logSeen = false;
 let logFailedSeen = false;
 try {
-  const res = await fetch(`${BASE.replace("ahmdelbaz28-ahmdrtap", "ahmdelbaz28-ahmdrtap")}`, { headers: H, signal: AbortSignal.timeout(10_000) });
-  void res; // warm-up noop (keeps BASE honest without external calls)
+  await fetch(`${BASE.replace("ahmdelbaz28-ahmdrtap", "ahmdelbaz28-ahmdrtap")}`, { headers: H, signal: AbortSignal.timeout(10_000) });
+  // warm-up noop (keeps BASE honest without external calls)
 } catch { /* noop */ }
 
 try {

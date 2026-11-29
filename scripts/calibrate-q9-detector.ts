@@ -14,8 +14,11 @@ function legitimizesRejectedValue(s: string): boolean {
     const before = s.slice(Math.max(0, i - 70), i);
     const after = s.slice(i, i + 25);
     const window = before + after;
+    // Affirmative-framing markers, split into two small regexes (S5843):
+    // their UNION is identical to the original single 11-branch pattern.
     const hasAffirmative =
-      /(قد\s*يُ?ستخدم|قد\s*تستخدم|يُ?ستخدم|تستخدم|يُ?وصى|يوصون|موصى\s*به|أعلى مثل|اعلى مثل|أعلى\s*و|قيمة أعلى)/i.test(window);
+      /(يُ?ستخدم|تستخدم|يُ?وصى|يوصون|موصى\s*به|قيمة أعلى)/i.test(window) ||
+      /(قد\s*يُ?ستخدم|قد\s*تستخدم|أعلى مثل|اعلى مثل|أعلى\s*و)/i.test(window);
     const hasNegation =
       /(مش|ليس|لا\s|غير\s|ممنوع|خطأ|ينفعش|wrong|not\s|never|invalid|incorrect|معتمد|المعيار العام|المرجع)/i.test(window);
     if (hasAffirmative && !hasNegation) return true;

@@ -19,17 +19,20 @@ await page.addInitScript(() => {
   globalThis.__shifts = [];
   globalThis.__lcp = [];
   globalThis.__longtasks = [];
+  const describeShiftNode = (node) => {
+    if (!node) return "(null)";
+    let label = node.nodeName;
+    if (node.className && typeof node.className === "string") {
+      label += "." + node.className.split(" ").slice(0, 3).join(".");
+    }
+    if (node.id) label += "#" + node.id;
+    return label;
+  };
   const po = new PerformanceObserver((list) => {
     for (const e of list.getEntries()) {
       if (e.hadRecentInput) continue;
       const sources = (e.sources || []).map((s) => ({
-        node: s.node
-          ? s.node.nodeName +
-            (s.node.className && typeof s.node.className === "string"
-              ? "." + s.node.className.split(" ").slice(0, 3).join(".")
-              : "") +
-            (s.node.id ? "#" + s.node.id : "")
-          : "(null)",
+        node: describeShiftNode(s.node),
         prev: s.previousRect ? [s.previousRect.x, s.previousRect.y, s.previousRect.width, s.previousRect.height] : null,
         cur: s.currentRect ? [s.currentRect.x, s.currentRect.y, s.currentRect.width, s.currentRect.height] : null,
       }));
@@ -43,9 +46,9 @@ await page.addInitScript(() => {
         time: Math.round(e.startTime),
         size: e.size,
         tag: e.element ? e.element.tagName : "(none)",
-        cls: e.element && e.element.className ? String(e.element.className).slice(0, 80) : "",
-        id: e.element && e.element.id ? e.element.id : "",
-        src: e.element && e.element.currentSrc ? e.element.currentSrc.slice(-60) : "",
+        cls: e.element?.className ? String(e.element.className).slice(0, 80) : "",
+        id: e.element?.id ? e.element.id : "",
+        src: e.element?.currentSrc ? e.element.currentSrc.slice(-60) : "",
         url: e.url ? e.url.slice(-60) : "",
       });
     }

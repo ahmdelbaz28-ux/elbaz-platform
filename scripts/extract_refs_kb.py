@@ -22,7 +22,7 @@ Outputs (JSON, consumed by gen_refs_kb_ts.py):
 Every table cell is parsed from word coordinates and cross-checked; suspected
 catalogue misprints are KEPT but flagged (same policy as round-1 cables KB).
 """
-import fitz, json, re, os, unicodedata, collections
+import fitz, json, math, re, os, unicodedata, collections
 
 UP = "/home/z/my-project/upload"
 OUT = "/home/z/my-project/scripts/kb"
@@ -35,6 +35,8 @@ PDF_EGY1 = f"{UP}/EgyptianCode Part one (Ch1 to Ch6) .pdf"
 PDF_EGY2 = f"{UP}/EgyptianCode Part one (Ch7 to Ch11) .pdf"
 PDF_ELSE = f"{UP}/Power Cables.pdf"
 PDF_BRK = f"{UP}/Breakers and SWITCHES .pdf"
+KV_12 = "12 kV"
+KV_24 = "24 kV"
 
 problems = []
 
@@ -102,6 +104,69 @@ dps_text = {}
 for i, p in enumerate(doc):
     dps_text[i + 1] = p.get_text()
 
+def _histogram_cols(nums, cols_raw):
+    counts = collections.Counter()
+    for w in nums:
+        ci = col_index(w["x"], cols_raw)
+        if ci is not None:
+            counts[ci] += 1
+    return counts
+
+
+def _bucket_triplet_tokens(nums, triplet, cb_set):
+    """Bucket numeric words into (areas, kvas, cbs) by nearest x-column."""
+    ax, kx, cx = triplet
+    areas, kvas, cbs = [], [], []
+    for w in nums:
+        ci = col_index(w["x"], [ax, kx, cx])
+        if ci is None:
+            continue
+        v = fnum(w["t"])
+        if ci == 0:
+            areas.append((w["y"], v))
+        elif ci == 1:
+            kvas.append((w["y"], v))
+        elif ci == 2 and v in cb_set:
+            cbs.append((w["y"], v))
+    return areas, kvas, cbs
+
+
+def _match_kva_by_y(areas, kvas):
+    """Match area↔kva by nearest y (≤5px)."""
+    rows = []
+    ki = 0
+    for (ay, av) in areas:
+        best, bi = None, -1
+        for j in range(ki, min(ki + 3, len(kvas))):
+            d = abs(kvas[j][0] - ay)
+            if best is None or d < best:
+                best, bi = d, j
+        if best is not None and best <= 5:
+            rows.append({"area": av, "kva": kvas[bi][1], "y": ay})
+            ki = bi + 1
+        else:
+            rows.append({"area": av, "kva": None, "y": ay})
+    return rows
+
+
+def _drop_rows_without_kva(rows, table_label):
+    missing = [r for r in rows if r["kva"] is None]
+    if missing:
+        note(f"{table_label}: {len(missing)} rows without kva (y≈{[round(m['y'],1) for m in missing[:5]]})")
+        return [r for r in rows if r["kva"] is not None]
+    return rows
+
+
+def _parse_triplet(nums, triplet, cb_set, table_label):
+    """Parse one (area, kva, cb) x-column triplet into rows + CB tokens."""
+    areas, kvas, cbs = _bucket_triplet_tokens(nums, triplet, cb_set)
+    areas.sort()
+    kvas.sort()
+    cbs.sort()
+    rows = _drop_rows_without_kva(_match_kva_by_y(areas, kvas), table_label)
+    return {"rows": sorted(rows, key=lambda r: r["area"]), "cbs": cbs}
+
+
 def parse_area_table(pdf_page_no, table_label, cb_set, anchors):
     """Parse a DPS (area, kVA, CB) multi-column-group table from word coords.
 
@@ -118,84 +183,71 @@ def parse_area_table(pdf_page_no, table_label, cb_set, anchors):
     if not nums:
         raise RuntimeError(f"{table_label}: no numeric words")
     cols_raw = cluster_x([w["x"] for w in nums])
-    counts = collections.Counter()
-    for w in nums:
-        ci = col_index(w["x"], cols_raw)
-        if ci is not None:
-            counts[ci] += 1
+    counts = _histogram_cols(nums, cols_raw)
     cols = [c for i, c in enumerate(cols_raw) if counts.get(i, 0) >= 4]
     if len(cols) % 3 != 0:
         raise RuntimeError(f"{table_label}: {len(cols)} x-clusters not divisible by 3: {cols}")
     triplets = [(cols[3 * g], cols[3 * g + 1], cols[3 * g + 2]) for g in range(len(cols) // 3)]
-    groups = []
-    for (ax, kx, cx) in triplets:
-        areas, kvas, cbs = [], [], []
-        for w in nums:
-            ci = col_index(w["x"], [ax, kx, cx])
-            if ci is None:
-                continue
-            v = fnum(w["t"])
-            if ci == 0:
-                areas.append((w["y"], v))
-            elif ci == 1:
-                kvas.append((w["y"], v))
-            elif ci == 2 and v in cb_set:
-                cbs.append((w["y"], v))
-        areas.sort()
-        kvas.sort()
-        cbs.sort()
-        # match area↔kva by nearest y (≤5px)
-        rows = []
-        ki = 0
-        for (ay, av) in areas:
-            best, bi = None, -1
-            for j in range(ki, min(ki + 3, len(kvas))):
-                d = abs(kvas[j][0] - ay)
-                if best is None or d < best:
-                    best, bi = d, j
-            if best is not None and best <= 5:
-                rows.append({"area": av, "kva": kvas[bi][1], "y": ay})
-                ki = bi + 1
-            else:
-                rows.append({"area": av, "kva": None, "y": ay})
-        missing = [r for r in rows if r["kva"] is None]
-        if missing:
-            note(f"{table_label}: {len(missing)} rows without kva (y≈{[round(m['y'],1) for m in missing[:5]]})")
-            rows = [r for r in rows if r["kva"] is not None]
-        groups.append({"rows": sorted(rows, key=lambda r: r["area"]), "cbs": cbs})
+    groups = [_parse_triplet(nums, t, cb_set, table_label) for t in triplets]
 
     # merge groups (left→right = ascending area), detect +1 boundary rows
     all_rows = []
     for g in groups:
         all_rows.extend(g["rows"])
     all_rows.sort(key=lambda r: r["area"])
-    boundaries = []  # band-first rows, in order
+    _assign_bands(all_rows, _band_first_rows(all_rows), _cb_reading_order(groups), table_label)
+    # validations
+    _validate_monotonic(all_rows, table_label)
+    _check_anchors(all_rows, anchors, table_label)
+    return all_rows
+
+
+def _band_first_rows(all_rows):
+    """Rows that start a new circuit-breaker band (area == prev + 1)."""
+    boundaries = []
     prev = None
     for r in all_rows:
         if prev is None or r["area"] == prev + 1:
             boundaries.append(r)
         prev = r["area"]
-    # CB labels in reading order: group order (x ascending) then y
+    return boundaries
+
+
+def _cb_reading_order(groups):
+    """CB labels in reading order: group order (x ascending) then y."""
     cb_ordered = []
     for gi, g in enumerate(groups):
         for (y, v) in g["cbs"]:
             cb_ordered.append((gi, y, v))
     cb_ordered.sort()
-    cb_vals = [c[2] for c in cb_ordered]
-    if len(boundaries) == len(cb_vals) and all(b > a for a, b in zip(cb_vals, cb_vals[1:])):
-        band_first = [b["area"] for b in boundaries]
-        # assign: rows before band i+1's first area belong to band i
-        for r in all_rows:
-            amp = None
-            for i, fa in enumerate(band_first):
-                if r["area"] >= fa:
-                    amp = cb_vals[i]
-            r["amp"] = amp
-    else:
+    return [c[2] for c in cb_ordered]
+
+
+def _bands_consistent(cb_vals, boundaries):
+    return len(boundaries) == len(cb_vals) and all(b > a for a, b in zip(cb_vals, cb_vals[1:]))
+
+
+def _amp_for_area(area, band_first, cb_vals):
+    amp = None
+    for i, fa in enumerate(band_first):
+        if area >= fa:
+            amp = cb_vals[i]
+    return amp
+
+
+def _assign_bands(all_rows, boundaries, cb_vals, table_label):
+    if not _bands_consistent(cb_vals, boundaries):
         note(f"{table_label}: boundaries={len(boundaries)} vs CB labels={len(cb_vals)} {cb_vals} — fallback: CB left unfilled")
         for r in all_rows:
             r["amp"] = None
-    # validations
+        return
+    band_first = [b["area"] for b in boundaries]
+    # assign: rows before band i+1's first area belong to band i
+    for r in all_rows:
+        r["amp"] = _amp_for_area(r["area"], band_first, cb_vals)
+
+
+def _validate_monotonic(all_rows, table_label):
     prev_a, prev_k = -1, -1
     for r in all_rows:
         if r["area"] <= prev_a:
@@ -203,6 +255,9 @@ def parse_area_table(pdf_page_no, table_label, cb_set, anchors):
         if r["kva"] <= prev_k:
             note(f"{table_label}: kva not increasing at {r}")
         prev_a, prev_k = r["area"], r["kva"]
+
+
+def _check_anchors(all_rows, anchors, table_label):
     for a, (k, cb) in anchors.items():
         row = next((r for r in all_rows if abs(r["area"] - a) < 0.01), None)
         if row is None:
@@ -211,7 +266,6 @@ def parse_area_table(pdf_page_no, table_label, cb_set, anchors):
             raise AssertionError(f"{table_label}: anchor area {a} kva {row['kva']} != {k}")
         if cb is not None and row["amp"] != cb:
             raise AssertionError(f"{table_label}: anchor area {a} cb {row['amp']} != expected {cb}")
-    return all_rows
 
 # Table 3 — C1 220V (page 17). Band first-rows from the printed +1 boundary rows
 # (76/111/151/226/301/376/461/626/801/976/1201/1601/2001/2701) — verified against
@@ -246,40 +300,44 @@ print(f"  T3 rows={len(t3)} T4={len(t4)} T5={len(t5)} T6={len(t6)}")
 # ── Density tables 7-10 + DF table 11 (word-coordinate parse, wrap-safe) ─────
 CODE_ROW = re.compile(r"^C(\d{1,2})\b")
 
-def parse_code_table(page_no, value_kind, label, n_expected, start_code=3):
-    """Rows: code | category text | (loads text) | numeric value.
-    Wrapped category fragments (no code, no value) attach to the nearest code row."""
-    page = doc[page_no - 1]
-    rows = y_rows(page_words(page), tol=5.5)
-    parsed = []  # {code, y, category, loads, value}
+def _row_joined(row):
+    cells = [t for _, t in sorted(row["cells"])]
+    return re.sub(r"\s+", " ", " ".join(cells)).strip()
+
+
+def _parse_code_row(row, value_kind):
+    """Parse one code-row into {code,y,category,loads,va}, or None."""
+    joined = _row_joined(row)
+    m = CODE_ROW.match(joined)
+    if not m:
+        return None
+    code = f"C{m.group(1)}"
+    rest = joined[m.end():].strip()
+    nums = re.findall(r"\d+\.\d+$|\d+$", rest)
+    lm = re.search(r"\(([^)]+)\)", rest)
+    loads = lm.group(1).strip() if lm else ""
+    cat = rest[:lm.start()].strip() if lm else rest
+    cat = re.sub(r"\s{2,}", " ", cat).strip()
+    val = None
+    if nums:
+        val = float(nums[0]) if value_kind == "float" else int(float(nums[0]))
+    return {"code": code, "y": row["y"], "category": cat, "loads": loads, "va": val}
+
+
+def _attach_wrapped_fragments(rows, parsed):
+    """Wrapped category fragments (no code, no value) attach to the nearest code row."""
     for r in rows:
-        cells = [t for _, t in sorted(r["cells"])]
-        joined = re.sub(r"\s+", " ", " ".join(cells)).strip()
-        m = CODE_ROW.match(joined)
-        if not m:
-            continue
-        code = f"C{m.group(1)}"
-        rest = joined[m.end():].strip()
-        nums = re.findall(r"\d+(?:\.\d+)?$", rest)
-        lm = re.search(r"\(([^)]+)\)", rest)
-        loads = lm.group(1).strip() if lm else ""
-        cat = rest[:lm.start()].strip() if lm else rest
-        cat = re.sub(r"\s{2,}", " ", cat).strip()
-        val = None
-        if nums:
-            val = float(nums[0]) if value_kind == "float" else int(float(nums[0]))
-        parsed.append({"code": code, "y": r["y"], "category": cat, "loads": loads, "va": val})
-    # attach wrapped fragments to nearest code row
-    for r in rows:
-        cells = [t for _, t in sorted(r["cells"])]
-        joined = re.sub(r"\s+", " ", " ".join(cells)).strip()
+        joined = _row_joined(r)
         if CODE_ROW.match(joined) or not joined or joined.startswith("Code") or joined.startswith("Note"):
             continue
-        if re.search(r"\d+(?:\.\d+)?$", joined):
+        if re.search(r"\d+\.\d+$|\d+$", joined):
             continue  # a value-bearing row without code — leave (should not happen)
         if parsed:
-            nearest = min(parsed, key=lambda p: abs(p["y"] - r["y"]))
+            nearest = min(parsed, key=lambda p, r=r: abs(p["y"] - r["y"]))
             nearest["category"] = (nearest["category"] + " " + joined).strip()
+
+
+def _finalize_code_rows(parsed, label, n_expected, start_code):
     out = []
     for p in sorted(parsed, key=lambda p: int(p["code"][1:])):
         if p["va"] is None:
@@ -291,6 +349,20 @@ def parse_code_table(page_no, value_kind, label, n_expected, start_code=3):
     if len(out) != n_expected or codes != [f"C{i}" for i in range(start_code, start_code + n_expected)]:
         raise RuntimeError(f"{label}: rows={len(out)} codes={codes} (expect {n_expected} sequential C3..)")
     return out
+
+
+def parse_code_table(page_no, value_kind, label, n_expected, start_code=3):
+    """Rows: code | category text | (loads text) | numeric value.
+    Wrapped category fragments (no code, no value) attach to the nearest code row."""
+    page = doc[page_no - 1]
+    rows = y_rows(page_words(page), tol=5.5)
+    parsed = []  # {code, y, category, loads, value}
+    for r in rows:
+        p = _parse_code_row(r, value_kind)
+        if p:
+            parsed.append(p)
+    _attach_wrapped_fragments(rows, parsed)
+    return _finalize_code_rows(parsed, label, n_expected, start_code)
 
 t7 = parse_code_table(26, "int", "Table 7", 15)
 t8 = parse_code_table(28, "int", "Table 8", 27)
@@ -306,22 +378,32 @@ assert t10[18]["code"] == "C21" and t10[18]["va"] == 265
 df_rows = []
 for p in parse_code_table(32, "float", "Table 11", 29, start_code=1):
     df_rows.append({"code": p["code"], "category": p["category"], "df": p["va"]})
-assert len(df_rows) == 29 and df_rows[0]["df"] == 0.60 and df_rows[-1]["df"] == 0.90
+assert len(df_rows) == 29 and math.isclose(df_rows[0]["df"], 0.60) and math.isclose(df_rows[-1]["df"], 0.90)
 assert df_rows[0]["code"] == "C1" and df_rows[-1]["code"] == "C29"
 print(f"  Table 11 DF rows={len(df_rows)}")
 
 # ── Coincidence factors (Table 12, page 33) — word coords, 3 column pairs ────
+def _grid_col_positions(nums, min_count):
+    cols_raw = cluster_x([w["x"] for w in nums])
+    counts = _histogram_cols(nums, cols_raw)
+    return [c for i, c in enumerate(cols_raw) if counts.get(i, 0) >= min_count]
+
+
+def _pair_rows(pairs):
+    rows_l = []
+    for ci, y, v in pairs:
+        if rows_l and abs(rows_l[-1]["y"] - y) <= 4.5:
+            rows_l[-1]["d"][ci] = v
+        else:
+            rows_l.append({"y": y, "d": {ci: v}})
+    return rows_l
+
+
 def parse_cf(page_no):
     page = doc[page_no - 1]
     nums = [w for w in page_words(page)
             if is_num(w["t"]) and w["t"].replace(".", "").isdigit()]
-    cols_raw = cluster_x([w["x"] for w in nums])
-    counts = collections.Counter()
-    for w in nums:
-        ci = col_index(w["x"], cols_raw)
-        if ci is not None:
-            counts[ci] += 1
-    cols = [c for i, c in enumerate(cols_raw) if counts.get(i, 0) >= 4]
+    cols = _grid_col_positions(nums, 4)
     # expect 6 columns: (N, CF) x 3
     assert len(cols) == 6, f"CF table cols={len(cols)}: {cols}"
     pairs = []
@@ -331,14 +413,8 @@ def parse_cf(page_no):
             continue
         pairs.append((ci, w["y"], fnum(w["t"])))
     pairs.sort(key=lambda p: p[1])
-    rows_l = []
-    for ci, y, v in pairs:
-        if rows_l and abs(rows_l[-1]["y"] - y) <= 4.5:
-            rows_l[-1]["d"][ci] = v
-        else:
-            rows_l.append({"y": y, "d": {ci: v}})
     cf = {}
-    for r in rows_l:
+    for r in _pair_rows(pairs):
         d = r["d"]
         for g in range(3):
             n, c = d.get(2 * g), d.get(2 * g + 1)
@@ -352,7 +428,7 @@ assert abs(cf[1] - 1.0) < 1e-9 and abs(cf[2] - 0.723) < 1e-9 and abs(cf[99] - 0.
 print(f"  Table 12 CF entries={len(cf)} ✓ (1→{cf[1]}, 2→{cf[2]}, 99→{cf[99]})")
 
 # ── Facility types C1..C29 (§6.3, pages 9-12) ────────────────────────────────
-TYPE_RE = re.compile(r"^(C\d{1,2})\s*:\s*(.+)$")
+TYPE_RE = re.compile(r"^(C\d{1,2})\s*:(.+)$")
 types = []
 cur = None
 for pg in range(9, 13):
@@ -373,7 +449,7 @@ if cur:
     types.append(cur)
 assert len(types) == 29, f"types parsed={len(types)} (expect 29)"
 assert types[0]["code"] == "C1" and types[-1]["code"] == "C29"
-print(f"  Types C1..C29 parsed ✓")
+print("  Types C1..C29 parsed ✓")
 
 # ── Curated rule blocks (verbatim-derived, page-cited) ───────────────────────
 saudi_rules = [
@@ -473,7 +549,26 @@ def find_page(marker):
 
 VEC_RE = re.compile(r"^[DdYy][ZzYyNnDd0-9()]{1,6}$")
 
-def parse_16_rows(page_no, section, page_label):
+def _pad_wheelbase(cells):
+    if len(cells) == 15:
+        cells.insert(14, "")  # wheelbase cell blank in the print
+    return cells
+
+
+def _is_data_row(cells):
+    return len(cells) == 16 and VEC_RE.match(cells[4]) and is_num(cells[0]) and is_num(cells[5])
+
+
+def _tank_of(cell, page_no, cells):
+    if cell == "L":
+        return "hermetic"
+    if cell == "G":
+        return "conservator"
+    note(f"ABB p{page_no}: unknown tank glyph {cell!r} row {cells[:2]}")
+    return cell
+
+
+def parse_16_rows(page_no, section):
     """Parse a 16-column transformer table (small/medium)."""
     page = abb[page_no - 1]
     words = page_words(page)
@@ -481,46 +576,29 @@ def parse_16_rows(page_no, section, page_label):
     rows = y_rows(words)
     items = []
     for r in rows:
-        cells = [t for _, t in sorted(r["cells"])]
-        if len(cells) == 15:
-            cells.insert(14, "")  # wheelbase cell blank in the print
-        if len(cells) != 16:
+        cells = _pad_wheelbase([t for _, t in sorted(r["cells"])])
+        if not _is_data_row(cells):
             continue
-        if not (VEC_RE.match(cells[4]) and is_num(cells[0]) and is_num(cells[5])):
-            continue
-        tank = "hermetic" if cells[15] == "L" else ("conservator" if cells[15] == "G" else cells[15])
-        if cells[15] not in ("L", "G"):
-            note(f"ABB p{page_no}: unknown tank glyph {cells[15]!r} row {cells[:2]}")
         item = {
             "kva": fnum(cells[0]), "hv1": fnum(cells[1]), "hv2": fnum(cells[2]), "lv1": fnum(cells[3]),
             "vector": cells[4], "zk": fnum(cells[5]), "nllW": fnum(cells[6]), "llW": fnum(cells[7]),
             "noiseDb": fnum(cells[8]), "totalKg": fnum(cells[9]), "oilKg": fnum(cells[10]),
             "lenMm": fnum(cells[11]), "widMm": fnum(cells[12]), "heiMm": fnum(cells[13]),
-            "wheelMm": fnum(cells[14]) if cells[14] else None, "tank": tank, "page": page_no, "section": section,
+            "wheelMm": fnum(cells[14]) if cells[14] else None, "tank": _tank_of(cells[15], page_no, cells), "page": page_no, "section": section,
         }
         items.append(item)
     return items
 
-def parse_grid_tables(page_no, ncols, section, field_names, header_searches):
-    """Generic numeric-grid parser: multiple same-shape tables on one page,
-    separated by voltage/variant headers (header_searches: [(text, label)]).
-    Rows are assigned to the nearest header ABOVE them."""
-    page = abb[page_no - 1]
-    words = page_words(page)
-    nums = [w for w in words if re.match(r"^\d+(\.\d+)?$", w["t"])]
-    cols_raw = cluster_x([w["x"] for w in nums])
-    counts = collections.Counter()
-    for w in nums:
-        ci = col_index(w["x"], cols_raw)
-        if ci is not None:
-            counts[ci] += 1
-    cols = [c for i, c in enumerate(cols_raw) if counts.get(i, 0) >= 6]
-    assert len(cols) == ncols, f"p{page_no}: cols={len(cols)} ({cols})"
+def _header_labels(page, header_searches):
     headers = []
     for text, label in header_searches:
         for rect in page.search_for(text):
             headers.append((rect.y1, label))
-    headers = sorted(set(headers))
+    return sorted(set(headers))
+
+
+def _grid_rows(nums, cols):
+    """Cluster numeric words into y-rows of column values."""
     rows_l = []
     for w in sorted(nums, key=lambda w: w["y"]):
         ci = col_index(w["x"], cols)
@@ -530,16 +608,34 @@ def parse_grid_tables(page_no, ncols, section, field_names, header_searches):
             rows_l[-1]["d"][ci] = fnum(w["t"])
         else:
             rows_l.append({"y": w["y"], "d": {ci: fnum(w["t"])}})
+    return rows_l
+
+
+def _label_above(headers, y):
+    lab = None
+    for hy, hlabel in headers:
+        if y > hy - 5:
+            lab = hlabel
+    return lab
+
+
+def parse_grid_tables(page_no, ncols, section, field_names, header_searches):
+    """Generic numeric-grid parser: multiple same-shape tables on one page,
+    separated by voltage/variant headers (header_searches: [(text, label)]).
+    Rows are assigned to the nearest header ABOVE them."""
+    page = abb[page_no - 1]
+    words = page_words(page)
+    nums = [w for w in words if re.match(r"^\d+(\.\d+)?$", w["t"])]
+    cols = _grid_col_positions(nums, 6)
+    assert len(cols) == ncols, f"p{page_no}: cols={len(cols)} ({cols})"
+    headers = _header_labels(page, header_searches)
     items = []
-    for r in rows_l:
+    for r in _grid_rows(nums, cols):
         if len(r["d"]) != ncols:
             if len(r["d"]) >= 2:
                 note(f"ABB p{page_no}: partial row {r['d']}")
             continue
-        lab = None
-        for hy, hlabel in headers:
-            if r["y"] > hy - 5:
-                lab = hlabel
+        lab = _label_above(headers, r["y"])
         if lab is None:
             note(f"ABB p{page_no}: row {r['d']} before any header — skipped")
             continue
@@ -573,19 +669,19 @@ p_med = find_page("Oil Type/Medium Distribution Transformers")
 p_large = find_page("Typical datas for 20/10 kV transformer")
 print(f"  pages: small={p_small} medium={p_med} large={p_large}")
 
-small = parse_16_rows(p_small, "small", "Small Distribution Transformers (≤250 kVA)")
-med = parse_16_rows(p_med, "medium", "Medium Distribution Transformers (>250 kVA, ≤2000 kVA)")
+small = parse_16_rows(p_small, "small")
+med = parse_16_rows(p_med, "medium")
 large = parse_large_rows(p_large)
 LOSS_FIELDS = ["kva", "ll120W", "ll75W", "nllW", "zk", "soundDb"]
 DIM_FIELDS = ["kva", "aMm", "bMm", "hMm", "b1Mm", "b2Mm", "eMm", "diaMm", "gMm", "weightKg"]
 losses = (
-    parse_grid_tables(30, 6, "vacuum-cast-coil", LOSS_FIELDS, [("12 kV", "VCC AL/AL losses 12 kV (AC 28 kV / LI 75 kV)")])
-    + parse_grid_tables(32, 6, "vacuum-cast-coil", LOSS_FIELDS, [("24 kV", "VCC AL/AL losses 24 kV (AC 50 kV / LI 125 kV)"), ("36 kV", "VCC AL/AL losses 36 kV")])
-    + parse_grid_tables(38, 6, "resibloc", LOSS_FIELDS, [("12 kV", "RESIBLOC losses 12 kV"), ("24 kV", "RESIBLOC losses 24 kV")])
-    + parse_grid_tables(39, 6, "resibloc", LOSS_FIELDS, [("12 kV", "RESIBLOC losses 12 kV (variant, p39)"), ("24 kV", "RESIBLOC losses 24 kV (variant, p39)")])
+    parse_grid_tables(30, 6, "vacuum-cast-coil", LOSS_FIELDS, [(KV_12, "VCC AL/AL losses 12 kV (AC 28 kV / LI 75 kV)")])
+    + parse_grid_tables(32, 6, "vacuum-cast-coil", LOSS_FIELDS, [(KV_24, "VCC AL/AL losses 24 kV (AC 50 kV / LI 125 kV)"), ("36 kV", "VCC AL/AL losses 36 kV")])
+    + parse_grid_tables(38, 6, "resibloc", LOSS_FIELDS, [(KV_12, "RESIBLOC losses 12 kV"), (KV_24, "RESIBLOC losses 24 kV")])
+    + parse_grid_tables(39, 6, "resibloc", LOSS_FIELDS, [(KV_12, "RESIBLOC losses 12 kV (variant, p39)"), (KV_24, "RESIBLOC losses 24 kV (variant, p39)")])
 )
 dims = (
-    parse_grid_tables(34, 10, "vacuum-cast-coil", DIM_FIELDS, [("12 kV", "VCC AL/AL IP00 dimensions 12 kV"), ("24 kV", "VCC AL/AL IP00 dimensions 24 kV")])
+    parse_grid_tables(34, 10, "vacuum-cast-coil", DIM_FIELDS, [(KV_12, "VCC AL/AL IP00 dimensions 12 kV"), (KV_24, "VCC AL/AL IP00 dimensions 24 kV")])
     + parse_grid_tables(35, 10, "vacuum-cast-coil", DIM_FIELDS, [("36 kV", "VCC AL/AL IP00 dimensions 36 kV")])
 )
 print(f"  items: small={len(small)} medium={len(med)} large={len(large)} vcc/resibloc losses={len(losses)} ip00dims={len(dims)}")
@@ -593,7 +689,7 @@ assert len(small) >= 60 and len(med) >= 33, f"row counts: small={len(small)} med
 # anchors verified against the catalogue render
 _a = next(x for x in losses if x["page"] == 30 and x["kva"] == 50)
 assert _a["ll120W"] == 1400 and _a["nllW"] == 350 and _a["zk"] == 4 and _a["soundDb"] == 58
-_b = next(x for x in dims if x["page"] == 34 and x["table"].startswith("VCC") and "12 kV" in x["table"] and x["kva"] == 50)
+_b = next(x for x in dims if x["page"] == 34 and x["table"].startswith("VCC") and KV_12 in x["table"] and x["kva"] == 50)
 assert _b["aMm"] == 1020 and _b["weightKg"] == 520
 _c = next(x for x in losses if x["section"] == "resibloc" and x["page"] == 38 and x["kva"] == 100)
 assert _c["ll120W"] == 2000 and _c["nllW"] == 440 and _c["soundDb"] == 59
@@ -697,13 +793,8 @@ def ref_score(t):
 
 FOOTER_MARKS = ("Version 1", "الاسعار", "All Prices", "جميع الاسعار")
 
-def parse_brk_page(pg):
-    """Price-anchored row parser. Each price-like token anchors one item row.
-    Reference: same-line (±5px) best-scoring token; split references (ID cell
-    wrapped over two lines, e.g. WACFAAANNNNNNNNNNC + EETNNN) are concatenated
-    from x-aligned uppercase fragments above/below. Description = same-line
-    leftover tokens. The small int ≤110 on ACB/MCCB rows is the Icu."""
-    ws = page_words(brk[pg - 1])
+def _price_rows(ws):
+    """Group price-like tokens into y-rows (±5px)."""
     pw = [w for w in ws if is_price_tok(w["t"])]
     pw.sort(key=lambda w: w["y"])
     rows = []
@@ -712,95 +803,153 @@ def parse_brk_page(pg):
             rows[-1]["ps"].append(w)
         else:
             rows.append({"y": w["y"], "ps": [w]})
+    return rows
+
+
+def _same_line_tokens(ws, py, exclude_ids):
+    return [w for w in ws if abs(w["y"] - py) <= 5 and id(w) not in exclude_ids]
+
+
+def _join_single_fragment(ws, py, ref_w, ref, pg):
+    """Join one x-aligned uppercase fragment above/below the reference word."""
+    frags = [w for w in ws
+             if 5 < abs(w["y"] - py) <= 14 and re.match(r"^[A-Z]{1,8}$", w["t"])
+             and ref_score(w["t"]) == 0
+             and abs(w["x"] - ref_w["x"]) <= 50]
+    if len(frags) != 1:
+        return ref
+    joined = ref + frags[0]["t"] if frags[0]["y"] > py else frags[0]["t"] + ref
+    note(f"BRK p{pg}: fragment joined → {joined}")
+    return joined
+
+
+def _band_split_reference(pg, py, price_word, ws):
+    """Split-cell references (ID wrapped over two lines, price midway):
+    search ±14px band for x-aligned reference fragments. Returns ref or None."""
+    wide = [w for w in ws
+            if 5 < abs(w["y"] - py) <= 14 and ref_score(w["t"]) > 0
+            and abs(w["x"] - price_word["x"]) <= 130]
+    if len(wide) == 1:
+        return _join_single_fragment(ws, py, wide[0], wide[0]["t"], pg)
+    if len(wide) == 2 and abs(wide[0]["y"] - wide[1]["y"]) <= 14 and abs(wide[0]["x"] - wide[1]["x"]) <= 50:
+        a, b = sorted(wide, key=lambda w: w["y"])
+        ref = a["t"] + b["t"]
+        note(f"BRK p{pg}: split reference joined → {ref}")
+        return ref
+    if wide:
+        note(f"BRK p{pg}: ambiguous split ref {[(w['t'], round(w['y']-py,1)) for w in wide]}")
+    return None
+
+
+def _join_id_fragment(ws, py, ref_w, ref, pg):
+    """best==2 (all-uppercase) → possible split-cell ID: join the fragment."""
+    frags = [w for w in ws
+             if 5 < abs(w["y"] - py) <= 14 and re.match(r"^[A-Z0-9]{4,}$", w["t"])
+             and not is_price_tok(w["t"]) and ref_score(w["t"]) > 0
+             and abs(w["x"] - ref_w["x"]) <= 50]
+    if len(frags) != 1:
+        return ref
+    joined = ref + frags[0]["t"] if frags[0]["y"] > py else frags[0]["t"] + ref
+    note(f"BRK p{pg}: split reference joined → {joined}")
+    return joined
+
+
+def _ref_from_candidates(ws, py, cands, pg):
+    """Best-scoring same-line candidate; uppercase IDs may join a fragment."""
+    best = max(c[1] for c in cands)
+    top = [c for c in cands if c[1] == best]
+    # ID column sits immediately left of the price column → max x wins ties
+    top.sort(key=lambda c: -c[0]["x"])
+    ref_w = top[0][0]
+    ref = ref_w["t"]
+    if best == 2:
+        ref = _join_id_fragment(ws, py, ref_w, ref, pg)
+    return ref
+
+
+def _promote_accessory_ref(pg, ps):
+    """Accessory rows: plain 4-6 digit reference + comma/plain price on the
+    same line — promote the leftmost non-price numeric to ref."""
+    for w in ps[:-1]:
+        if re.match(r"^\d{4,6}$", w["t"]) and w["t"] not in YEAR_TOK:
+            note(f"BRK p{pg}: numeric accessory reference promoted → {w['t']}")
+            return w["t"]
+    return None
+
+
+def _aux_icu(ws, zone_a):
+    """The small int ≤110 on ACB/MCCB rows is the Icu."""
+    others = [w for w in zone_a if ref_score(w["t"]) == 0]
+    for w in sorted(others, key=lambda w: w["x"]):
+        if re.match(r"^\d{1,3}$", w["t"]) and 16 <= fnum(w["t"]) <= 110:
+            return fnum(w["t"])
+    return None
+
+
+def _desc_tokens(ws, py, price_ids, zone_a, aux):
+    """Descriptions wrap over 2-3 lines around the price row — collect the
+    ±14px band (neighbour rows sit ~29px apart, so no bleeding)."""
+    wide_zone = [w for w in ws
+                 if abs(w["y"] - py) <= 14 and id(w) not in price_ids
+                 and ref_score(w["t"]) == 0
+                 and not (re.match(r"^\d{1,3}$", w["t"]) and 16 <= fnum(w["t"]) <= 110 and w in [o for o in zone_a if ref_score(o["t"]) == 0])
+                 and not re.match(r"^[A-Z]{8,}$", w["t"])]
+    return [w["t"] for w in sorted(wide_zone, key=lambda w: (w["y"], w["x"]))
+            if w["t"] != (str(int(aux)) if aux is not None else None)]
+
+
+def _parse_brk_row(pg, ws, r):
+    """Parse one price-anchored row into an item, or None when unreferenced."""
+    ps = sorted(r["ps"], key=lambda w: w["x"])
+    price_word = ps[-1]
+    price = fnum(price_word["t"])
+    if len(ps) > 1:
+        note(f"BRK p{pg}: multiple price-like tokens {ps[0]['t']} / {price_word['t']} — kept rightmost")
+    py = r["y"]
+    price_ids = {id(w) for w in r["ps"]}
+    zone_a = _same_line_tokens(ws, py, price_ids)
+    cands = [(w, ref_score(w["t"])) for w in zone_a if ref_score(w["t"]) > 0]
+    if cands and max(c[1] for c in cands) <= 1:
+        # ZoneA holds only a weak (numeric) candidate — the real reference
+        # may be a split ID wrapped above/below; prefer the band search
+        cands = []
+    if not cands:
+        ref = _band_split_reference(pg, py, price_word, ws)
+    else:
+        ref = _ref_from_candidates(ws, py, cands, pg)
+    if ref is None and len(ps) > 1:
+        ref = _promote_accessory_ref(pg, ps)
+    if ref is None:
+        note(f"BRK p{pg}: price {price} with no reference — skipped")
+        return None
+    if price < 100:
+        note(f"BRK p{pg}: suspicious price {price} for {ref}")
+    aux = _aux_icu(ws, zone_a)
+    desc_toks = _desc_tokens(ws, py, price_ids, zone_a, aux)
+    return {"ref": ref, "price": price, "auxA": aux, "page": pg,
+            "descInline": re.sub(r"\s+", " ", " ".join(desc_toks)).strip()}
+
+
+def parse_brk_page(pg):
+    """Price-anchored row parser. Each price-like token anchors one item row.
+    Reference: same-line (±5px) best-scoring token; split references (ID cell
+    wrapped over two lines, e.g. WACFAAANNNNNNNNNNC + EETNNN) are concatenated
+    from x-aligned uppercase fragments above/below. Description = same-line
+    leftover tokens. The small int ≤110 on ACB/MCCB rows is the Icu."""
+    ws = page_words(brk[pg - 1])
     items = []
-    for r in rows:
-        ps = sorted(r["ps"], key=lambda w: w["x"])
-        price_word = ps[-1]
-        price = fnum(price_word["t"])
-        if len(ps) > 1:
-            note(f"BRK p{pg}: multiple price-like tokens {ps[0]['t']} / {price_word['t']} — kept rightmost")
-        py = r["y"]
-        price_ids = {id(w) for w in r["ps"]}
-        zoneA = [w for w in ws if abs(w["y"] - py) <= 5 and id(w) not in price_ids]
-        cands = [(w, ref_score(w["t"])) for w in zoneA if ref_score(w["t"]) > 0]
-        ref = None
-        if cands and max(c[1] for c in cands) <= 1:
-            # ZoneA holds only a weak (numeric) candidate — the real reference
-            # may be a split ID wrapped above/below; prefer the band search
-            cands = []
-        if not cands:
-            # split-cell references (ID wrapped over two lines, price midway):
-            # search ±14px band for x-aligned reference fragments
-            wide = [w for w in ws
-                    if 5 < abs(w["y"] - py) <= 14 and ref_score(w["t"]) > 0
-                    and abs(w["x"] - price_word["x"]) <= 130]
-            if len(wide) == 1:
-                ref_w = wide[0]
-                ref = ref_w["t"]
-                frags = [w for w in ws
-                         if 5 < abs(w["y"] - py) <= 14 and re.match(r"^[A-Z]{1,8}$", w["t"])
-                         and ref_score(w["t"]) == 0
-                         and abs(w["x"] - ref_w["x"]) <= 50]
-                if len(frags) == 1:
-                    ref = ref + frags[0]["t"] if frags[0]["y"] > py else frags[0]["t"] + ref
-                    note(f"BRK p{pg}: fragment joined → {ref}")
-            elif len(wide) == 2 and abs(wide[0]["y"] - wide[1]["y"]) <= 14 and abs(wide[0]["x"] - wide[1]["x"]) <= 50:
-                a, b = sorted(wide, key=lambda w: w["y"])
-                ref = a["t"] + b["t"]
-                ref_w = b
-                note(f"BRK p{pg}: split reference joined → {ref}")
-            else:
-                if wide:
-                    note(f"BRK p{pg}: ambiguous split ref {[(w['t'], round(w['y']-py,1)) for w in wide]}")
-        if cands:
-            best = max(c[1] for c in cands)
-            top = [c for c in cands if c[1] == best]
-            # ID column sits immediately left of the price column → max x wins ties
-            top.sort(key=lambda c: -c[0]["x"])
-            ref_w = top[0][0]
-            ref = ref_w["t"]
-            if best == 2:  # all-uppercase letters → possible split-cell ID
-                frags = [w for w in ws
-                         if 5 < abs(w["y"] - py) <= 14 and re.match(r"^[A-Z0-9]{4,}$", w["t"])
-                         and not is_price_tok(w["t"]) and ref_score(w["t"]) > 0
-                         and abs(w["x"] - ref_w["x"]) <= 50]
-                if len(frags) == 1:
-                    frag = frags[0]
-                    ref = ref + frag["t"] if frag["y"] > py else frag["t"] + ref
-                    note(f"BRK p{pg}: split reference joined → {ref}")
-        if ref is None and len(ps) > 1:
-            # accessory rows: plain 4-6 digit reference + comma/plain price on
-            # the same line — promote the leftmost non-price numeric to ref
-            for w in ps[:-1]:
-                if re.match(r"^\d{4,6}$", w["t"]) and w["t"] not in YEAR_TOK:
-                    ref = w["t"]
-                    note(f"BRK p{pg}: numeric accessory reference promoted → {ref}")
-                    break
-        if ref is None:
-            note(f"BRK p{pg}: price {price} with no reference — skipped")
-            continue
-        if price < 100:
-            note(f"BRK p{pg}: suspicious price {price} for {ref}")
-        others = [w for w in zoneA if ref_score(w["t"]) == 0]
-        aux = None
-        for w in sorted(others, key=lambda w: w["x"]):
-            if re.match(r"^\d{1,3}$", w["t"]) and 16 <= fnum(w["t"]) <= 110:
-                aux = fnum(w["t"])
-                break
-        # descriptions wrap over 2-3 lines around the price row — collect the
-        # ±14px band (neighbour rows sit ~29px apart, so no bleeding)
-        wide_zone = [w for w in ws
-                     if abs(w["y"] - py) <= 14 and id(w) not in price_ids
-                     and ref_score(w["t"]) == 0
-                     and not (re.match(r"^\d{1,3}$", w["t"]) and 16 <= fnum(w["t"]) <= 110 and w in [o for o in zoneA if ref_score(o["t"]) == 0])
-                     and not re.match(r"^[A-Z]{8,}$", w["t"])]
-        desc_toks = [w["t"] for w in sorted(wide_zone, key=lambda w: (w["y"], w["x"]))
-                     if w["t"] != (str(int(aux)) if aux is not None else None)]
-        items.append({"ref": ref, "price": price, "auxA": aux, "page": pg,
-                      "descInline": re.sub(r"\s+", " ", " ".join(desc_toks)).strip()})
+    for r in _price_rows(ws):
+        it = _parse_brk_row(pg, ws, r)
+        if it:
+            items.append(it)
     return items
 
-HEAD_RE = re.compile(r"(Breaker|Breakers|Switch|GoPact|Resi9|Acti9|Easy9|iC60|iPRF?|iC65|Masterpact|Easypact|MVS|ENW ?[12]|NW|NT|MTZ|accessories|Accessory|Interlocking|Chassis|Trip unit|Contactor|Relay|Starter|Meter|Capacitor|Harmony|XB[0-9]|TM3|ATV|Altivar|TeSys|LC1|LR2|GV2|DM1|DM3|Canalis|Vario|Pushbutton|Indicator|Pilot light|Modul|Multi9|NSX|ComPact|Vigi|SPD|Surge|RCCB|RCBO|MCB|Changeover|Panorama)", re.I)
+HEAD_RE_PARTS = [
+    re.compile(r"(Breaker|Breakers|Switch|GoPact|Resi9|Acti9|Easy9|iC60|iPRF?|iC65|Masterpact|Easypact|MVS|ENW ?[12]|NW|NT|MTZ)", re.I),
+    re.compile(r"(accessories|Accessory|Interlocking|Chassis|Trip unit|Contactor|Relay|Starter|Meter|Capacitor|Harmony|XB\d|TM3|ATV|Altivar)", re.I),
+    re.compile(r"(TeSys|LC1|LR2|GV2|DM1|DM3|Canalis|Vario|Pushbutton|Indicator|Pilot light|Modul|Multi9|NSX|ComPact|Vigi)", re.I),
+    re.compile(r"(SPD|Surge|RCCB|RCBO|MCB|Changeover|Panorama)", re.I),
+]
 
 def brk_headings(pg):
     out = []
@@ -813,7 +962,7 @@ def brk_headings(pg):
             continue
         if len(j) > 120:
             continue
-        if HEAD_RE.search(j):
+        if any(p.search(j) for p in HEAD_RE_PARTS):
             out.append((r["y"], j))
     return out
 
@@ -841,7 +990,7 @@ for pg in range(1, len(brk) + 1):
         it["poles"] = int(m.group(1)) if m else None
         m = re.search(r"(\d{2,3})\s*(?:kA|KA)\b", blob)
         it["icuFromDesc"] = int(m.group(1)) if m else None
-        m = re.search(r"([\d.]+)\s*kW", blob, re.I)
+        m = re.search(r"(?<![\d.])([\d.]+)\s*kW", blob, re.I)
         it["kw"] = float(m.group(1)) if m else None
         m = re.search(r"(\d{1,3})\s*mA", blob)
         it["ma"] = int(m.group(1)) if m else None
@@ -894,31 +1043,32 @@ AR_ORD = {"الأول": 1, "الثانى": 2, "الثاني": 2, "الثالث":
 def nfkc(s):
     return unicodedata.normalize("NFKC", s)
 
+def _arabic_ordinal(word):
+    for k, v in AR_ORD.items():
+        if k in word:
+            return v
+    return None
+
+
+def _arabic_label(head, keyword, max_len):
+    """Value after `keyword` (or the word before it, for scrambled headers)."""
+    m = re.search(keyword + r"\s+([^\n]{0," + str(max_len) + "})", head)
+    if not m:
+        m = re.search(r"([^\s]{1," + str(max_len) + r"})\s*" + keyword, head)
+    if not m:
+        return None
+    return m.group(1).strip()
+
+
 def detect_arabic_part(text):
     """Detect الباب N + الفصل M from a page's running header. Handles both
     word orders (الباب السابع / السابع الباب) and scrambled PDF text."""
     head = nfkc(text[:500])
-    part = chap = None
-    m = re.search(r"الباب\s+([^\n]{0,22})", head)
-    if not m:
-        m = re.search(r"([^\n\s]{1,22})\s*الباب", head)
-    if m:
-        w = m.group(1).strip()
-        for k, v in AR_ORD.items():
-            if k in w:
-                part = v
-                break
-    if part is None:
-        m = re.search(r"الفصل\s+([^\n]{0,26})", head)
-        if not m:
-            m = re.search(r"([^\n\s]{1,26})\s*الفصل", head)
-        if m:
-            w = m.group(1).strip()
-            for k, v in AR_ORD.items():
-                if k in w:
-                    chap = v
-                    break
-    return part, chap
+    part = _arabic_ordinal(_arabic_label(head, "الباب", 22) or "")
+    if part is not None:
+        return part, None
+    chap = _arabic_ordinal(_arabic_label(head, "الفصل", 26) or "")
+    return None, chap
 
 def detect_elsewedy_table(text):
     m = re.search(r"Table\s+(\d{1,2})", text[:1200])

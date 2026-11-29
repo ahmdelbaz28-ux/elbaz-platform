@@ -19,6 +19,8 @@ OUT = "/home/z/my-project/download/growth_smoke"
 subprocess.run(["mkdir", "-p", OUT], check=True)
 
 fails = []
+LANG_INIT_AR = "try{localStorage.setItem('language','ar');}catch(e){}"
+FAKE_ROW_DATE = "2026-10-01T00:00:00.000Z"
 def check(name, cond, detail=""):
     print(f"{'PASS' if cond else 'FAIL'} {name}" + (f" — {detail}" if detail else ""), flush=True)
     if not cond:
@@ -35,8 +37,8 @@ COURSE = {
     "isPremium": True, "price": "1999.00", "originalPrice": "3499.00",
     "durationHours": 13, "rating": "4.9", "reviewCount": 42, "studentCount": 234,
     "instructorName": "Eng Ahmed Elbaz", "isPublished": True, "isFeatured": True,
-    "createdAt": "2026-10-01T00:00:00.000Z", "updatedAt": "2026-10-01T00:00:00.000Z",
-    "category": {"id": 1, "slug": "etap", "nameEn": "ETAP Software", "nameAr": "برنامج ETAP", "icon": "Monitor", "sortOrder": 1, "createdAt": "2026-10-01T00:00:00.000Z"},
+    "createdAt": FAKE_ROW_DATE, "updatedAt": FAKE_ROW_DATE,
+    "category": {"id": 1, "slug": "etap", "nameEn": "ETAP Software", "nameAr": "برنامج ETAP", "icon": "Monitor", "sortOrder": 1, "createdAt": FAKE_ROW_DATE},
     "lessons": [
         {"id": 101, "courseId": 5, "titleEn": "Lesson 1 — first", "titleAr": "الدرس الأول", "descriptionEn": None, "descriptionAr": None, "durationMinutes": 45, "sortOrder": 1, "isFree": True},
         {"id": 102, "courseId": 5, "titleEn": "Lesson 2 — second", "titleAr": "الدرس التاني", "descriptionEn": None, "descriptionAr": None, "durationMinutes": 60, "sortOrder": 2, "isFree": False},
@@ -54,7 +56,7 @@ REFERRAL = {
 }
 
 TESTIMONIALS = [
-    {"id": 1, "name": "محمود السيد", "title": "مهندس حماية", "company": "شركة الكهرباء", "content": "رأي حقيقي مفيد جداً للمنصة.", "rating": 5, "certificateNumber": "ELB-2026-0042", "isPublished": True, "createdAt": "2026-10-01T00:00:00.000Z"},
+    {"id": 1, "name": "محمود السيد", "title": "مهندس حماية", "company": "شركة الكهرباء", "content": "رأي حقيقي مفيد جداً للمنصة.", "rating": 5, "certificateNumber": "ELB-2026-0042", "isPublished": True, "createdAt": FAKE_ROW_DATE},
     {"id": 2, "name": "منى عبد الرحمن", "title": "مهندسة تصميم", "company": "استشاري", "content": "شرح ممتاز بدون كلام زيادة.", "rating": 4, "certificateNumber": None, "isPublished": True, "createdAt": "2026-10-02T00:00:00.000Z"},
 ]
 
@@ -63,62 +65,51 @@ def env_of(json_val):
 
 def setup_routes(pg, authed):
     ME = env_of(USER if authed else None)
+    # (url substring → mocked payload), FIRST match wins — mirrors the tRPC
+    # procs the SPA pages touch, in the original handler's check order.
+    routes = [
+        ("auth.me", ME),
+        ("googleClientId", env_of({"clientId": "test.apps.googleusercontent.com"})),
+        ("course.bySlug", env_of(COURSE)),
+        ("course.previewVideo", env_of(VIDEO_OK)),
+        ("course.lessonVideo", env_of(VIDEO_OK)),
+        ("course.checkEnrollment", env_of({"enrolled": False, "isCompleted": False})),
+        ("course.testimonials", env_of(TESTIMONIALS)),
+        ("referral.myReferral", env_of(REFERRAL)),
+        ("notes.list", env_of({"items": [], "total": 0})),
+        ("course.enrollments", env_of([])),
+        ("certificate.myCertificates", env_of([])),
+        ("course.myWatchTime", env_of({"totalSeconds": 0, "byCourse": []})),
+        ("wishlist.list", env_of({"items": []})),
+        ("journey.timeline", env_of({"stats": {"totalCourses": 0, "completedCourses": 0, "totalCertificates": 0, "totalLessonsCompleted": 0, "totalSpent": 0}, "timeline": []})),
+        ("payment.history", env_of([])),
+        ("review.myReview", env_of(None)),
+        ("course.getSavedPosition", env_of({"lastPosition": 0, "watchedSeconds": 0, "isCompleted": False})),
+    ]
+    routes_tail = [
+        ("settings.getSection", env_of({})),
+        ("payment.isConfigured", env_of({"configured": False})),
+        ("payment.manualDetails", env_of({"enabled": False})),
+        ("course.stats", env_of({"totalCourses": 1, "totalStudents": 234, "totalLessons": 2, "avgRating": "4.9", "satisfactionRate": 98})),
+        ("course.categories", env_of([])),
+        ("review.listByCourse", env_of({"items": [], "total": 0})),
+        ("notifications.list", env_of({"notifications": [], "unread": 0})),
+    ]
+
     def handler(route, request=None):
         url = route.request.url
-        def fulfill(val):
-            route.fulfill(status=200, content_type="application/json", body=json.dumps(val))
-        if "auth.me" in url:
-            fulfill(ME); return
-        if "auth.googleClientId" in url or "googleClientId" in url:
-            fulfill(env_of({"clientId": "test.apps.googleusercontent.com"})); return
-        if "course.bySlug" in url:
-            fulfill(env_of(COURSE)); return
-        if "course.previewVideo" in url:
-            fulfill(env_of(VIDEO_OK)); return
-        if "course.lessonVideo" in url:
-            fulfill(env_of(VIDEO_OK)); return
-        if "course.checkEnrollment" in url:
-            fulfill(env_of({"enrolled": False, "isCompleted": False})); return
-        if "course.testimonials" in url:
-            fulfill(env_of(TESTIMONIALS)); return
-        if "referral.myReferral" in url:
-            fulfill(env_of(REFERRAL)); return
-        if "notes.list" in url:
-            fulfill(env_of({"items": [], "total": 0})); return
-        if "course.enrollments" in url:
-            fulfill(env_of([])); return
-        if "certificate.myCertificates" in url:
-            fulfill(env_of([])); return
-        if "course.myWatchTime" in url:
-            fulfill(env_of({"totalSeconds": 0, "byCourse": []})); return
-        if "wishlist.list" in url:
-            fulfill(env_of({"items": []})); return
-        if "journey.timeline" in url:
-            fulfill(env_of({"stats": {"totalCourses": 0, "completedCourses": 0, "totalCertificates": 0, "totalLessonsCompleted": 0, "totalSpent": 0}, "timeline": []})); return
-        if "payment.history" in url:
-            fulfill(env_of([])); return
-        if "review.myReview" in url:
-            fulfill(env_of(None)); return
-        if "course.getSavedPosition" in url:
-            fulfill(env_of({"lastPosition": 0, "watchedSeconds": 0, "isCompleted": False})); return
+        for needle, payload in routes:
+            if needle in url:
+                return route.fulfill(status=200, content_type="application/json", body=json.dumps(payload))
         if "settings.getSection" in url and "subscribeGate" in url:
-            fulfill(env_of({"enabled": "false"})); return
-        if "settings.getSection" in url:
-            fulfill(env_of({})); return
-        if "payment.isConfigured" in url:
-            fulfill(env_of({"configured": False})); return
-        if "payment.manualDetails" in url:
-            fulfill(env_of({"enabled": False})); return
-        if "course.stats" in url:
-            fulfill(env_of({"totalCourses": 1, "totalStudents": 234, "totalLessons": 2, "avgRating": "4.9", "satisfactionRate": 98})); return
-        if "course.categories" in url:
-            fulfill(env_of([])); return
-        if "review.listByCourse" in url:
-            fulfill(env_of({"items": [], "total": 0})); return
-        if "notifications.list" in url:
-            fulfill(env_of({"notifications": [], "unread": 0})); return
+            return route.fulfill(status=200, content_type="application/json",
+                                 body=json.dumps(env_of({"enabled": "false"})))
+        for needle, payload in routes_tail:
+            if needle in url:
+                return route.fulfill(status=200, content_type="application/json", body=json.dumps(payload))
         # everything else passes through (SPA static, health, etc.)
-        route.continue_()
+        return route.continue_()
+
     pg.route("**/api/trpc/**", handler)
 
 def accept_cookies(pg):
@@ -161,7 +152,7 @@ def boot_server():
     return server, log_path
 
 def main():
-    server, log_path = boot_server()
+    server, _ = boot_server()
     try:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
@@ -169,7 +160,7 @@ def main():
 
             # ---------- G1: guest course detail ----------
             ctx = browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block")
-            ctx.add_init_script("try{localStorage.setItem('language','ar');}catch(e){}")
+            ctx.add_init_script(LANG_INIT_AR)
             pg = ctx.new_page()
             setup_routes(pg, authed=False)
             open_page(pg, "/courses/etap-complete-course")
@@ -185,7 +176,7 @@ def main():
 
             # ---------- G2 + G6: authed course detail (desktop) ----------
             ctx = browser.new_context(viewport={"width": 1280, "height": 900}, service_workers="block")
-            ctx.add_init_script("try{localStorage.setItem('language','ar');}catch(e){}")
+            ctx.add_init_script(LANG_INIT_AR)
             ctx.add_cookies([{"name": "elbaz_auth_flag", "value": "1", "url": BASE}])
             pg = ctx.new_page()
             setup_routes(pg, authed=True)
@@ -206,7 +197,7 @@ def main():
 
             # ---------- G3: register with ref ----------
             ctx = browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block")
-            ctx.add_init_script("try{localStorage.setItem('language','ar');}catch(e){}")
+            ctx.add_init_script(LANG_INIT_AR)
             pg = ctx.new_page()
             setup_routes(pg, authed=False)
             open_page(pg, "/register?ref=SMOKE-AB42")
@@ -218,7 +209,7 @@ def main():
 
             # ---------- G4: profile referral card ----------
             ctx = browser.new_context(viewport={"width": 1280, "height": 900}, service_workers="block")
-            ctx.add_init_script("try{localStorage.setItem('language','ar');}catch(e){}")
+            ctx.add_init_script(LANG_INIT_AR)
             ctx.add_cookies([{"name": "elbaz_auth_flag", "value": "1", "url": BASE}])
             pg = ctx.new_page()
             setup_routes(pg, authed=True)
@@ -235,7 +226,7 @@ def main():
 
             # ---------- G5: home verified testimonial badge ----------
             ctx = browser.new_context(viewport={"width": 1280, "height": 900}, service_workers="block")
-            ctx.add_init_script("try{localStorage.setItem('language','ar');}catch(e){}")
+            ctx.add_init_script(LANG_INIT_AR)
             pg = ctx.new_page()
             setup_routes(pg, authed=False)
             open_page(pg, "/")

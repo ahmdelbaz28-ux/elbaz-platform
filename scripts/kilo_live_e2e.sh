@@ -34,7 +34,7 @@ for i in $(seq 1 60); do
   sleep 2
   if curl -sf http://127.0.0.1:3999/api/health >/dev/null 2>&1; then echo "server UP (attempt $i)"; up=1; break; fi
 done
-[ "$up" = 1 ] || { echo "server failed — tail:"; tail -20 /tmp/boot_kilo.log; exit 1; }
+[[ "$up" = 1 ]] || { echo "server failed — tail:"; tail -20 /tmp/boot_kilo.log; exit 1; }
 
 echo "== seed groq safety net (mock, priority 30) =="
 DATABASE_URL="$MYSQL_URL" node scripts/seed_kilo_live.mjs

@@ -10,5 +10,18 @@ const body = (await res.json()) as { reply?: string };
 const reply = body.reply ?? "";
 const idx = reply.search(/السويدي|Elsewedy/i);
 console.log("match at:", idx);
-console.log("context:", idx >= 0 ? reply.slice(Math.max(0, idx - 120), idx + 160).replace(/\n/g, " ") : "—");
-console.log("mandatory citation line present:", /\[[^\]]+DPS/i.test(reply));
+// Citation check (S8786): "[" … DPS with no "]" in between, done with index
+// arithmetic instead of a nested-quantifier regex (linear, same language —
+// including the ≥1-char gap the original [^\]]+ required).
+const hasDpsCitation = (s: string): boolean => {
+  let open = s.indexOf("[");
+  while (open >= 0) {
+    const close = s.indexOf("]", open);
+    const dpsAt = s.slice(open + 1, close < 0 ? s.length : close).search(/dps/i);
+    if (dpsAt > 0) return true;
+    open = s.indexOf("[", open + 1);
+  }
+  return false;
+};
+console.log("context:", idx >= 0 ? reply.slice(Math.max(0, idx - 120), idx + 160).replaceAll("\n", " ") : "—");
+console.log("mandatory citation line present:", hasDpsCitation(reply));

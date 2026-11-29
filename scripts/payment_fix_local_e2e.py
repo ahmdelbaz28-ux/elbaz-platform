@@ -17,6 +17,7 @@ from playwright.sync_api import sync_playwright
 
 BASE = "http://127.0.0.1:3999"
 COURSE_PATH = "/courses/etap-complete-course"
+JSON_CT = "application/json"
 OUT = "/home/z/my-project/work/elbaz-platform/scripts/shots_pay"
 subprocess.run(["mkdir", "-p", OUT], check=True)
 
@@ -77,15 +78,15 @@ def setup_routes(pg, create_body, create_status=200):
             packed = envelope_for_get(path)
             if packed:
                 st, body = packed
-                route.fulfill(status=st, content_type="application/json", body=json.dumps(body))
+                route.fulfill(status=st, content_type=JSON_CT, body=json.dumps(body))
                 return
             return route.continue_()  # others → local sandbox server
         if method == "POST" and path == "payment.create":
-            route.fulfill(status=create_status, content_type="application/json",
+            route.fulfill(status=create_status, content_type=JSON_CT,
                           body=json.dumps(create_body))
             return
         if method == "POST" and path == "auth.login":
-            route.fulfill(status=200, content_type="application/json", body=json.dumps(LOGIN_OK))
+            route.fulfill(status=200, content_type=JSON_CT, body=json.dumps(LOGIN_OK))
             return
         return route.continue_()
     pg.route("**/api/trpc/**", handler)

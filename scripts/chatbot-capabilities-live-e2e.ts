@@ -23,7 +23,8 @@ function check(name: string, ok: boolean, detail = ""): void {
   // ✅ S5145 (root cure): detail may carry server-provided text — control
   // characters are stripped so a hostile response can never forge log lines.
   const safeDetail = detail.replace(/\p{Cc}+/gu, " ");
-  console.log(`${ok ? "  ✓" : "  ✗ FAIL"} ${name}${safeDetail ? ` — ${safeDetail}` : ""}`);
+  const suffix = safeDetail ? ` — ${safeDetail}` : "";
+  console.log(`${ok ? "  ✓" : "  ✗ FAIL"} ${name}${suffix}`);
   if (!ok) failures++;
 }
 

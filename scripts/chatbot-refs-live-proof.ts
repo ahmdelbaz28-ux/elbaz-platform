@@ -61,24 +61,26 @@ let fail = 0;
 let warn = 0;
 function check(label: string, ok: boolean, detail = ""): void {
   const safeDetail = detail.replace(/\p{Cc}+/gu, " ").slice(0, 300);
+  const suffix = safeDetail ? ` — ${safeDetail}` : "";
   if (ok) {
     pass++;
-    console.log(`  ✓ ${label}${safeDetail ? ` — ${safeDetail}` : ""}`);
+    console.log(`  ✓ ${label}${suffix}`);
   } else {
     fail++;
-    console.log(`  ✗ ${label}${safeDetail ? ` — ${safeDetail}` : ""}`);
+    console.log(`  ✗ ${label}${suffix}`);
   }
 }
 /** SOFT check: model-variance-sensitive contracts (e.g. the model may present
  *  prices in prose) — reported as WARN, never blocks the deploy gate. */
 function checkSoft(label: string, ok: boolean, detail = ""): void {
   const safeDetail = detail.replace(/\p{Cc}+/gu, " ").slice(0, 300);
+  const suffix = safeDetail ? ` — ${safeDetail}` : "";
   if (ok) {
     pass++;
-    console.log(`  ✓ ${label}${safeDetail ? ` — ${safeDetail}` : ""}`);
+    console.log(`  ✓ ${label}${suffix}`);
   } else {
     warn++;
-    console.log(`  ⚠ WARN (soft) ${label}${safeDetail ? ` — ${safeDetail}` : ""}`);
+    console.log(`  ⚠ WARN (soft) ${label}${suffix}`);
   }
 }
 
@@ -135,7 +137,7 @@ async function chat(cookie: string, body: Record<string, unknown>, timeoutMs = 1
       console.log(
         `  ↻ transient (HTTP ${last.status}${last.status === 200 ? " empty-reply" : ""}) — retrying in ${Math.round(waitMs / 1000)}s (attempt ${attempt + 1}/3)`,
       );
-      await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
+      await new Promise<void>((resolve) => setTimeout(resolve, waitMs)); // NOSONAR: intentional sequential/throttled processing (retry backoff)
     }
   }
   return last;
@@ -154,7 +156,7 @@ async function main(): Promise<void> {
     });
     const reply = data.reply ?? "";
     check("A1 saudi endpoint 200", status === 200 && !!reply, `status=${status}`);
-    check("A2 saudi citation present", /\[SEC DPS-01[^\]]*\]/.test(reply), (reply.match(/\[SEC DPS-01[^\]]*\]/) ?? [""])[0]);
+    check("A2 saudi citation present", /\[SEC DPS-01[^\]]*\]/.test(reply), (/\[SEC DPS-01[^\]]*\]/.exec(reply) ?? [""])[0]);
     check("A3 saudi table grounding", /Table\s*[34]|جدول\s*[٣٤]/.test(reply) && /\b46\b|\b27\.6\b|\b70\s*A\b|70\s*أمبير/.test(reply), "");
   }
 
@@ -167,7 +169,7 @@ async function main(): Promise<void> {
     });
     const reply = data.reply ?? "";
     check("B1 abb endpoint 200", status === 200 && !!reply, `status=${status}`);
-    check("B2 abb citation present", /\[ABB[^\]]*Catalogue[^\]]*\]/.test(reply), (reply.match(/\[ABB[^\]]*Catalogue[^\]]*\]/) ?? [""])[0]);
+    check("B2 abb citation present", /\[ABB[^\]]*Catalogue[^\]]*\]/.test(reply), (/\[ABB[^\]]*Catalogue[^\]]*\]/.exec(reply) ?? [""])[0]);
     check("B3 abb item data", /(Dyn11|Dyn5|Yyn0)/.test(reply) && /1000/.test(reply), "");
   }
 
@@ -180,7 +182,7 @@ async function main(): Promise<void> {
     });
     const reply = data.reply ?? "";
     check("C1 schneider endpoint 200", status === 200 && !!reply, `status=${status}`);
-    check("C2 schneider citation with Product ID", /\[Schneider Electric Egypt[^\]]*Product ID:\s*[A-Z0-9_-]+\]/.test(reply), (reply.match(/\[Schneider Electric Egypt[^\]]*\]/) ?? [""])[0]);
+    check("C2 schneider citation with Product ID", /\[Schneider Electric Egypt[^\]]*Product ID:\s*[A-Z0-9_-]+\]/.test(reply), (/\[Schneider Electric Egypt[^\]]*\]/.exec(reply) ?? [""])[0]);
     checkSoft("C3 schneider price present", /EGP|جنيه/.test(reply) && /\d{3},?\d{3}/.test(reply), "");
   }
 
@@ -193,7 +195,7 @@ async function main(): Promise<void> {
     });
     const reply = data.reply ?? "";
     check("D1 gilany endpoint 200", status === 200 && !!reply, `status=${status}`);
-    check("D2 gilany citation present", /\[هندسة القوى الكهربية[^\]]*جيلاني[^\]]*\]/.test(reply), (reply.match(/\[هندسة القوى الكهربية[^\]]*\]/) ?? [""])[0]);
+    check("D2 gilany citation present", /\[هندسة القوى الكهربية[^\]]*جيلاني[^\]]*\]/.test(reply), (/\[هندسة القوى الكهربية[^\]]*\]/.exec(reply) ?? [""])[0]);
     check("D3 gilany content grounding", /احتياطي|الدوار|reserve/i.test(reply), "");
   }
 
@@ -212,7 +214,9 @@ async function main(): Promise<void> {
   process.exit(fail === 0 ? 0 : 1);
 }
 
-main().catch((e) => {
+try {
+  await main();
+} catch (e) {
   console.error("LIVE REFS PROOF crashed:", e?.message ?? e);
   process.exit(1);
-});
+}
