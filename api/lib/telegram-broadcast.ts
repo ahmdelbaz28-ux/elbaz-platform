@@ -87,7 +87,7 @@ export function isTelegramConfigured(): boolean {
  * from git history (commit before 2026-10-29) — not a config flag, on
  * purpose: a flag can be flipped by accident, a policy comment cannot.
  */
-export async function sendTelegramBroadcast(input: TelegramMessageInput): Promise<boolean> {
+export function sendTelegramBroadcast(input: TelegramMessageInput): Promise<boolean> {
   logger.info("[Telegram] auto-broadcast suppressed — owner publishes only", { type: input.type });
-  return false;
+  return Promise.resolve(false);
 }

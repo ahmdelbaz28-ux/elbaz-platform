@@ -64,6 +64,128 @@ const categoryIcons: Record<string, React.ReactNode> = {
 const SKELETON_KEYS = ["sk-0", "sk-1", "sk-2", "sk-3", "sk-4", "sk-5", "sk-6", "sk-7", "sk-8", "sk-9", "sk-10", "sk-11"] as const;
 const PAGE_SIZE = 12;
 
+function CoursesFilterChips({ lang, t, showFilters, setShowFilters, selectedCategory, selectedType, totalCount, freeCount, premiumCount, categories, updateParams }: {
+  readonly lang: "ar" | "en";
+  readonly t: (key: string) => string;
+  readonly showFilters: boolean;
+  readonly setShowFilters: (value: boolean) => void;
+  readonly selectedCategory: number | undefined;
+  readonly selectedType: "free" | "premium" | undefined;
+  readonly totalCount: number;
+  readonly freeCount: number;
+  readonly premiumCount: number;
+  readonly categories: Category[] | undefined;
+  readonly updateParams: (mutate: (next: URLSearchParams) => void) => void;
+}) {
+  return (
+    <div className="mb-8 flex flex-wrap items-center gap-3">
+      <button onClick={() => setShowFilters(!showFilters)} className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm text-text-muted transition-colors hover:border-accent-secondary hover:text-accent-secondary">
+        <SlidersHorizontal className="h-4 w-4" />
+        {t("filters")}
+      </button>
+
+      <button data-testid="filter-all" onClick={() => updateParams((next) => { next.delete("category"); next.delete("type"); })} className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${!selectedCategory && !selectedType ? "bg-accent-secondary text-background" : "border border-border text-text-muted hover:border-accent-secondary"}`}>
+        {lang === "en" ? "All" : "الكل"} ({totalCount})
+      </button>
+
+      <button data-testid="filter-free" onClick={() => updateParams((next) => { next.set("type", "free"); })} className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${selectedType === "free" ? "bg-emerald-600 text-[#04121c]" : "border border-border text-text-muted hover:border-emerald-600"}`}>
+        {t("free")} ({freeCount})
+      </button>
+
+      <button data-testid="filter-premium" onClick={() => updateParams((next) => { next.set("type", "premium"); })} className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${selectedType === "premium" ? "bg-accent-secondary text-background" : "border border-border text-text-muted hover:border-accent-secondary"}`}>
+        {t("premium")} ({premiumCount})
+      </button>
+
+      {(categories || []).map((cat: Category) => (
+        <button key={cat.id} onClick={() => updateParams((next) => { next.set("category", cat.id.toString()); })} className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${selectedCategory === cat.id ? "bg-accent-secondary/15 text-accent-secondary border border-accent-secondary" : "border border-border text-text-muted hover:border-accent-secondary"}`}>
+          {categoryIcons[cat.icon] || categoryIcons.Zap}
+          {lang === "ar" ? cat.nameAr : cat.nameEn}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function CoursesPagination({ lang, isLoading, page, totalPages, pageButtons, goToPage }: {
+  readonly lang: "ar" | "en";
+  readonly isLoading: boolean;
+  readonly page: number;
+  readonly totalPages: number;
+  readonly pageButtons: number[];
+  readonly goToPage: (p: number) => void;
+}) {
+  return (
+    !isLoading && totalPages > 1 && (
+      <nav aria-label={lang === "en" ? "Course pages" : "صفحات الكورسات"} className="mt-10 flex items-center justify-center gap-2">
+        <button
+          onClick={() => goToPage(page - 1)}
+          disabled={page <= 1}
+          aria-label={lang === "en" ? "Previous page" : "الصفحة السابقة"}
+          className="flex items-center gap-1 rounded-lg border border-border px-3 py-2 text-sm text-text-muted transition-colors hover:border-accent-secondary hover:text-accent-secondary disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <ChevronLeft className="h-4 w-4 rtl:rotate-180" />
+          {lang === "en" ? "Prev" : "السابق"}
+        </button>
+        {pageButtons.map((p) => (
+          <button
+            key={p}
+            onClick={() => goToPage(p)}
+            aria-current={p === page ? "page" : undefined}
+            className={`min-w-[2.5rem] rounded-lg px-3 py-2 text-sm font-medium transition-colors ${p === page ? "bg-accent-secondary text-background" : "border border-border text-text-muted hover:border-accent-secondary hover:text-accent-secondary"}`}
+          >
+            {p}
+          </button>
+        ))}
+        <button
+          onClick={() => goToPage(page + 1)}
+          disabled={page >= totalPages}
+          aria-label={lang === "en" ? "Next page" : "الصفحة التالية"}
+          className="flex items-center gap-1 rounded-lg border border-border px-3 py-2 text-sm text-text-muted transition-colors hover:border-accent-secondary hover:text-accent-secondary disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {lang === "en" ? "Next" : "التالي"}
+          <ChevronRight className="h-4 w-4 rtl:rotate-180" />
+        </button>
+      </nav>
+    )
+  );
+}
+
+function CoursesEmptyStates({ lang, isLoading, totalPages, pageCount, totalCount, hasActiveFilters }: {
+  readonly lang: "ar" | "en";
+  readonly isLoading: boolean;
+  readonly totalPages: number;
+  readonly pageCount: number;
+  readonly totalCount: number;
+  readonly hasActiveFilters: boolean;
+}) {
+  return (
+    <>
+      {!isLoading && totalPages > 1 && (
+        <p className="mt-3 text-center text-xs text-text-faint">
+          {lang === "en"
+            ? `Showing ${pageCount} of ${totalCount} courses`
+            : `يتم عرض ${pageCount} من ${totalCount} كورس`}
+        </p>
+      )}
+
+      {!isLoading && pageCount === 0 && (totalCount > 0 || hasActiveFilters) && (
+        <div className="flex flex-col items-center justify-center py-20">
+          <Search className="h-12 w-12 text-border" />
+          <p className="mt-4 text-lg text-text-muted">{lang === "en" ? "No courses match your search" : "لا توجد كورسات تطابق بحثك"}</p>
+          <p className="mt-1 text-sm text-text-muted">{lang === "en" ? "Try a different keyword" : "جرب كلمة بحث مختلفة"}</p>
+        </div>
+      )}
+
+      {!isLoading && totalCount === 0 && (
+        <div className="flex flex-col items-center justify-center py-20">
+          <Zap className="h-12 w-12 text-border" />
+          <p className="mt-4 text-lg text-text-muted">{lang === "en" ? "No courses found" : "لا توجد كورسات"}</p>
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function Courses() {
   const { t, lang } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -226,31 +348,19 @@ export default function Courses() {
           )}
         </div>
 
-        <div className="mb-8 flex flex-wrap items-center gap-3">
-          <button onClick={() => setShowFilters(!showFilters)} className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm text-text-muted transition-colors hover:border-accent-secondary hover:text-accent-secondary">
-            <SlidersHorizontal className="h-4 w-4" />
-            {t("filters")}
-          </button>
-
-          <button data-testid="filter-all" onClick={() => updateParams((next) => { next.delete("category"); next.delete("type"); })} className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${!selectedCategory && !selectedType ? "bg-accent-secondary text-background" : "border border-border text-text-muted hover:border-accent-secondary"}`}>
-            {lang === "en" ? "All" : "الكل"} ({totalCount})
-          </button>
-
-          <button data-testid="filter-free" onClick={() => updateParams((next) => { next.set("type", "free"); })} className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${selectedType === "free" ? "bg-emerald-600 text-[#04121c]" : "border border-border text-text-muted hover:border-emerald-600"}`}>
-            {t("free")} ({freeCount})
-          </button>
-
-          <button data-testid="filter-premium" onClick={() => updateParams((next) => { next.set("type", "premium"); })} className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${selectedType === "premium" ? "bg-accent-secondary text-background" : "border border-border text-text-muted hover:border-accent-secondary"}`}>
-            {t("premium")} ({premiumCount})
-          </button>
-
-          {(categories || []).map((cat: Category) => (
-            <button key={cat.id} onClick={() => updateParams((next) => { next.set("category", cat.id.toString()); })} className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${selectedCategory === cat.id ? "bg-accent-secondary/15 text-accent-secondary border border-accent-secondary" : "border border-border text-text-muted hover:border-accent-secondary"}`}>
-              {categoryIcons[cat.icon] || categoryIcons.Zap}
-              {lang === "ar" ? cat.nameAr : cat.nameEn}
-            </button>
-          ))}
-        </div>
+        <CoursesFilterChips
+          lang={lang}
+          t={t}
+          showFilters={showFilters}
+          setShowFilters={setShowFilters}
+          selectedCategory={selectedCategory}
+          selectedType={selectedType}
+          totalCount={totalCount}
+          freeCount={freeCount}
+          premiumCount={premiumCount}
+          categories={categories}
+          updateParams={updateParams}
+        />
 
         {isLoading ? (
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
@@ -263,60 +373,9 @@ export default function Courses() {
         )}
 
         {/* ✅ Server-side pagination controls */}
-        {!isLoading && totalPages > 1 && (
-          <nav aria-label={lang === "en" ? "Course pages" : "صفحات الكورسات"} className="mt-10 flex items-center justify-center gap-2">
-            <button
-              onClick={() => goToPage(page - 1)}
-              disabled={page <= 1}
-              aria-label={lang === "en" ? "Previous page" : "الصفحة السابقة"}
-              className="flex items-center gap-1 rounded-lg border border-border px-3 py-2 text-sm text-text-muted transition-colors hover:border-accent-secondary hover:text-accent-secondary disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <ChevronLeft className="h-4 w-4 rtl:rotate-180" />
-              {lang === "en" ? "Prev" : "السابق"}
-            </button>
-            {pageButtons.map((p) => (
-              <button
-                key={p}
-                onClick={() => goToPage(p)}
-                aria-current={p === page ? "page" : undefined}
-                className={`min-w-[2.5rem] rounded-lg px-3 py-2 text-sm font-medium transition-colors ${p === page ? "bg-accent-secondary text-background" : "border border-border text-text-muted hover:border-accent-secondary hover:text-accent-secondary"}`}
-              >
-                {p}
-              </button>
-            ))}
-            <button
-              onClick={() => goToPage(page + 1)}
-              disabled={page >= totalPages}
-              aria-label={lang === "en" ? "Next page" : "الصفحة التالية"}
-              className="flex items-center gap-1 rounded-lg border border-border px-3 py-2 text-sm text-text-muted transition-colors hover:border-accent-secondary hover:text-accent-secondary disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              {lang === "en" ? "Next" : "التالي"}
-              <ChevronRight className="h-4 w-4 rtl:rotate-180" />
-            </button>
-          </nav>
-        )}
-        {!isLoading && totalPages > 1 && (
-          <p className="mt-3 text-center text-xs text-text-faint">
-            {lang === "en"
-              ? `Showing ${filteredCourses.length} of ${totalCount} courses`
-              : `يتم عرض ${filteredCourses.length} من ${totalCount} كورس`}
-          </p>
-        )}
+        <CoursesPagination lang={lang} isLoading={isLoading} page={page} totalPages={totalPages} pageButtons={pageButtons} goToPage={goToPage} />
 
-        {!isLoading && filteredCourses?.length === 0 && (totalCount > 0 || hasActiveFilters) && (
-          <div className="flex flex-col items-center justify-center py-20">
-            <Search className="h-12 w-12 text-border" />
-            <p className="mt-4 text-lg text-text-muted">{lang === "en" ? "No courses match your search" : "لا توجد كورسات تطابق بحثك"}</p>
-            <p className="mt-1 text-sm text-text-muted">{lang === "en" ? "Try a different keyword" : "جرب كلمة بحث مختلفة"}</p>
-          </div>
-        )}
-
-        {!isLoading && totalCount === 0 && (
-          <div className="flex flex-col items-center justify-center py-20">
-            <Zap className="h-12 w-12 text-border" />
-            <p className="mt-4 text-lg text-text-muted">{lang === "en" ? "No courses found" : "لا توجد كورسات"}</p>
-          </div>
-        )}
+        <CoursesEmptyStates lang={lang} isLoading={isLoading} totalPages={totalPages} pageCount={filteredCourses.length} totalCount={totalCount} hasActiveFilters={hasActiveFilters} />
       </div>
     </div>
   );

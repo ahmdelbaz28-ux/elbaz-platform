@@ -69,13 +69,6 @@ const MESSAGES = [{ role: "user", content: "ما آخر إصدار من ETAP؟" 
 // ── isOpenRouterProvider / buildUpstreamBody ───────────────────────────────
 
 describe("web plugin attach rules (buildUpstreamBody)", () => {
-  it("detects OpenRouter by slug or baseUrl and rejects other providers", () => {
-    expect(isOpenRouterProvider(openrouterProvider)).toBe(true);
-    expect(isOpenRouterProvider({ slug: "custom", baseUrl: "https://openrouter.ai/api/v1" })).toBe(true);
-    expect(isOpenRouterProvider(groqProvider)).toBe(false);
-    expect(isOpenRouterProvider({ slug: "nvidia", baseUrl: "https://integrate.api.nvidia.com/v1" })).toBe(false);
-  });
-
   beforeEach(() => {
     disableWebPluginFor(0); // reset the shared breaker
   });
@@ -83,6 +76,13 @@ describe("web plugin attach rules (buildUpstreamBody)", () => {
   afterEach(() => {
     disableWebPluginFor(0);
     vi.restoreAllMocks();
+  });
+
+  it("detects OpenRouter by slug or baseUrl and rejects other providers", () => {
+    expect(isOpenRouterProvider(openrouterProvider)).toBe(true);
+    expect(isOpenRouterProvider({ slug: "custom", baseUrl: "https://openrouter.ai/api/v1" })).toBe(true);
+    expect(isOpenRouterProvider(groqProvider)).toBe(false);
+    expect(isOpenRouterProvider({ slug: "nvidia", baseUrl: "https://integrate.api.nvidia.com/v1" })).toBe(false);
   });
 
   it("attaches the plugin only when webSearch=true AND provider is OpenRouter", () => {

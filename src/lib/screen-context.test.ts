@@ -90,7 +90,7 @@ describe("sanitizeScreenText — prompt-forgery-proof data cleaning", () => {
   });
 
   it("caps length and returns empty for non-strings", () => {
-    expect(sanitizeScreenText("x".repeat(300), 100).length).toBe(100);
+    expect(sanitizeScreenText("x".repeat(300), 100)).toHaveLength(100);
     expect(sanitizeScreenText(42 as unknown as string, 10)).toBe("");
     expect(sanitizeScreenText(null, 10)).toBe("");
   });

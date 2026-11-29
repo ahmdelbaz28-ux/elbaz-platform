@@ -19,6 +19,30 @@ const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 /** Hosts that can carry a video id in their path or query. */
 const YT_HOST_RE = /(^|\.)(youtube\.com|youtube-nocookie\.com|youtu\.be)$/i;
 
+/** Path prefixes that carry a video id in the URL path. */
+const PATH_PREFIXES = ["shorts", "embed", "live", "v"];
+
+/** Path forms: /shorts/ID, /embed/ID, /live/ID, /v/ID, youtu.be/ID, /watch/ID. */
+function extractYouTubeIdFromPath(url: URL): string | null {
+  const parts = url.pathname.split("/").filter(Boolean);
+  if (parts.length === 0) return null;
+
+  if (url.hostname === "youtu.be") {
+    const id = parts[0] ?? "";
+    return VIDEO_ID_RE.test(id) ? id : null;
+  }
+
+  const [head, tail] = parts;
+  if (head && tail && PATH_PREFIXES.includes(head) && VIDEO_ID_RE.test(tail)) {
+    return tail;
+  }
+
+  // /watch/ID (rare legacy form) — pathname /watch/ID
+  if (head === "watch" && tail && VIDEO_ID_RE.test(tail)) return tail;
+
+  return null;
+}
+
 /**
  * Extract an 11-char YouTube video id from ANY common shape:
  *   https://www.youtube.com/watch?v=ID          (watch page)
@@ -53,29 +77,11 @@ export function extractYouTubeId(value: string | null | undefined): string | nul
   const v = url.searchParams.get("v");
   if (v && VIDEO_ID_RE.test(v)) return v;
   const oembedTarget = url.searchParams.get("url");
-  if (oembedTarget && extractYouTubeId(oembedTarget)) {
-    return extractYouTubeId(oembedTarget);
-  }
+  const oembedId = oembedTarget ? extractYouTubeId(oembedTarget) : null;
+  if (oembedId) return oembedId;
 
   // Path forms: /shorts/ID, /embed/ID, /live/ID, /v/ID, youtu.be/ID.
-  const parts = url.pathname.split("/").filter(Boolean);
-  if (parts.length === 0) return null;
-
-  if (url.hostname === "youtu.be") {
-    const id = parts[0] ?? "";
-    return VIDEO_ID_RE.test(id) ? id : null;
-  }
-
-  const pathPrefixes = ["shorts", "embed", "live", "v"];
-  const [head, tail] = parts;
-  if (head && tail && pathPrefixes.includes(head) && VIDEO_ID_RE.test(tail)) {
-    return tail;
-  }
-
-  // /watch/ID (rare legacy form) — pathname /watch/ID
-  if (head === "watch" && tail && VIDEO_ID_RE.test(tail)) return tail;
-
-  return null;
+  return extractYouTubeIdFromPath(url);
 }
 
 /** True when the value resolves to a playable YouTube video (not an R2 key). */

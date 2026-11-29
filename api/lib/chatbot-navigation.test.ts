@@ -32,29 +32,19 @@ const NAV_CONDENSED_AR = "توجيه يدوي دقيق: عند شرح أي خط�
 const NAV_CONDENSED_EN = "Guided hands navigation: when explaining in-software steps";
 
 describe("chatbot prompts — table-free output enforcement", () => {
-  it("thinking/ar forbids tables via the shared guard (dedup: single canonical rule)", () => {
-    const p = getSystemPrompt("ar", "thinking");
-    expect(p).toContain(TABLE_BAN_GUARD);
-    expect(p.match(/NEVER use Markdown tables/g)?.length).toBe(1); // exactly one occurrence
-  });
-
-  it("thinking/en forbids tables via the shared guard (dedup: single canonical rule)", () => {
-    const p = getSystemPrompt("en", "thinking");
-    expect(p).toContain(TABLE_BAN_GUARD);
-    expect(p.match(/NEVER use Markdown tables/g)?.length).toBe(1);
-  });
-
-  it("instant/ar forbids tables via the shared guard (dedup: single canonical rule)", () => {
-    const p = getSystemPrompt("ar", "instant");
-    expect(p).toContain(TABLE_BAN_GUARD);
-    expect(p.match(/NEVER use Markdown tables/g)?.length).toBe(1);
-  });
-
-  it("instant/en forbids tables via the shared guard (dedup: single canonical rule)", () => {
-    const p = getSystemPrompt("en", "instant");
-    expect(p).toContain(TABLE_BAN_GUARD);
-    expect(p.match(/NEVER use Markdown tables/g)?.length).toBe(1);
-  });
+  it.each([
+    ["ar", "thinking"],
+    ["en", "thinking"],
+    ["ar", "instant"],
+    ["en", "instant"],
+  ] as const)(
+    "%s/%s forbids tables via the shared guard (dedup: single canonical rule)",
+    (lang, mode) => {
+      const p = getSystemPrompt(lang, mode);
+      expect(p).toContain(TABLE_BAN_GUARD);
+      expect(p.match(/NEVER use Markdown tables/g)?.length).toBe(1); // exactly one occurrence
+    },
+  );
 });
 
 describe("chatbot prompts — guided hands navigation protocol", () => {

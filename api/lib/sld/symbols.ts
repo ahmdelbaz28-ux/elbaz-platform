@@ -44,9 +44,12 @@ export function paintSymbol(p: PlacedElement, t: Theme): string {
     case "generator":
     case "grid": {
       const glyph = el.type === "grid" ? "G" : "~";
+      const glyphXml = glyph === "~"
+        ? `<path d="M ${cx - 8} ${cy + 2} q 4 -8 8 0 q 4 8 8 0" fill="none" stroke="${t.stroke}" stroke-width="2"/>`
+        : `<text x="${cx}" y="${cy + 6}" text-anchor="middle" font-size="16" font-weight="bold" fill="${t.stroke}">G</text>`;
       return `
   <circle cx="${cx}" cy="${cy}" r="18" fill="${t.fill}" stroke="${t.stroke}" stroke-width="2"/>
-  ${glyph === "~" ? `<path d="M ${cx - 8} ${cy + 2} q 4 -8 8 0 q 4 8 8 0" fill="none" stroke="${t.stroke}" stroke-width="2"/>` : `<text x="${cx}" y="${cy + 6}" text-anchor="middle" font-size="16" font-weight="bold" fill="${t.stroke}">G</text>`}`;
+  ${glyphXml}`;
     }
     case "transformer2": {
       return `

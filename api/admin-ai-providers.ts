@@ -35,7 +35,7 @@ import { adminMutation, adminQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 
 function slugify(input: string): string {
-  const base = input.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+  const base = input.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").replace(/-+$/, "").slice(0, 48);
   return base || "provider";
 }
 
@@ -44,8 +44,7 @@ async function uniqueSlug(db: ReturnType<typeof getDb>, desired: string, exclude
   let n = 2;
   for (;;) {
     const rows = await db.select({ id: aiProviders.id }).from(aiProviders).where(eq(aiProviders.slug, candidate));
-    const clash = rows.find((r) => r.id !== excludeId);
-    if (!clash) return candidate;
+    if (!rows.some((r) => r.id !== excludeId)) return candidate;
     candidate = `${desired}-${n++}`;
     if (n > 50) return `${desired}-${Date.now()}`;
   }

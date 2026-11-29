@@ -220,7 +220,7 @@ function drawVideoToDataUrl(v: HTMLVideoElement, maxDim: number, quality: number
 function liveVideoReady(): HTMLVideoElement | null {
   if (state.status !== "active" || !stream || !video) return null;
   const track = stream.getVideoTracks()[0];
-  if (!track || track.readyState !== "live") return null;
+  if (track?.readyState !== "live") return null;
   if (video.readyState < 2 || !video.videoWidth) return null;
   return video;
 }

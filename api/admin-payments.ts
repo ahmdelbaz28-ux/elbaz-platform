@@ -294,7 +294,7 @@ export const adminPaymentsProcedures = {
           .update(payments)
           .set({
             status: "failed",
-            metadata: { ...(payment.metadata as Record<string, unknown> | null ?? {}), rejectReason: input.reason ?? null },
+            metadata: { ...(payment.metadata as Record<string, unknown> | null), rejectReason: input.reason ?? null },
           })
           .where(eq(payments.id, input.paymentId));
 

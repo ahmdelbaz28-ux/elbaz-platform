@@ -127,8 +127,19 @@ const prefetchedRoutes = new Set<string>();
 
 function prefetchRoute(rawPath: string): void {
   // Normalize: strip query/hash + trailing slash (except root) — same rule
-  // the SPA handler uses server-side.
-  const path = rawPath.split(/[?#]/)[0].replace(/^(\/.{1,}?)\/+$/, "$1") || "/";
+  // the SPA handler uses server-side. String ops instead of the old
+  // ^(\/.{1,}?)\/+$ regex, whose overlapping quantifiers backtrack
+  // super-linearly on adversarial paths (S8786/S6353). Equivalence: the old
+  // lazy match stripped ALL trailing slashes when a non-slash char exists
+  // after the leading "/" (else, for 3+ slashes, collapsed to "//"); "/",
+  // "//" and non-slash-rooted paths were left untouched.
+  const base = rawPath.split(/[?#]/)[0];
+  let path = base;
+  if (base.startsWith("/") && base.length >= 3 && base.endsWith("/")) {
+    const stripped = base.replace(/\/+$/, "");
+    path = stripped.length >= 2 ? stripped : "//";
+  }
+  path ||= "/";
   if (prefetchedRoutes.has(path)) return;
   for (const [pattern, load] of PREFETCHABLE_ROUTES) {
     if (pattern.test(path)) {

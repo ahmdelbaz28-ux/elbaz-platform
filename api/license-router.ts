@@ -16,7 +16,7 @@ function generateLicenseKey(): string {
 export const licenseRouter = createRouter({
   myLicenses: authQuery.query(async ({ ctx }) => {
     const db = getDb();
-    return db
+    return await db
       .select({
         id: licenses.id,
         licenseKey: licenses.licenseKey,

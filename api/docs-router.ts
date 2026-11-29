@@ -24,7 +24,7 @@ export const docsRouter = new Hono({ strict: false });
 /** RFC 5987 filename* — ASCII fallback + UTF-8 form for Arabic titles. */
 function contentDisposition(filename: string): string {
   const ascii = filename.replace(/[^\x20-\x7E]/g, "_").replace(/["\\]/g, "_");
-  const utf8 = encodeURIComponent(filename).replace(/['()]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
+  const utf8 = encodeURIComponent(filename).replace(/['()]/g, (ch) => `%${(ch.codePointAt(0) ?? 0).toString(16).toUpperCase()}`);
   return `attachment; filename="${ascii}"; filename*=UTF-8''${utf8}`;
 }
 

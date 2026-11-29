@@ -32,11 +32,11 @@ export default function ProtectedRoute({ children, requireAdmin = false }: Prote
       <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-transparent">
         <div className="h-10 w-10 animate-spin rounded-full border-2 border-[#1e2d3d] border-t-[#06b6d4]" />
         {verificationPending && (
-          <p className="animate-pulse text-sm text-text-muted" role="status">
+          <output className="animate-pulse text-sm text-text-muted">
             {lang === "ar"
               ? "تعذّر التحقق من الجلسة مؤقتاً — جارٍ إعادة الاتصال تلقائياً…"
               : "Session check temporarily unavailable — reconnecting automatically…"}
-          </p>
+          </output>
         )}
       </div>
     );

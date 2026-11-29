@@ -276,25 +276,29 @@ export async function runNudgeSweep(): Promise<{ checked: number; sent: number }
   const [rows] = (await db.execute(sql`${sql.raw(NUDGE_SQL)}`)) as unknown as [NudgeCandidate[], unknown];
   const candidates = Array.isArray(rows) ? rows : [];
 
-  let sent = 0;
-  for (const candidate of candidates) {
-    try {
-      const lang: DripLang = (candidate.preferredLanguage === "en" ? "en" : "ar");
-      const body = nudgeEmailBody(candidate.name || candidate.username, lang);
-      const ok = await sendDripEmail(candidate.id, "nudge_48h", {
-        to: candidate.email,
-        subject: body.subject,
-        html: body.html,
-        text: body.text,
-      });
-      if (ok) sent++;
-    } catch (err) {
-      logger.warn("[EmailDrip] nudge send failed", {
-        userId: candidate.id,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
+  // Sends are independent per candidate (INSERT IGNORE claims each slot
+  // atomically), so they fan out concurrently and failures stay isolated.
+  const results = await Promise.all(
+    candidates.map(async (candidate) => {
+      try {
+        const lang: DripLang = (candidate.preferredLanguage === "en" ? "en" : "ar");
+        const body = nudgeEmailBody(candidate.name || candidate.username, lang);
+        return await sendDripEmail(candidate.id, "nudge_48h", {
+          to: candidate.email,
+          subject: body.subject,
+          html: body.html,
+          text: body.text,
+        });
+      } catch (err) {
+        logger.warn("[EmailDrip] nudge send failed", {
+          userId: candidate.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return false;
+      }
+    }),
+  );
+  const sent = results.filter(Boolean).length;
 
   if (candidates.length > 0 || sent > 0) {
     logger.info("[EmailDrip] nudge sweep done", { checked: candidates.length, sent });

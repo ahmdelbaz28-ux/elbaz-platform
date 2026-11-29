@@ -214,7 +214,7 @@ export default function CertificateView() { // NOSONAR — certificate view with
     globalThis.print();
   };
 
-  const handleDownloadPDF = async () => {
+  const handleDownloadPDF = () => {
     // Use browser's print dialog as PDF download
     // The print-optimized CSS will handle the layout
     try {

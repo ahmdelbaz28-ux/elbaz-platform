@@ -62,23 +62,12 @@ describe("finalizeReply — truncation policy", () => {
     expect(r.reply).not.toContain("المعتم");
   });
 
-  it("never touches a reply ending in a complete sentence", () => {
-    const raw = "تم إعداد القاطع بنجاح.";
-    const r = finalizeReply(raw, "ar");
-    expect(r.truncated).toBe(false);
-    expect(r.reply).toBe(raw);
-  });
-
-  it("never touches fenced code blocks", () => {
-    const raw = 'إليك الكود:\n```matlab\nV = 11e3;\nI = V / Z;\n```';
-    const r = finalizeReply(raw, "en");
-    expect(r.truncated).toBe(false);
-    expect(r.reply).toBe(raw);
-  });
-
-  it("never touches multi-line list answers", () => {
-    const raw = "خطوات الإعداد:\n1. افتح شاشة الـ Load Flow\n2. أدخل بيانات الشبكة\n3. شغّل الحساب";
-    const r = finalizeReply(raw, "ar");
+  it.each<[string, string, "ar" | "en"]>([
+    ["a reply ending in a complete sentence", "تم إعداد القاطع بنجاح.", "ar"],
+    ["fenced code blocks", 'إليك الكود:\n```matlab\nV = 11e3;\nI = V / Z;\n```', "en"],
+    ["multi-line list answers", "خطوات الإعداد:\n1. افتح شاشة الـ Load Flow\n2. أدخل بيانات الشبكة\n3. شغّل الحساب", "ar"],
+  ])("never touches %s", (raw, lang) => {
+    const r = finalizeReply(raw, lang);
     expect(r.truncated).toBe(false);
     expect(r.reply).toBe(raw);
   });

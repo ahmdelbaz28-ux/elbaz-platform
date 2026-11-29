@@ -123,7 +123,10 @@ function titleFromNode(node: Record<string, unknown>): string {
     if (typeof t.content === "string") return t.content;
     if (Array.isArray(t.runs)) {
       return (t.runs as unknown[])
-        .map((run) => (run && typeof run === "object" ? String((run as Record<string, unknown>).text ?? "") : ""))
+        .map((run) => {
+          const text = run && typeof run === "object" ? (run as Record<string, unknown>).text : undefined;
+          return typeof text === "string" ? text : "";
+        })
         .join("");
     }
   }

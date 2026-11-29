@@ -47,7 +47,7 @@
 }
 
 .engineering-mode .software-logo-pill {
-  transition: all 0.3s ease;
+  transition: filter 0.3s ease, transform 0.3s ease;
   filter: grayscale(40%) brightness(0.85) opacity(0.8);
 }
 .engineering-mode .software-logo-pill:hover {
@@ -67,4 +67,14 @@
 .engineering-mode h2,
 .engineering-mode h3 {
   animation: glitchText 2s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .engineering-mode h1,
+  .engineering-mode h2,
+  .engineering-mode h3 {
+    animation: none !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

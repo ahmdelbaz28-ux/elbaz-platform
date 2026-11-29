@@ -88,6 +88,42 @@ function CourseCardPrice({ coursePrice, originalPrice, lang }: { readonly course
   );
 }
 
+function CourseCardStats({ lang, rating, reviewCount, studentCount }: { readonly lang: "ar" | "en"; readonly rating: string; readonly reviewCount: number; readonly studentCount: number }) {
+  return (
+    <div className="mt-4 flex items-center gap-4">
+      <div className="flex items-center gap-1">
+        <Star className="h-3.5 w-3.5 fill-[#f59e0b] text-[#f59e0b]" />
+        <span className="text-[12px] font-semibold text-[#e8f0fe]">
+          {Number.parseFloat(rating).toFixed(1)}
+        </span>
+        <span className="text-[11px] text-[#475569]">
+          ({reviewCount})
+        </span>
+      </div>
+      <div className="h-3 w-px bg-[#1e2d3d]" />
+      <div className="flex items-center gap-1">
+        <Users className="h-3.5 w-3.5 text-[#475569]" />
+        <span className="text-[11px] text-[#64748b]">
+          {studentCount >= 1000
+            ? `${(studentCount / 1000).toFixed(1)}k`
+            : studentCount.toLocaleString()}
+          {lang === "ar" ? " طالب" : " students"}
+        </span>
+      </div>
+      {/* Brand Kit §7 proof system — the ONE green check badge,
+          identical language on course cards, reviews and
+          certificates. Truthful platform-wide: completion of every
+          course awards a verifiable certificate (QR /verify). */}
+      <div className="flex items-center gap-1" title={lang === "ar" ? "شهادة إتمام موثقة برمز تحقق فريد" : "Verifiable completion certificate"}>
+        <BadgeCheck className="h-3.5 w-3.5 fill-[#10b981]/20 text-[#10b981]" />
+        <span className="text-[11px] font-medium text-[#10b981]">
+          {lang === "ar" ? "شهادة موثقة" : "Certified"}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export default function CourseCard({ course }: CourseCardProps) {
   const { lang } = useTranslation();
   const title = lang === "ar" && course.titleAr ? course.titleAr : course.titleEn;
@@ -99,6 +135,7 @@ export default function CourseCard({ course }: CourseCardProps) {
     ? Math.round(((originalPrice - coursePrice) / originalPrice) * 100)
     : 0;
   const lvl = levelColors[course.level] || levelColors.beginner;
+  const dir = lang === "ar" ? "rtl" : "ltr";
   const [thumbSrc, setThumbSrc] = useState(course.thumbnail);
   const [thumbError, setThumbError] = useState(false);
   // Adjust state during render when the prop changes (React docs pattern) —
@@ -178,7 +215,7 @@ export default function CourseCard({ course }: CourseCardProps) {
               {/* Title */}
               <h3
                 className="mt-2 line-clamp-2 text-[15px] font-bold leading-snug text-[#e8f0fe] transition-colors duration-200 group-hover:text-[#06b6d4]"
-                dir={lang === "ar" ? "rtl" : "ltr"}
+                dir={dir}
               >
                 {title}
               </h3>
@@ -187,44 +224,14 @@ export default function CourseCard({ course }: CourseCardProps) {
               {shortDesc && (
                 <p
                   className="mt-1.5 line-clamp-2 text-[12px] leading-relaxed text-[#64748b]"
-                  dir={lang === "ar" ? "rtl" : "ltr"}
+                  dir={dir}
                 >
                   {shortDesc}
                 </p>
               )}
 
               {/* ── Stats row ── */}
-              <div className="mt-4 flex items-center gap-4">
-                <div className="flex items-center gap-1">
-                  <Star className="h-3.5 w-3.5 fill-[#f59e0b] text-[#f59e0b]" />
-                  <span className="text-[12px] font-semibold text-[#e8f0fe]">
-                    {Number.parseFloat(course.rating).toFixed(1)}
-                  </span>
-                  <span className="text-[11px] text-[#475569]">
-                    ({course.reviewCount})
-                  </span>
-                </div>
-                <div className="h-3 w-px bg-[#1e2d3d]" />
-                <div className="flex items-center gap-1">
-                  <Users className="h-3.5 w-3.5 text-[#475569]" />
-                  <span className="text-[11px] text-[#64748b]">
-                    {course.studentCount >= 1000
-                      ? `${(course.studentCount / 1000).toFixed(1)}k`
-                      : course.studentCount.toLocaleString()}
-                    {lang === "ar" ? " طالب" : " students"}
-                  </span>
-                </div>
-                {/* Brand Kit §7 proof system — the ONE green check badge,
-                    identical language on course cards, reviews and
-                    certificates. Truthful platform-wide: completion of every
-                    course awards a verifiable certificate (QR /verify). */}
-                <div className="flex items-center gap-1" title={lang === "ar" ? "شهادة إتمام موثقة برمز تحقق فريد" : "Verifiable completion certificate"}>
-                  <BadgeCheck className="h-3.5 w-3.5 fill-[#10b981]/20 text-[#10b981]" />
-                  <span className="text-[11px] font-medium text-[#10b981]">
-                    {lang === "ar" ? "شهادة موثقة" : "Certified"}
-                  </span>
-                </div>
-              </div>
+              <CourseCardStats lang={lang} rating={course.rating} reviewCount={course.reviewCount} studentCount={course.studentCount} />
             </div>
 
             {/* ── Separator ── */}

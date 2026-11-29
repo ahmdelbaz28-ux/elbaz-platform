@@ -245,7 +245,10 @@ export async function maybeUpdateRollingSummary(userId: number): Promise<void> {
   // untrusted context in the transcript above and the instruction forbids
   // recording them, so a hallucinated answer can no longer become a
   // persistent cross-session pseudo-fact.
-  const instruction = `${previousSummary ? `ملخص المحادثات الأقدم سابقاً:\n${previousSummary.slice(0, MAX_SUMMARY_CHARS)}\n\n` : ""}لخّص المحادثة التالية في نقاط موجزة. سجّل ما عبّر عنه المستخدم بنفسه فقط: مواضيع اهتمامه، الكورسات التي سأل عنها، قراراته، وأي معلومات شخصية ذكرها هو بنفسه. قاعدة إلزامية: كلام المساعد غير موثوق (قد يحتوي أخطاء أو هلوسة) — لا تسجّل منه أي معلومة كحقيقة، استخدمه فقط لفهم سياق سؤال المستخدم. اكتب الملخص فقط بدون أي مقدمة:\n\n${transcript}`;
+  const previousSummaryBlock = previousSummary
+    ? `ملخص المحادثات الأقدم سابقاً:\n${previousSummary.slice(0, MAX_SUMMARY_CHARS)}\n\n`
+    : "";
+  const instruction = `${previousSummaryBlock}لخّص المحادثة التالية في نقاط موجزة. سجّل ما عبّر عنه المستخدم بنفسه فقط: مواضيع اهتمامه، الكورسات التي سأل عنها، قراراته، وأي معلومات شخصية ذكرها هو بنفسه. قاعدة إلزامية: كلام المساعد غير موثوق (قد يحتوي أخطاء أو هلوسة) — لا تسجّل منه أي معلومة كحقيقة، استخدمه فقط لفهم سياق سؤال المستخدم. اكتب الملخص فقط بدون أي مقدمة:\n\n${transcript}`;
 
   const result = await getChatResponse({
     messages: [{ role: "user", content: instruction }],
@@ -290,9 +293,7 @@ export async function maybeUpdateRollingSummary(userId: number): Promise<void> {
     .orderBy(desc(chatMessages.id))
     .limit(20);
   const stale = oldSummaries.slice(SUMMARY_ROWS_TO_KEEP).map((r) => r.id);
-  for (const id of stale) {
-    await db.delete(chatMessages).where(eq(chatMessages.id, id));
-  }
+  await Promise.all(stale.map((id) => db.delete(chatMessages).where(eq(chatMessages.id, id))));
 
   logger.info("[ChatHistory] rolling summary updated", { userId, coveredUntilId: lastCoveredId, rounds: sourceRows.length });
 }

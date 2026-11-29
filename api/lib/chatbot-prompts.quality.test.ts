@@ -285,11 +285,25 @@ describe("Reach-gems: behavioral contracts (Agent-Reach test philosophy)", () =>
     expect(getSystemPrompt("en", "instant")).toContain("never weaken a correction");
   });
 
-  it("CONTRACT empathy-gating: empathy only for explicit frustration, not technical openers", () => {
-    const arPrompt = getSystemPrompt("ar", "thinking");
-    const enPrompt = getSystemPrompt("en", "thinking");
-    expect(arPrompt).toContain("التعاطف لإحباط صريح واصل من المستخدم فقط");
-    expect(enPrompt).toContain("Empathy is for explicit user frustration only");
+  it.each<[string, string, string]>([
+    [
+      "CONTRACT empathy-gating: empathy only for explicit frustration, not technical openers",
+      "التعاطف لإحباط صريح واصل من المستخدم فقط",
+      "Empathy is for explicit user frustration only",
+    ],
+    [
+      "CONTRACT name-standards-never-link: standards cited as text, official links only",
+      "المعيار يُذكر باسمه وإصداره دون روابط",
+      "Standards are named, never linked",
+    ],
+    [
+      "CONTRACT provider-secrecy: providers unnamed even in negations",
+      "ولا تذكر أسماء مزودين أو شركات تقنية حتى في النفي",
+      "Never name providers or tech companies even in negations",
+    ],
+  ])("%s", (_name, arAnchor, enAnchor) => {
+    expect(getSystemPrompt("ar", "thinking")).toContain(arAnchor);
+    expect(getSystemPrompt("en", "thinking")).toContain(enAnchor);
   });
 
   it("CONTRACT deliver-what-you-have: partial answers deliver the grounded part + name the gap", () => {
@@ -299,20 +313,6 @@ describe("Reach-gems: behavioral contracts (Agent-Reach test philosophy)", () =>
     const enPrompt = getSystemPrompt("en", "thinking");
     expect(enPrompt).toContain("Always deliver what you have");
     expect(enPrompt).toContain("never go silent, never fabricate a substitute");
-  });
-
-  it("CONTRACT name-standards-never-link: standards cited as text, official links only", () => {
-    const arPrompt = getSystemPrompt("ar", "thinking");
-    const enPrompt = getSystemPrompt("en", "thinking");
-    expect(arPrompt).toContain("المعيار يُذكر باسمه وإصداره دون روابط");
-    expect(enPrompt).toContain("Standards are named, never linked");
-  });
-
-  it("CONTRACT provider-secrecy: providers unnamed even in negations", () => {
-    const arPrompt = getSystemPrompt("ar", "thinking");
-    const enPrompt = getSystemPrompt("en", "thinking");
-    expect(arPrompt).toContain("ولا تذكر أسماء مزودين أو شركات تقنية حتى في النفي");
-    expect(enPrompt).toContain("Never name providers or tech companies even in negations");
   });
 
   it("CONTRACT layered-disclosure applies in BOTH modes (full model or quick anchor)", () => {

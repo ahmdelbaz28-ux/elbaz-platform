@@ -71,12 +71,8 @@ export function resolveManualChannel(
   method: ManualPaymentMethod,
 ): string | null {
   if (!details.enabled) return null;
-  const value =
-    method === "vodafone_cash"
-      ? details.vodafoneCashNumber
-      : method === "instapay"
-        ? details.instapayHandle
-        : details.bankTransferDetails;
+  const instapayOrBank = method === "instapay" ? details.instapayHandle : details.bankTransferDetails;
+  const value = method === "vodafone_cash" ? details.vodafoneCashNumber : instapayOrBank;
   return value !== "" ? value : null;
 }
 

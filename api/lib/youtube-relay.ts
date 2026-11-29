@@ -119,7 +119,7 @@ async function relayGet(path: string): Promise<Response | null> {
  */
 export async function fetchRelayPlaylist(playlistId: string): Promise<ParsedVideo[] | null> {
   const res = await relayGet(`/yt/playlist?list=${encodeURIComponent(playlistId)}`);
-  if (!res || !res.ok) return null;
+  if (!res?.ok) return null;
   try {
     const data = (await res.json()) as { ok?: unknown; items?: unknown };
     if (data?.ok !== true || !Array.isArray(data.items)) return null;
@@ -154,7 +154,7 @@ export async function fetchRelayPlaylist(playlistId: string): Promise<ParsedVide
  */
 export async function fetchRelayOembedVerdict(videoId: string): Promise<YoutubeOembedVerdict | null> {
   const res = await relayGet(`/yt/oembed?v=${encodeURIComponent(videoId)}`);
-  if (!res || !res.ok) return null;
+  if (!res?.ok) return null;
   try {
     const data = (await res.json()) as { ok?: unknown; exists?: unknown; title?: unknown };
     if (data?.ok !== true) return null;

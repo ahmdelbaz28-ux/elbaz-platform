@@ -115,7 +115,7 @@ describe("vision flag threading — pass-2 prompts carry the vision blocks", () 
       messages: [{ role: "user", content: "إيه فايدة ETAP؟" }],
       language: "ar",
     });
-    expect(completionCaptures.length).toBe(1);
+    expect(completionCaptures).toHaveLength(1);
     const p = completionCaptures[0]!.systemPrompt;
     expect(p).not.toContain("وضع المعلّم المباشر");
     expect(p).not.toContain("وضع تحليل الصور");

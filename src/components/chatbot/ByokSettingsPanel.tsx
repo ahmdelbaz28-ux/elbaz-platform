@@ -43,10 +43,26 @@ interface SavedConfig {
 type Lang = "ar" | "en";
 
 interface Props {
-  lang: Lang;
-  onClose: () => void;
+  readonly lang: Lang;
+  readonly onClose: () => void;
   /** Notifies the parent whether a custom model is currently active (badge). */
-  onActiveChange?: (active: boolean) => void;
+  readonly onActiveChange?: (active: boolean) => void;
+}
+
+function TestResultBanner({ ok, message }: { readonly ok: boolean; readonly message: string }) {
+  return (
+    <div
+      className={
+        "flex items-start gap-2 rounded-lg p-2.5 text-[12px] " +
+        (ok
+          ? "bg-emerald-500/10 text-emerald-300"
+          : "bg-amber-500/10 text-amber-300")
+      }
+    >
+      {ok ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0" />}
+      <span className="break-words">{message}</span>
+    </div>
+  );
 }
 
 export default function ByokSettingsPanel({ lang, onClose, onActiveChange }: Props) {
@@ -414,17 +430,7 @@ export default function ByokSettingsPanel({ lang, onClose, onActiveChange }: Pro
         </div>
 
         {testResult && (
-          <div
-            className={
-              "flex items-start gap-2 rounded-lg p-2.5 text-[12px] " +
-              (testResult.ok
-                ? "bg-emerald-500/10 text-emerald-300"
-                : "bg-amber-500/10 text-amber-300")
-            }
-          >
-            {testResult.ok ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0" />}
-            <span className="break-words">{testResult.message}</span>
-          </div>
+          <TestResultBanner ok={testResult.ok} message={testResult.message} />
         )}
 
         {/* ── Actions ── */}

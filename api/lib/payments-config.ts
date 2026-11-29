@@ -37,6 +37,13 @@ function parseIntSetting(raw: string): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
+/** `.replace(/\/+$/, "")` without the super-linear regex (S8786): strips every trailing "/". */
+function stripTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === "/") end--;
+  return url.slice(0, end);
+}
+
 /**
  * Resolve the full Paymob runtime config. env.PAYMOB_BASE_URL defaults to the
  * Egypt gateway; FRONTEND_URL hosts the webhook + return URLs.
@@ -56,7 +63,7 @@ async function resolvePaymobRuntimeConfig(): Promise<PaymobRuntimeConfig> {
     frontendUrl: env.FRONTEND_URL,
     // S2S callback: a CDN-fronted public domain challenges non-browser UAs, so
     // allow an explicit direct-origin override (hf.space host in production).
-    webhookUrl: env.PAYMOB_WEBHOOK_URL?.trim() || `${env.FRONTEND_URL.replace(/\/+$/, "")}/api/paymob/webhook`,
+    webhookUrl: env.PAYMOB_WEBHOOK_URL?.trim() || `${stripTrailingSlashes(env.FRONTEND_URL)}/api/paymob/webhook`,
   };
 }
 

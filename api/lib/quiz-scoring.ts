@@ -70,7 +70,7 @@ export function scoreQuizSubmission(
     if (seen.has(ans.questionId)) continue; // duplicate — never scored twice
     seen.add(ans.questionId);
     const question = byId.get(ans.questionId);
-    const isCorrect = question !== undefined && question.correctIndex === ans.selectedOption;
+    const isCorrect = question?.correctIndex === ans.selectedOption;
     if (isCorrect) score += question?.points || 0;
     results.push({
       questionId: ans.questionId,

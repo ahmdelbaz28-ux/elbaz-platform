@@ -68,7 +68,7 @@ function parseV6(ip: string): number[] | null {
     const hextets: number[] = [];
     for (const part of parts) {
       if (!/^[0-9a-f]{1,4}$/.test(part)) return null;
-      hextets.push(parseInt(part, 16));
+      hextets.push(Number.parseInt(part, 16));
     }
     return hextets;
   };
@@ -83,7 +83,7 @@ function parseV6(ip: string): number[] | null {
     if (head.length + tail.length > 7) return null;
   } else {
     const all = expand(addr);
-    if (all === null || all.length !== 8) return null;
+    if (all?.length !== 8) return null;
     head = all;
   }
   const groups = new Array(8).fill(0);

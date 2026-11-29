@@ -29,7 +29,7 @@ type UiLang = "ar" | "en";
 // handlers stay under the cognitive-complexity budget and no nested ternary
 // remains. Behavior is unchanged (same sentinels, same copy, same order).
 
-function ApprovalPendingPanel({ lang }: { lang: UiLang }) {
+function ApprovalPendingPanel({ lang }: { readonly lang: UiLang }) {
   return (
     <output className="mb-4 block rounded-2xl border border-amber-400/30 bg-amber-400/10 p-5" data-testid="approval-pending-panel">
       <div className="flex items-start gap-3">
@@ -60,7 +60,7 @@ function ApprovalPendingPanel({ lang }: { lang: UiLang }) {
   );
 }
 
-function ApprovalRejectedPanel({ lang }: { lang: UiLang }) {
+function ApprovalRejectedPanel({ lang }: { readonly lang: UiLang }) {
   return (
     <output className="mb-4 block rounded-2xl border border-red-400/30 bg-red-400/10 p-5" role="alert" data-testid="approval-rejected-panel">
       <div className="flex items-start gap-3">

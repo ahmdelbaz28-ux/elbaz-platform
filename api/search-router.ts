@@ -19,7 +19,7 @@ export const searchRouter = createRouter({
       // ✅ AUDIT RUN-2 (hunter-2g): escape LIKE wildcards so a user query
       // cannot broaden matching with % or _ (same normalization as
       // course-browse.list).
-      const term = `%${input.query.replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
+      const term = `%${input.query.replaceAll("%", String.raw`\%`).replaceAll("_", String.raw`\_`)}%`;
       const limit = input.limit;
 
       // PERF: the three searches share only term/limit and are mutually

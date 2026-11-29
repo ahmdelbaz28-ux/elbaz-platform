@@ -142,7 +142,64 @@ function warnSpoofedForwardedHostThrottled(xfHost: string, host0: string, path: 
   });
 }
 
-export const shieldMiddleware = createMiddleware(async (c, next) => {
+/** Outcome of the EDGE_HOST_ENFORCE host gate for one request. */
+type HostGateDecision =
+  | { action: "allow" }
+  | { action: "redirect"; location: string }
+  | { action: "reject404" };
+
+/**
+ * Exemptions from the EDGE_HOST_ENFORCE host gate — each one carries its own
+ * fail-closed authority (HMAC-signed payload, container-internal caller, or
+ * browser-controlled embed header), so the host allowlist adds nothing there.
+ */
+function isHostGateExempt(
+  path: string,
+  host0: string,
+  getHeader: (name: string) => string | undefined,
+): boolean {
+  const isEmbedFrame = getHeader("sec-fetch-dest") === "iframe";
+  // Container-internal healthcheck (Dockerfile: wget localhost:7860/api/health)
+  // reaches the app through the same middleware stack — never block it.
+  const isInternal = host0.startsWith("localhost") || host0.startsWith("127.0.0.1") || host0 === "0.0.0.0:7860";
+  // Paymob server-to-server webhook: arrives with whatever host is registered
+  // in the Paymob dashboard (may be the direct hf.space host) and is already
+  // HMAC-verified fail-closed inside paymob-webhook.ts — exempt from the
+  // host gate so payments keep working regardless of the registered host.
+  // /api/webhooks/paymob is the dashboard-registered legacy alias of the
+  // same handler (mobile-wallet classic flow).
+  const isPaymobWebhook = path.startsWith("/api/paymob") || path.startsWith("/api/webhooks/paymob");
+  // YouTube playlist ingest (/api/yt-sync/*): pushes from the GH Actions
+  // relay AND the worker cron arrive on the raw hf.space host — exactly the
+  // host this gate blocks (measured 2026-11-10: shield-404 for the same
+  // payload that a different egress path delivered). The route is
+  // HMAC-verified fail-closed INSIDE its handler (x-sync-signature over the
+  // raw body, timing-safe compare) — the host gate adds nothing there.
+  // Exempt it like the Paymob webhook above so the playlist mirror never
+  // depends on which egress path a relay happens to use.
+  const isYtSyncIngest = path.startsWith("/api/yt-sync/");
+  // ✅ ROOT-CURE (owner report 2026-11-26, "أضغط قبول/رفض من الإيميل ومش بينفذ"):
+  // the owner's email Approve/Reject buttons link to /api/approval/action with an
+  // HMAC-signed token. The canonical domain sits behind a Cloudflare managed
+  // challenge that mail-app webviews and non-JS clients NEVER pass (measured:
+  // real browser navigation stuck on "Just a moment…"; curl 403 cf-mitigated) —
+  // so clicks that carry the owner's authority died at the edge and the approval
+  // circle never closed. Like the Paymob/yt-sync exemptions above, the signed
+  // token IS the authority here (HMAC-SHA256 over the payload, 7-day TTL,
+  // timing-safe compare, per-IP rate limit, inert no-oracle pages) — the host
+  // gate adds nothing but a place for the click to die. Exempt the path so the
+  // email buttons work from ANY host: canonical domain, raw *.hf.space origin
+  // (APPROVAL_ACTION_BASE_URL links), or a future mirror.
+  const isApprovalAction = path.startsWith("/api/approval/action");
+  return isEmbedFrame || isInternal || isPaymobWebhook || isYtSyncIngest || isApprovalAction;
+}
+
+function decideHostGate(
+  path: string,
+  method: string,
+  rawUrl: string,
+  getHeader: (name: string) => string | undefined,
+): HostGateDecision {
   // ✅ SECURITY (post-audit, MEASURED not assumed): host-allowlist at the origin.
   //
   // Why not the HMAC edge signature? Live verification proved the production
@@ -155,7 +212,7 @@ export const shieldMiddleware = createMiddleware(async (c, next) => {
   //
   // What IS reliably distinguishable at the origin (via HF's proxy) is the
   // original Host: domain traffic arrives with x-forwarded-host: ahmedelbaz.qzz.io,
-  // while direct *.hf.space visitors arrive with the space host. This middleware
+  // while direct *.hf.space visitors arrive with the space host. This gate
   // therefore enforces a host allowlist when EDGE_HOST_ENFORCE=1:
   //   allowed: x-forwarded-host/Host ∈ {FRONTEND_URL host, qzz.io, CORS origins}
   //   exception: Sec-Fetch-Dest: iframe (keeps the HF Space page embed working —
@@ -163,114 +220,94 @@ export const shieldMiddleware = createMiddleware(async (c, next) => {
   //   trade-off). Core controls (auth, rate limits, validation) live below and
   //   are unaffected.
   // Without the flag (default) behavior is unchanged, so rollouts are safe.
-  if (process.env.EDGE_HOST_ENFORCE === "1") {
-    const isEmbedFrame = c.req.header("sec-fetch-dest") === "iframe";
-    // Container-internal healthcheck (Dockerfile: wget localhost:7860/api/health)
-    // reaches the app through the same middleware stack — never block it.
-    const host0 = (c.req.header("host") ?? "").trim().toLowerCase();
-    const isInternal = host0.startsWith("localhost") || host0.startsWith("127.0.0.1") || host0 === "0.0.0.0:7860";
-    // Paymob server-to-server webhook: arrives with whatever host is registered
-    // in the Paymob dashboard (may be the direct hf.space host) and is already
-    // HMAC-verified fail-closed inside paymob-webhook.ts — exempt from the
-    // host gate so payments keep working regardless of the registered host.
-    // /api/webhooks/paymob is the dashboard-registered legacy alias of the
-    // same handler (mobile-wallet classic flow).
-    const isPaymobWebhook = c.req.path.startsWith("/api/paymob") || c.req.path.startsWith("/api/webhooks/paymob");
-    // YouTube playlist ingest (/api/yt-sync/*): pushes from the GH Actions
-    // relay AND the worker cron arrive on the raw hf.space host — exactly the
-    // host this gate blocks (measured 2026-11-10: shield-404 for the same
-    // payload that a different egress path delivered). The route is
-    // HMAC-verified fail-closed INSIDE its handler (x-sync-signature over the
-    // raw body, timing-safe compare) — the host gate adds nothing there.
-    // Exempt it like the Paymob webhook above so the playlist mirror never
-    // depends on which egress path a relay happens to use.
-    const isYtSyncIngest = c.req.path.startsWith("/api/yt-sync/");
-    // ✅ ROOT-CURE (owner report 2026-11-26, "أضغط قبول/رفض من الإيميل ومش بينفذ"):
-    // the owner's email Approve/Reject buttons link to /api/approval/action with an
-    // HMAC-signed token. The canonical domain sits behind a Cloudflare managed
-    // challenge that mail-app webviews and non-JS clients NEVER pass (measured:
-    // real browser navigation stuck on "Just a moment…"; curl 403 cf-mitigated) —
-    // so clicks that carry the owner's authority died at the edge and the approval
-    // circle never closed. Like the Paymob/yt-sync exemptions above, the signed
-    // token IS the authority here (HMAC-SHA256 over the payload, 7-day TTL,
-    // timing-safe compare, per-IP rate limit, inert no-oracle pages) — the host
-    // gate adds nothing but a place for the click to die. Exempt the path so the
-    // email buttons work from ANY host: canonical domain, raw *.hf.space origin
-    // (APPROVAL_ACTION_BASE_URL links), or a future mirror.
-    const isApprovalAction = c.req.path.startsWith("/api/approval/action");
-    if (!isEmbedFrame && !isInternal && !isPaymobWebhook && !isYtSyncIngest && !isApprovalAction) {
-      const xfHost = (c.req.header("x-forwarded-host") ?? "").split(",")[0].trim().toLowerCase();
-      const effective = xfHost || host0;
-      // ✅ v1.1.3 HARDENING (origin E2E audit 2026-11-20): the space router
-      // passes a client-supplied x-forwarded-host through UNCHANGED (measured:
-      // `curl -H "x-forwarded-host: ahmedelbaz.qzz.io"` direct to the raw
-      // *.hf.space origin returned 200 for gated endpoints) — so this gate is
-      // spoofable by construction. Two zero-breakage levers shipped now:
-      //   1. OPERATOR LANE — a timing-safe EDGE_ORIGIN_SECRET Bearer proves
-      //      operator identity and bypasses the disguise, giving monitoring
-      //      and origin E2E a legitimate path (no header spoofing needed).
-      //   2. SPOOF DETECTION — whenever the gate passes on the RAW space host
-      //      via a client-supplied x-forwarded-host, a throttled warn lands in
-      //      the ops log, making direct-origin probing visible.
-      //   The cryptographic closure is a Cloudflare Worker injecting a secret
-      //   header on canonical-domain routes only (infra change, documented in
-      //   the E2E report) — every header at the container is client-writable,
-      //   so no app-side check can be stronger than this without it.
-      // Raw-origin spoof probe: host header is the space subdomain while a
-      // client-supplied x-forwarded-host claims a different (allowed) host.
-      // Requests that genuinely traversed Cloudflare always carry cf-ray (CF
-      // injects it on every served request) — so a spoof WITHOUT any CF
-      // fingerprint is the reliable direct-origin-probe signal. The hasCfRay
-      // field in the log settles, within a day of live traffic, whether HF's
-      // router forwards cf-* headers (if domain traffic ever logs with
-      // hasCfRay:false, the detector threshold can be revisited).
-      if (host0.endsWith(".hf.space") && xfHost && xfHost !== host0) {
-        const hasCfRay = Boolean(c.req.header("cf-ray"));
-        if (!hasCfRay) {
-          warnSpoofedForwardedHostThrottled(xfHost, host0, c.req.path, false);
-        }
-      }
-      if (isOperatorBearer(c.req.header("authorization"))) {
-        // Operator lane: fall through to the rest of the shield (rate limits,
-        // payload guard, etc.) but SKIP the host allowlist rejection below —
-        // the middleware must still call next(), never return early here.
-      } else {
-      // EXPLICIT allowlist — deliberately NOT built from CORS_ORIGINS: measured
-      // live, it contains the hf.space host itself, which would re-open the
-      // very door this gate closes.
-      const allowed = new Set<string>(["ahmedelbaz.qzz.io"]);
-      const fe = process.env.FRONTEND_URL ?? "";
-      if (fe) {
-        try {
-          allowed.add(new URL(fe).host.toLowerCase());
-        } catch {
-          allowed.add(fe.trim().toLowerCase());
-        }
-      }
-      if (!effective || !allowed.has(effective)) {
-        logger.warn("[Shield] Rejected request with disallowed host", {
-          path: c.req.path,
-          host: effective || "(none)",
-        });
-        // ✅ UX FIX (pre-launch audit run-2, shield.redirect-legacy-host): a
-        // human opening the legacy *.hf.space URL in a browser used to hit a
-        // bare `404 {"error":"Not Found"}` and read it as "the site is down"
-        // (it is live on the canonical domain). Browser NAVIGATIONS
-        // (GET/HEAD, non-API) are now 302-redirected to the canonical domain,
-        // preserving path + query. Everything else (API calls, POSTs —
-        // redirecting those would replay bodies into GETs) keeps the
-        // fail-closed 404 JSON.
-        const method = c.req.method.toUpperCase();
-        const isApiPath = c.req.path.startsWith("/api/");
-        if (!isApiPath && (method === "GET" || method === "HEAD")) {
-          const qs = new URL(c.req.raw.url).search || "";
-          return c.redirect(`https://ahmedelbaz.qzz.io${c.req.path}${qs}`, 302);
-        }
-        return c.json({ error: "Not Found" }, 404);
-      }
-      } // end else (non-operator: host allowlist enforcement)
+  if (process.env.EDGE_HOST_ENFORCE !== "1") return { action: "allow" };
+
+  const host0 = (getHeader("host") ?? "").trim().toLowerCase();
+  if (isHostGateExempt(path, host0, getHeader)) return { action: "allow" };
+
+  const xfHost = (getHeader("x-forwarded-host") ?? "").split(",")[0].trim().toLowerCase();
+  const effective = xfHost || host0;
+  // ✅ v1.1.3 HARDENING (origin E2E audit 2026-11-20): the space router
+  // passes a client-supplied x-forwarded-host through UNCHANGED (measured:
+  // `curl -H "x-forwarded-host: ahmedelbaz.qzz.io"` direct to the raw
+  // *.hf.space origin returned 200 for gated endpoints) — so this gate is
+  // spoofable by construction. Two zero-breakage levers shipped now:
+  //   1. OPERATOR LANE — a timing-safe EDGE_ORIGIN_SECRET Bearer proves
+  //      operator identity and bypasses the disguise, giving monitoring
+  //      and origin E2E a legitimate path (no header spoofing needed).
+  //   2. SPOOF DETECTION — whenever the gate passes on the RAW space host
+  //      via a client-supplied x-forwarded-host, a throttled warn lands in
+  //      the ops log, making direct-origin probing visible.
+  //   The cryptographic closure is a Cloudflare Worker injecting a secret
+  //   header on canonical-domain routes only (infra change, documented in
+  //   the E2E report) — every header at the container is client-writable,
+  //   so no app-side check can be stronger than this without it.
+  // Raw-origin spoof probe: host header is the space subdomain while a
+  // client-supplied x-forwarded-host claims a different (allowed) host.
+  // Requests that genuinely traversed Cloudflare always carry cf-ray (CF
+  // injects it on every served request) — so a spoof WITHOUT any CF
+  // fingerprint is the reliable direct-origin-probe signal. The hasCfRay
+  // field in the log settles, within a day of live traffic, whether HF's
+  // router forwards cf-* headers (if domain traffic ever logs with
+  // hasCfRay:false, the detector threshold can be revisited).
+  if (host0.endsWith(".hf.space") && xfHost && xfHost !== host0) {
+    const hasCfRay = Boolean(getHeader("cf-ray"));
+    if (!hasCfRay) {
+      warnSpoofedForwardedHostThrottled(xfHost, host0, path, false);
     }
   }
+  if (isOperatorBearer(getHeader("authorization"))) {
+    // Operator lane: fall through to the rest of the shield (rate limits,
+    // payload guard, etc.) but SKIP the host allowlist rejection below —
+    // the middleware must still call next(), never return early here.
+    return { action: "allow" };
+  }
+  // EXPLICIT allowlist — deliberately NOT built from CORS_ORIGINS: measured
+  // live, it contains the hf.space host itself, which would re-open the
+  // very door this gate closes.
+  const allowed = new Set<string>(["ahmedelbaz.qzz.io"]);
+  const fe = process.env.FRONTEND_URL ?? "";
+  if (fe) {
+    try {
+      allowed.add(new URL(fe).host.toLowerCase());
+    } catch {
+      allowed.add(fe.trim().toLowerCase());
+    }
+  }
+  if (effective && allowed.has(effective)) return { action: "allow" };
+
+  logger.warn("[Shield] Rejected request with disallowed host", {
+    path,
+    host: effective || "(none)",
+  });
+  // ✅ UX FIX (pre-launch audit run-2, shield.redirect-legacy-host): a
+  // human opening the legacy *.hf.space URL in a browser used to hit a
+  // bare `404 {"error":"Not Found"}` and read it as "the site is down"
+  // (it is live on the canonical domain). Browser NAVIGATIONS
+  // (GET/HEAD, non-API) are now 302-redirected to the canonical domain,
+  // preserving path + query. Everything else (API calls, POSTs —
+  // redirecting those would replay bodies into GETs) keeps the
+  // fail-closed 404 JSON.
+  const upperMethod = method.toUpperCase();
+  const isApiPath = path.startsWith("/api/");
+  if (!isApiPath && (upperMethod === "GET" || upperMethod === "HEAD")) {
+    const qs = new URL(rawUrl).search || "";
+    return { action: "redirect", location: `https://ahmedelbaz.qzz.io${path}${qs}` };
+  }
+  return { action: "reject404" };
+}
+
+export const shieldMiddleware = createMiddleware(async (c, next) => {
+  // ✅ SECURITY: EDGE_HOST_ENFORCE host allowlist — see decideHostGate() above
+  // for the full measured rationale, exemptions and operator lane.
+  const hostGate = decideHostGate(
+    c.req.path,
+    c.req.method,
+    c.req.raw.url,
+    (name) => c.req.header(name),
+  );
+  if (hostGate.action === "redirect") return c.redirect(hostGate.location, 302);
+  if (hostGate.action === "reject404") return c.json({ error: "Not Found" }, 404);
 
   const ip = getClientIp(c);
   const path = c.req.path;
