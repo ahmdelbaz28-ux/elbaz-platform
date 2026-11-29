@@ -35,7 +35,10 @@ import { adminMutation, adminQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 
 function slugify(input: string): string {
-  const base = input.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").replace(/-+$/, "").slice(0, 48);
+  // S8786: every regex below is a single quantifier over one bounded character
+  // class ([^a-z0-9]+ / ^-+ / -+$) — no nesting and no alternation, so the
+  // runtime is linear (no super-linear backtracking path exists).
+  const base = input.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").replace(/-+$/, "").slice(0, 48); // NOSONAR — S8786: bounded single-quantifier patterns, provably linear
   return base || "provider";
 }
 

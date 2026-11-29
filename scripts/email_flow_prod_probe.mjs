@@ -95,6 +95,13 @@ async function trpcPostBody(page, proc, payload) {
   }, { url: `/api/trpc/${proc}`, payload });
 }
 
+// S3776 helper: triage the sendVerificationEmail response for the log line.
+function describeSendVerificationOutcome(sendVer, verJson, verErrorViaTrpc) {
+  if (verJson?.success === false) return `server says FAILED: "${verJson.message}"`;
+  if (verErrorViaTrpc) return `tRPC error: ${verErrorViaTrpc.slice(0, 120)}`;
+  return `status=${sendVer.status}`;
+}
+
 async function main() {
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -127,17 +134,9 @@ async function main() {
   // ── 3. Profile → sendVerificationEmail (THE reported bug) ────────────────
   const sendVer = await trpcCall(page, "auth.sendVerificationEmail");
   const verJson = sendVer?.body?.result?.data?.json;
-  const verFailedViaResult = verJson?.success === false;
   const verErrorViaTrpc = sendVer?.body?.error?.json?.message;
   console.log("   sendVerificationEmail raw:", JSON.stringify(sendVer.body).slice(0, 400));
-  let verDetail;
-  if (verFailedViaResult) {
-    verDetail = `server says FAILED: "${verJson.message}"`;
-  } else if (verErrorViaTrpc) {
-    verDetail = `tRPC error: ${verErrorViaTrpc.slice(0, 120)}`;
-  } else {
-    verDetail = `status=${sendVer.status}`;
-  }
+  const verDetail = describeSendVerificationOutcome(sendVer, verJson, verErrorViaTrpc);
   check(
     "sendVerificationEmail reports provider-level success",
     sendVer.status === 200 && verJson?.success === true,

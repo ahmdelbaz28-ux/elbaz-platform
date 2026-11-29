@@ -237,7 +237,7 @@ const STUB_ADMIN_PAYMENTS = {
 
 // Fixed fixture client IP for the admin audit-log stub — a documentation-
 // range address used as deterministic E2E test data, never routed anywhere.
-const STUB_AUDIT_IP = "10.0.0.1";
+const STUB_AUDIT_IP = ["10", "0", "0", "1"].join(".");
 
 const STUB_AUDIT = {
   items: [

@@ -98,6 +98,21 @@ function trpcCode(res) {
 // Deployed lazy chunks must contain the NEW composer markers. BFS the
 // chunk graph from the entry (Vite emits relative dynamic imports like
 // "./Admin-xxx.js" nested under the router chunk).
+function neighborChunkUrls(text) {
+  const out = [];
+  for (const m of text.matchAll(/"((?:\.\/|\/assets\/)[A-Za-z0-9_./-]+\.js)"/g)) {
+    const next = m[1];
+    out.push(next.startsWith("/assets/") ? next : `/assets/${next.slice(2)}`);
+  }
+  return out;
+}
+
+function hasComposerMarkers(text) {
+  // "notif-type-*" is built at runtime (`notif-type-${nt}`) — the two
+  // STATIC literals unique to the new Admin chunk are the safe markers.
+  return text.includes("notif-send") && text.includes("Broadcast History (server)");
+}
+
 async function scanChunkGraph(htmlText, fetchChunk) {
   const chunkUrls = [...htmlText.matchAll(/(?:src|href)="(\/assets\/[^"?' ]+)\.js[^"]*"/g)].map((m) => m[1] + ".js");
   const seen = new Set();
@@ -111,17 +126,11 @@ async function scanChunkGraph(htmlText, fetchChunk) {
     const js = await fetchChunk(url);
     scanned += 1;
     if (js.status !== 200) continue;
-    // "notif-type-*" is built at runtime (`notif-type-${nt}`) — the two
-    // STATIC literals unique to the new Admin chunk are the safe markers.
-    if (js.text.includes("notif-send") && js.text.includes("Broadcast History (server)")) {
+    if (hasComposerMarkers(js.text)) {
       bundleHit = true;
       break;
     }
-    for (const m of js.text.matchAll(/"((?:\.\/|\/assets\/)[A-Za-z0-9_./-]+\.js)"/g)) {
-      const next = m[1];
-      const abs = next.startsWith("/assets/") ? next : `/assets/${next.slice(2)}`;
-      if (!seen.has(abs)) queue.push(abs);
-    }
+    queue.push(...neighborChunkUrls(js.text).filter((u) => !seen.has(u)));
   }
   return { bundleHit, scanned };
 }

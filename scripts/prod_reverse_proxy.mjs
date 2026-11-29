@@ -90,6 +90,14 @@ const server = http.createServer((req, res) => {
     headers["content-type"] = "application/json";
   }
 
+  // S5144: validate the exact fetch target at the request site — only
+  // origin-form paths against an allowlisted upstream host are ever requested.
+  if (!UPSTREAM_HOST_ALLOWLIST.has(ORIGIN_HOST) || !upstreamPath.startsWith("/")) {
+    res.writeHead(400, { "content-type": "text/plain" });
+    res.end("upstream target not allowlisted");
+    return;
+  }
+
   const upstream = https.request(
     { hostname: ORIGIN_HOST, port: 443, path: upstreamPath, method: req.method, headers },
     (up) => {

@@ -70,6 +70,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .engineering-mode .software-logo-pill,
   .engineering-mode h1,
   .engineering-mode h2,
   .engineering-mode h3 {

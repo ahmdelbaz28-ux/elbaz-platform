@@ -460,21 +460,24 @@ function candidateScore(
   return score;
 }
 
+/** Shared label-placement context (sheet geometry + collision state). */
+interface LabelPlacementCtx {
+  placed: PlacedElement[];
+  taken: BBox[];
+  titleBox: BBox | null;
+  width: number;
+  height: number;
+  wirePts: Pt[][];
+  theme: Theme;
+}
+
 /**
  * Place ONE label: first candidate spot whose box collides with NOTHING wins;
  * least-colliding spot keeps output deterministic on dense sheets. Pushes the
  * winning box into `taken` and returns the SVG, or null when no label / no spot.
  */
-function placeOneLabel(
-  p: PlacedElement,
-  placed: PlacedElement[],
-  taken: BBox[],
-  titleBox: BBox | null,
-  width: number,
-  height: number,
-  wirePts: Pt[][],
-  theme: Theme,
-): string | null {
+function placeOneLabel(p: PlacedElement, ctx: LabelPlacementCtx): string | null {
+  const { placed, taken, titleBox, width, height, wirePts, theme } = ctx;
   const label = (p.el.label ?? "").trim();
   if (!label) return null;
   const w = textWidth(label, LABEL_FONT);
@@ -508,7 +511,7 @@ function placeLabels(
   const taken: BBox[] = [];
   const out: string[] = [];
   for (const p of placed) {
-    const svg = placeOneLabel(p, placed, taken, titleBox, width, height, wirePts, theme);
+    const svg = placeOneLabel(p, { placed, taken, titleBox, width, height, wirePts, theme });
     if (svg) out.push(svg);
   }
   return out.join("");

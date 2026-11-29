@@ -306,7 +306,8 @@ export const enrollmentAdminProcedures = {
       if (input.status !== "all") conditions.push(eq(enrollments.status, input.status));
       const search = input.search.trim();
       if (search) {
-        const pattern = `%${search.replace(/[%_]/g, (m) => `\\${m}`)}%`;
+        const escaped = search.replace(/[%_]/g, (m) => `\\${m}`);
+        const pattern = `%${escaped}%`;
         const match = or(
           like(users.email, pattern),
           like(users.username, pattern),
@@ -366,7 +367,7 @@ export const enrollmentAdminProcedures = {
         .where(and(eq(enrollments.courseId, input.courseId), eq(enrollments.userId, input.userId)))
         .limit(1);
 
-      if (existing && existing.status === "active") {
+      if (existing?.status === "active") {
         return { success: true, alreadyActive: true };
       }
 
@@ -449,7 +450,8 @@ export const enrollmentAdminProcedures = {
     .input(z.object({ q: z.string().min(2).max(100) }))
     .query(async ({ input }) => {
       const db = getDb();
-      const pattern = `%${input.q.trim().replace(/[%_]/g, (m) => `\\${m}`)}%`;
+      const escaped = input.q.trim().replace(/[%_]/g, (m) => `\\${m}`);
+      const pattern = `%${escaped}%`;
       const rows = await db
         .select({ id: users.id, username: users.username, email: users.email, fullName: users.name, role: users.role })
         .from(users)

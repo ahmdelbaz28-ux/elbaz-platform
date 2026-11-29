@@ -374,10 +374,11 @@ export async function testByokProvider(params: {
       return { ok: false, latencyMs, error: "النموذج استجاب بمحتوى فارغ — تحقق من اسم النموذج" };
     }
     return { ok: true, latencyMs };
-  } catch (err) {
-    // err is deliberately not surfaced: a fetch failure carries no user-actionable
-    // detail and raw provider text may echo request internals — the two localized
-    // verdicts below (cancelled vs unreachable) are the test-button contract.
+  } catch {
+    // Intentionally not surfaced: a fetch failure carries no user-actionable
+    // detail and raw provider text may echo request internals — the two
+    // localized verdicts below (cancelled vs unreachable) are the test-button
+    // contract, so the raw exception binding is deliberately omitted.
     headerTimeout.done();
     if (params.abortSignal?.aborted) return { ok: false, latencyMs: Date.now() - startedAt, error: "أُلغيت عملية الاختبار" };
     return { ok: false, latencyMs: Date.now() - startedAt, error: "تعذر الوصول إلى المزود — تحقق من العنوان والاتصال" };

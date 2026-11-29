@@ -16,6 +16,7 @@ import json, os, subprocess, sys, tempfile, time
 
 BASE = "http://127.0.0.1:3999"
 OUT = "/home/z/my-project/download/growth_smoke"
+CONTENT_TYPE_JSON = "application/json"
 subprocess.run(["mkdir", "-p", OUT], check=True)
 
 fails = []
@@ -100,13 +101,13 @@ def setup_routes(pg, authed):
         url = route.request.url
         for needle, payload in routes:
             if needle in url:
-                return route.fulfill(status=200, content_type="application/json", body=json.dumps(payload))
+                return route.fulfill(status=200, content_type=CONTENT_TYPE_JSON, body=json.dumps(payload))
         if "settings.getSection" in url and "subscribeGate" in url:
-            return route.fulfill(status=200, content_type="application/json",
+            return route.fulfill(status=200, content_type=CONTENT_TYPE_JSON,
                                  body=json.dumps(env_of({"enabled": "false"})))
         for needle, payload in routes_tail:
             if needle in url:
-                return route.fulfill(status=200, content_type="application/json", body=json.dumps(payload))
+                return route.fulfill(status=200, content_type=CONTENT_TYPE_JSON, body=json.dumps(payload))
         # everything else passes through (SPA static, health, etc.)
         return route.continue_()
 

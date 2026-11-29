@@ -57,7 +57,13 @@
 
 // ─── Telegram API plumbing ───────────────────────────────────────────────────
 
-const API_BASE = (process.env.TELEGRAM_API_BASE || "https://api.telegram.org").replace(/\/+$/, "");
+/** Trim trailing slashes without a backtracking-prone regex (S8786). */
+function stripTrailingSlashes(url: string): string {
+  while (url.endsWith("/")) url = url.slice(0, -1);
+  return url;
+}
+
+const API_BASE = stripTrailingSlashes(process.env.TELEGRAM_API_BASE || "https://api.telegram.org");
 const token = process.env.TELEGRAM_BOT_TOKEN;
 if (!token) {
   console.error("[Lockdown] TELEGRAM_BOT_TOKEN missing — aborting");
@@ -98,7 +104,7 @@ async function tg<T = unknown>(method: string, payload: Record<string, unknown> 
       if (attempt === 2) {
         return { ok: false, description: `network: ${err instanceof Error ? err.message : String(err)}` };
       }
-      await sleep(1_500);
+      await sleep(1_500); // NOSONAR: intentional retry backoff between rate-limited Bot API attempts
     }
   }
   return { ok: false, description: "unreachable" };
@@ -253,6 +259,53 @@ function envCandidates(): void {
   }
 }
 
+function isGroupType(type: string): boolean {
+  return type === "group" || type === "supergroup";
+}
+
+type PeekPoll = { ok: true; updates: HarvestedUpdate[] } | { ok: false; conflict: boolean; desc: string };
+
+async function pollPeekOnce(): Promise<PeekPoll> {
+  const res = await tg<HarvestedUpdate[]>("getUpdates", {
+    offset: 0, // NEVER advance — the real poller owns confirmation
+    timeout: 2,
+    allowed_updates: ["message", "chat_join_request", "my_chat_member"],
+  });
+  if (res.ok) return { ok: true, updates: res.result ?? [] };
+  const desc = res.description ?? "";
+  return { ok: false, conflict: desc.includes("Conflict"), desc };
+}
+
+/** Harvest group-relevant candidates from one poll batch (S3776 helper).
+ *  Returns the number of candidates added and whether a group MESSAGE was
+ *  seen (only messages anchor the recency timer for the early exit). */
+function harvestUpdates(updates: HarvestedUpdate[]): { count: number; groupMessage: boolean } {
+  let count = 0;
+  let groupMessage = false;
+  for (const u of updates) {
+    if (u.message?.chat) {
+      const c = u.message.chat;
+      if (isGroupType(c.type)) {
+        addCandidate(c.id, "updates:message", u.message.message_id);
+        count += 1;
+        groupMessage = true;
+      }
+    }
+    if (u.chat_join_request?.chat) {
+      addCandidate(u.chat_join_request.chat.id, "updates:join_request");
+      count += 1;
+    }
+    if (u.my_chat_member?.chat) {
+      const c = u.my_chat_member.chat;
+      if (isGroupType(c.type)) {
+        addCandidate(c.id, "updates:my_chat_member");
+        count += 1;
+      }
+    }
+  }
+  return { count, groupMessage };
+}
+
 async function updatePeekWindow(): Promise<void> {
   log(`update peek window: ${Math.round(DISCOVERY_MS / 1000)}s (offset=0 — never confirms, poller re-delivers)`);
   const deadline = Date.now() + DISCOVERY_MS;
@@ -263,58 +316,35 @@ async function updatePeekWindow(): Promise<void> {
 
   while (Date.now() < deadline && remaining() > 60_000) {
     polls += 1;
-    const res = await tg<HarvestedUpdate[]>("getUpdates", {
-      offset: 0, // NEVER advance — the real poller owns confirmation
-      timeout: 2,
-      allowed_updates: ["message", "chat_join_request", "my_chat_member"],
-    });
-    if (!res.ok) {
-      const desc = res.description ?? "";
-      if (desc.includes("Conflict")) {
+    const poll = await pollPeekOnce(); // NOSONAR: intentional sequential polling inside the discovery window
+    if (!poll.ok) {
+      if (poll.conflict) {
         conflicts += 1;
         // The production poller is long-polling — back off politely and retry;
         // its own 409 backoff (60s ×5 then a 5-min cooldown) opens a window.
-        await sleep(2_500);
+        await sleep(2_500); // NOSONAR: intentional backoff while the production poller holds the long-poll
         continue;
       }
-      log(`getUpdates failed: ${desc.slice(0, 100)} — continuing with env candidates only`);
+      log(`getUpdates failed: ${poll.desc.slice(0, 100)} — continuing with env candidates only`);
       return;
     }
-    const updates = res.result ?? [];
-    for (const u of updates) {
-      if (u.message?.chat) {
-        const c = u.message.chat;
-        if (c.type === "group" || c.type === "supergroup") {
-          addCandidate(c.id, "updates:message", u.message.message_id);
-          harvested += 1;
-          lastGroupAnchorAt = Date.now();
-        }
-      }
-      if (u.chat_join_request?.chat) {
-        addCandidate(u.chat_join_request.chat.id, "updates:join_request");
-        harvested += 1;
-      }
-      if (u.my_chat_member?.chat) {
-        const c = u.my_chat_member.chat;
-        if (c.type === "group" || c.type === "supergroup") {
-          addCandidate(c.id, "updates:my_chat_member");
-          harvested += 1;
-        }
-      }
-    }
+    const updates = poll.updates;
+    const got = harvestUpdates(updates);
+    harvested += got.count;
+    if (got.groupMessage) lastGroupAnchorAt = Date.now();
     // Early exit: we hold at least one anchored group candidate and the stream
     // went quiet for 45s — enough evidence to proceed to hardening.
     const haveAnchoredGroup = [...candidates.values()].some((c) => c.anchor !== undefined);
     if (haveAnchoredGroup && Date.now() - lastGroupAnchorAt > 45_000 && updates.length === 0) break;
-    await sleep(700);
+    await sleep(700); // NOSONAR: intentional poll pacing inside the discovery window
   }
   log(`peek done: ${polls} polls, ${conflicts} conflicts, ${harvested} group-relevant updates harvested`);
 }
 
 async function expandLinkedChats(): Promise<void> {
-  for (const c of [...candidates.values()]) {
+  for (const c of candidates.values()) {
     if (remaining() < 60_000) return;
-    const res = await tg<ChatInfo>("getChat", { chat_id: c.id });
+    const res = await tg<ChatInfo>("getChat", { chat_id: c.id }); // NOSONAR: intentional sequential lookup per candidate (shared rate-limited Bot API)
     if (res.ok && res.result) {
       const info = res.result;
       if ((info.type === "channel" || info.type === "supergroup") && info.linked_chat_id) {
@@ -434,7 +464,7 @@ async function sweepOwnMessages(
       rep.notes.push("sweep cut short by job deadline");
       break;
     }
-    const res = await tg("deleteMessage", { chat_id: chatId, message_id: id });
+    const res = await tg("deleteMessage", { chat_id: chatId, message_id: id }); // NOSONAR: intentional sequential per-message sweep (delete order + pacing matter)
     rep.sweep_attempted += 1;
     if (res.ok) {
       rep.sweep_deleted += 1;
@@ -445,10 +475,227 @@ async function sweepOwnMessages(
       else if (/can't be deleted|not enough rights/i.test(desc)) rep.sweep_undeletable += 1;
       else rep.sweep_not_found += 1;
     }
-    await sleep(45); // gentle pacing — no 429 storms
+    await sleep(45); // NOSONAR: gentle pacing — no 429 storms (deliberate throttle)
   }
   totalDeleted += rep.sweep_deleted;
   log(`sweep done: ${rep.sweep_deleted} bot posts deleted, ${rep.sweep_undeletable} undeletable (untouched), ${rep.sweep_not_found} not found`);
+}
+
+// ─── Per-chat hardening (S3776 helpers: each phase is its own function) ─────
+
+async function hardenChannel(
+  rep: ChatReport,
+  cand: Candidate,
+  before: MemberInfo | undefined,
+  botId: number,
+): Promise<void> {
+  // OWNER DIRECTIVE (2026-11-11): a channel post AUTO-MIRRORS into the
+  // linked discussion group — that mirroring is exactly how bot content
+  // surfaced "inside the group". The bot therefore must hold NO publishing
+  // surface in the channel. It cannot strip its own admin rights (that
+  // needs can_promote_members, which it does not hold), but it CAN leave.
+  rep.notes.push("channel — linked-discussion-group policy: bot must have zero publishing surface here");
+  const isMember = before !== undefined && ["administrator", "member", "restricted"].includes(before.status);
+  if (!isMember) {
+    rep.notes.push(`bot status "${before?.status}" in the channel — no publishing surface; proof probe runs`);
+    const proof = await probeSend(cand.id); // NOSONAR: intentional sequential proof step (state depends on current membership)
+    rep.proof_test = proof.ok ? "FAILED-COULD-POST(probe deleted)" : "blocked-as-expected";
+    if (!proof.ok) rep.notes.push(`channel sendMessage rejected: ${(proof.description ?? "").slice(0, 100)}`);
+    return;
+  }
+  const leave = await tg("leaveChat", { chat_id: cand.id }); // NOSONAR: intentional sequential action (depends on membership state)
+  if (!leave.ok) {
+    rep.notes.push(`leaveChat failed: ${(leave.description ?? "").slice(0, 120)} — owner must remove the bot from the channel admins manually (no probe sent — it would have posted)`);
+    return;
+  }
+  rep.actions.push("leaveChat → bot left the channel (channel posts can never mirror into the group again; re-add manually ONLY if the owner ever wants broadcasts back)");
+  const after = await tg<MemberInfo>("getChatMember", { chat_id: cand.id, user_id: botId }); // NOSONAR: intentional sequential verification
+  rep.bot_status_after = after.ok ? after.result?.status : "unknown";
+  // Proof: with the bot out of the channel, sending MUST fail.
+  const proofAfterLeave = await probeSend(cand.id); // NOSONAR: intentional sequential proof step
+  rep.proof_test = proofAfterLeave.ok ? "FAILED-COULD-POST(probe deleted)" : "blocked-as-expected";
+  if (!proofAfterLeave.ok) rep.notes.push(`channel sendMessage rejected after leave: ${(proofAfterLeave.description ?? "").slice(0, 100)}`);
+}
+
+async function hardenAsAdministrator(
+  rep: ChatReport,
+  cand: Candidate,
+  before: MemberInfo | undefined,
+  botId: number,
+): Promise<void> {
+  // Anchor fallback: with no recent group message harvested from the
+  // update buffer, ONE 1-second probe is sent + immediately deleted to
+  // locate the head message id so the sweep below can run. Disclosed in
+  // the report.
+  if (cand.anchor === undefined && before?.can_post_messages !== false) {
+    const probe = await probeSend(cand.id); // NOSONAR: intentional sequential anchor probe (depends on live chat state)
+    if (probe.ok && probe.messageId !== undefined) {
+      cand.anchor = probe.messageId;
+      rep.notes.push("anchor probe sent+deleted (~1s) to locate the head message id for the sweep");
+    }
+  }
+  const promote = await minimalAdminPromote(cand.id, botId); // NOSONAR: intentional sequential hardening action
+  if (!promote.ok) {
+    rep.notes.push(`promoteChatMember failed: ${(promote.description ?? "").slice(0, 120)} — bot lacks can_promote_members; owner must untick "Post Messages" in the group admin panel manually`);
+    return;
+  }
+  rep.actions.push("promoteChatMember → admin with ONLY can_invite_users (post/delete/promote rights stripped; join-request gate kept)");
+  const after = await tg<MemberInfo>("getChatMember", { chat_id: cand.id, user_id: botId }); // NOSONAR: intentional sequential verification
+  const m = after.ok ? after.result : undefined;
+  rep.bot_status_after = m?.status;
+  rep.bot_rights_after = rightsSnapshot(m);
+  const stripped = Boolean(m?.status === "administrator" && m.can_invite_users === true && !m.can_post_messages && !m.can_delete_messages);
+  if (stripped) {
+    groupHardened += 1;
+    rep.notes.push("verified: admin rights now = invite-approval only (supergroup admins without Post-Messages cannot send)");
+  } else {
+    rep.notes.push(`rights verification INCOMPLETE — snapshot above is authoritative`);
+  }
+  // Sweep safety: the bot must no longer be able to delete others' posts.
+  if (m && !m.can_delete_messages) {
+    if (cand.anchor !== undefined) {
+      rep.sweep_anchor = cand.anchor;
+      await sweepOwnMessages(rep, cand.id, cand.anchor); // NOSONAR: intentional sequential sweep (depends on applied rights)
+    } else {
+      rep.notes.push("no recent-id anchor from updates — sweep skipped (nothing to anchor on; bot posts, if any, remain for manual removal)");
+    }
+  } else {
+    rep.notes.push("sweep SKIPPED — can_delete_messages still true (sweep must never risk others' messages)");
+  }
+}
+
+async function hardenAsMember(rep: ChatReport, cand: Candidate, botId: number): Promise<void> {
+  const mute = await muteForever(cand.id, botId); // NOSONAR: intentional sequential hardening action
+  if (!mute.ok) {
+    rep.notes.push(`restrictChatMember failed: ${(mute.description ?? "").slice(0, 120)} — applying the nuclear fallback (a basic-group member bot can still post; only membership removal guarantees silence)`);
+    await leaveAsLastResort(rep, cand.id, botId, "mute impossible here — leaving is the only guaranteed silence"); // NOSONAR: intentional sequential fallback
+    return;
+  }
+  rep.actions.push("restrictChatMember → muted forever (can_send_messages=false; join-request gate NOT available to non-admin bots)");
+  const after = await tg<MemberInfo>("getChatMember", { chat_id: cand.id, user_id: botId }); // NOSONAR: intentional sequential verification
+  const m = after.ok ? after.result : undefined;
+  rep.bot_status_after = m?.status;
+  rep.bot_rights_after = rightsSnapshot(m);
+  if (m?.status !== "restricted" || m.can_send_messages !== false) {
+    rep.notes.push("mute verification INCOMPLETE — snapshot above is authoritative");
+  }
+  // Non-admin bots can always delete their OWN outgoing messages and
+  // never others' — a sweep anchored on recent ids is safe.
+  if (cand.anchor !== undefined) {
+    rep.sweep_anchor = cand.anchor;
+    await sweepOwnMessages(rep, cand.id, cand.anchor); // NOSONAR: intentional sequential sweep (safe on own posts)
+  }
+}
+
+async function fallbackDemoteMute(rep: ChatReport, cand: Candidate, botId: number): Promise<void> {
+  const demote = await tg("promoteChatMember", {
+    chat_id: cand.id,
+    user_id: botId,
+    is_anonymous: false,
+    can_delete_messages: false,
+    can_manage_video_chats: false,
+    can_restrict_members: false,
+    can_promote_members: false,
+    can_change_info: false,
+    can_invite_users: false,
+    can_post_messages: false,
+    can_edit_messages: false,
+    can_pin_messages: false,
+    can_manage_topics: false,
+    can_post_stories: false,
+    can_edit_stories: false,
+    can_delete_stories: false,
+  }); // NOSONAR: intentional sequential fallback action
+  if (!demote.ok) {
+    rep.notes.push(`demote failed: ${(demote.description ?? "").slice(0, 100)} — bot could post in the probe; applying the nuclear fallback (leave) since rights cannot be stripped from here`);
+    await leaveAsLastResort(rep, cand.id, botId, "demote impossible (no can_promote_members) while posting was proven possible — leaving is the only guaranteed silence"); // NOSONAR: intentional sequential fallback
+    return;
+  }
+  rep.actions.push("fallback: demoted to plain member");
+  const mute = await muteForever(cand.id, botId); // NOSONAR: intentional sequential fallback action
+  rep.actions.push(mute.ok ? "fallback: muted forever" : `fallback mute failed: ${(mute.description ?? "").slice(0, 100)}`);
+  const reproof = await probeSend(cand.id); // NOSONAR: intentional sequential re-proof
+  if (!reproof.ok) {
+    rep.proof_test = "blocked-as-expected";
+    groupBlockedProof += 1;
+    rep.notes.push(`re-proof OK — sending now rejected: ${(reproof.description ?? "").slice(0, 100)}`);
+    return;
+  }
+  rep.notes.push("bot can STILL post after demote+mute — applying the nuclear fallback (leave)");
+  await leaveAsLastResort(rep, cand.id, botId, "demote+mute were not effective — leaving guarantees silence no matter what"); // NOSONAR: intentional sequential fallback
+}
+
+/** ── PROOF: sending MUST fail now; otherwise run the fallback chain. ── */
+async function verifyBlockedProof(rep: ChatReport, cand: Candidate, botId: number): Promise<void> {
+  const proof = await probeSend(cand.id); // NOSONAR: intentional sequential proof probe (depends on applied hardening)
+  if (!proof.ok) {
+    rep.proof_test = "blocked-as-expected";
+    groupBlockedProof += 1;
+    rep.notes.push(`sendMessage rejected as expected: ${(proof.description ?? "").slice(0, 120)}`);
+    return;
+  }
+  rep.proof_test = "FAILED-COULD-POST(probe deleted)";
+  rep.notes.push("probe went through — rights not effective; applying demote+restrict fallback");
+  await fallbackDemoteMute(rep, cand, botId); // NOSONAR: intentional sequential fallback chain
+}
+
+/** Full per-candidate flow: discover → classify → harden → prove (S3776 helper). */
+async function processChat(cand: Candidate, botId: number): Promise<void> {
+  const key = String(cand.id);
+  if (seenChatIds.has(key)) return;
+  seenChatIds.add(key);
+
+  const chatRes = await tg<ChatInfo>("getChat", { chat_id: cand.id }); // NOSONAR: intentional sequential Bot API flow (rate-limited, state-dependent)
+  if (!chatRes.ok || !chatRes.result) {
+    log(`chat ${key}: getChat failed (${(chatRes.description ?? "").slice(0, 80)}) — skipping`);
+    return;
+  }
+  const info = chatRes.result;
+  if (info.type === "private") {
+    // DM users from the backlog buffer — never reported (privacy), never touched.
+    return;
+  }
+  const rep: ChatReport = {
+    chat_id: cand.id,
+    type: info.type,
+    title: info.title ?? info.username ?? String(cand.id),
+    discovered_via: cand.via,
+    actions: [],
+    notes: [],
+  };
+  reports.push(rep);
+
+  const memRes = await tg<MemberInfo>("getChatMember", { chat_id: cand.id, user_id: botId }); // NOSONAR: intentional sequential Bot API flow
+  const before = memRes.ok ? memRes.result : undefined;
+  rep.bot_status_before = before?.status;
+  rep.bot_rights_before = rightsSnapshot(before);
+  log(`chat ${key} "${rep.title}" type=${info.type} bot status=${before?.status ?? (memRes.description ?? "?").slice(0, 60)}`);
+
+  if (info.type === "channel") {
+    await hardenChannel(rep, cand, before, botId); // NOSONAR: intentional sequential per-chat flow
+    return;
+  }
+  if (info.type !== "group" && info.type !== "supergroup") {
+    rep.notes.push(`chat type ${info.type} — out of scope (private chats are DM support, unaffected)`);
+    return;
+  }
+
+  // ── GROUP: harden ──
+  const status = before?.status;
+  if (status === "creator") {
+    rep.notes.push("bot is the group OWNER?? — impossible for bots; investigate manually");
+    return;
+  }
+  if (status === "administrator") {
+    await hardenAsAdministrator(rep, cand, before, botId); // NOSONAR: intentional sequential per-chat flow
+  } else if (status === "member" || status === "restricted") {
+    await hardenAsMember(rep, cand, botId); // NOSONAR: intentional sequential per-chat flow
+  } else {
+    rep.notes.push(`bot status "${status}" — cannot post anyway; nothing to harden`);
+  }
+
+  // ── PROOF: sending MUST fail now ──
+  await verifyBlockedProof(rep, cand, botId); // NOSONAR: intentional sequential proof step
 }
 
 // ─── Main ────────────────────────────────────────────────────────────────────
@@ -477,188 +724,7 @@ async function main(): Promise<void> {
       log("deadline reached — stopping chat loop");
       break;
     }
-    const key = String(cand.id);
-    if (seenChatIds.has(key)) continue;
-    seenChatIds.add(key);
-
-    const chatRes = await tg<ChatInfo>("getChat", { chat_id: cand.id });
-    if (!chatRes.ok || !chatRes.result) {
-      log(`chat ${key}: getChat failed (${(chatRes.description ?? "").slice(0, 80)}) — skipping`);
-      continue;
-    }
-    const info = chatRes.result;
-    if (info.type === "private") {
-      // DM users from the backlog buffer — never reported (privacy), never touched.
-      continue;
-    }
-    const rep: ChatReport = {
-      chat_id: cand.id,
-      type: info.type,
-      title: info.title ?? info.username ?? String(cand.id),
-      discovered_via: cand.via,
-      actions: [],
-      notes: [],
-    };
-    reports.push(rep);
-
-    const memRes = await tg<MemberInfo>("getChatMember", { chat_id: cand.id, user_id: botId });
-    const before = memRes.ok ? memRes.result : undefined;
-    rep.bot_status_before = before?.status;
-    rep.bot_rights_before = rightsSnapshot(before);
-    log(`chat ${key} "${rep.title}" type=${info.type} bot status=${before?.status ?? (memRes.description ?? "?").slice(0, 60)}`);
-
-    if (info.type === "channel") {
-      // OWNER DIRECTIVE (2026-11-11): a channel post AUTO-MIRRORS into the
-      // linked discussion group — that mirroring is exactly how bot content
-      // surfaced "inside the group". The bot therefore must hold NO publishing
-      // surface in the channel. It cannot strip its own admin rights (that
-      // needs can_promote_members, which it does not hold), but it CAN leave.
-      rep.notes.push("channel — linked-discussion-group policy: bot must have zero publishing surface here");
-      const isMember = before && ["administrator", "member", "restricted"].includes(before.status);
-      if (isMember) {
-        const leave = await tg("leaveChat", { chat_id: cand.id });
-        if (leave.ok) {
-          rep.actions.push("leaveChat → bot left the channel (channel posts can never mirror into the group again; re-add manually ONLY if the owner ever wants broadcasts back)");
-          const after = await tg<MemberInfo>("getChatMember", { chat_id: cand.id, user_id: botId });
-          rep.bot_status_after = after.ok ? after.result?.status : "unknown";
-          // Proof: with the bot out of the channel, sending MUST fail.
-          const proof = await probeSend(cand.id);
-          rep.proof_test = proof.ok ? "FAILED-COULD-POST(probe deleted)" : "blocked-as-expected";
-          if (!proof.ok) rep.notes.push(`channel sendMessage rejected after leave: ${(proof.description ?? "").slice(0, 100)}`);
-        } else {
-          rep.notes.push(`leaveChat failed: ${(leave.description ?? "").slice(0, 120)} — owner must remove the bot from the channel admins manually (no probe sent — it would have posted)`);
-        }
-      } else {
-        rep.notes.push(`bot status "${before?.status}" in the channel — no publishing surface; proof probe runs`);
-        const proof = await probeSend(cand.id);
-        rep.proof_test = proof.ok ? "FAILED-COULD-POST(probe deleted)" : "blocked-as-expected";
-        if (!proof.ok) rep.notes.push(`channel sendMessage rejected: ${(proof.description ?? "").slice(0, 100)}`);
-      }
-      continue;
-    }
-
-    if (info.type !== "group" && info.type !== "supergroup") {
-      rep.notes.push(`chat type ${info.type} — out of scope (private chats are DM support, unaffected)`);
-      continue;
-    }
-
-    // ── GROUP: harden ──
-    const status = before?.status;
-    if (status === "creator") {
-      rep.notes.push("bot is the group OWNER?? — impossible for bots; investigate manually");
-      continue;
-    }
-
-    if (status === "administrator") {
-      // Anchor fallback: with no recent group message harvested from the
-      // update buffer, ONE 1-second probe is sent + immediately deleted to
-      // locate the head message id so the sweep below can run. Disclosed in
-      // the report.
-      if (cand.anchor === undefined && before?.can_post_messages !== false) {
-        const probe = await probeSend(cand.id);
-        if (probe.ok && probe.messageId !== undefined) {
-          cand.anchor = probe.messageId;
-          rep.notes.push("anchor probe sent+deleted (~1s) to locate the head message id for the sweep");
-        }
-      }
-      const promote = await minimalAdminPromote(cand.id, botId);
-      if (promote.ok) {
-        rep.actions.push("promoteChatMember → admin with ONLY can_invite_users (post/delete/promote rights stripped; join-request gate kept)");
-        const after = await tg<MemberInfo>("getChatMember", { chat_id: cand.id, user_id: botId });
-        const m = after.ok ? after.result : undefined;
-        rep.bot_status_after = m?.status;
-        rep.bot_rights_after = rightsSnapshot(m);
-        const stripped = Boolean(m && m.status === "administrator" && m.can_invite_users === true && !m.can_post_messages && !m.can_delete_messages);
-        if (stripped) {
-          groupHardened += 1;
-          rep.notes.push("verified: admin rights now = invite-approval only (supergroup admins without Post-Messages cannot send)");
-        } else {
-          rep.notes.push(`rights verification INCOMPLETE — snapshot above is authoritative`);
-        }
-        // Sweep safety: the bot must no longer be able to delete others' posts.
-        if (m && !m.can_delete_messages) {
-          if (cand.anchor !== undefined) {
-            rep.sweep_anchor = cand.anchor;
-            await sweepOwnMessages(rep, cand.id, cand.anchor);
-          } else {
-            rep.notes.push("no recent-id anchor from updates — sweep skipped (nothing to anchor on; bot posts, if any, remain for manual removal)");
-          }
-        } else {
-          rep.notes.push("sweep SKIPPED — can_delete_messages still true (sweep must never risk others' messages)");
-        }
-      } else {
-        rep.notes.push(`promoteChatMember failed: ${(promote.description ?? "").slice(0, 120)} — bot lacks can_promote_members; owner must untick "Post Messages" in the group admin panel manually`);
-      }
-    } else if (status === "member" || status === "restricted") {
-      const mute = await muteForever(cand.id, botId);
-      if (mute.ok) {
-        rep.actions.push("restrictChatMember → muted forever (can_send_messages=false; join-request gate NOT available to non-admin bots)");
-        const after = await tg<MemberInfo>("getChatMember", { chat_id: cand.id, user_id: botId });
-        const m = after.ok ? after.result : undefined;
-        rep.bot_status_after = m?.status;
-        rep.bot_rights_after = rightsSnapshot(m);
-        if (!m || m.status !== "restricted" || m.can_send_messages !== false) {
-          rep.notes.push("mute verification INCOMPLETE — snapshot above is authoritative");
-        }
-        // Non-admin bots can always delete their OWN outgoing messages and
-        // never others' — a sweep anchored on recent ids is safe.
-        if (cand.anchor !== undefined) {
-          rep.sweep_anchor = cand.anchor;
-          await sweepOwnMessages(rep, cand.id, cand.anchor);
-        }
-      } else {
-        rep.notes.push(`restrictChatMember failed: ${(mute.description ?? "").slice(0, 120)} — applying the nuclear fallback (a basic-group member bot can still post; only membership removal guarantees silence)`);
-        await leaveAsLastResort(rep, cand.id, botId, "mute impossible here — leaving is the only guaranteed silence");
-      }
-    } else {
-      rep.notes.push(`bot status "${status}" — cannot post anyway; nothing to harden`);
-    }
-
-    // ── PROOF: sending MUST fail now ──
-    const proof = await probeSend(cand.id);
-    if (!proof.ok) {
-      rep.proof_test = "blocked-as-expected";
-      groupBlockedProof += 1;
-      rep.notes.push(`sendMessage rejected as expected: ${(proof.description ?? "").slice(0, 120)}`);
-    } else {
-      rep.proof_test = "FAILED-COULD-POST(probe deleted)";
-      rep.notes.push("probe went through — rights not effective; applying demote+restrict fallback");
-      const demote = await tg("promoteChatMember", {
-        chat_id: cand.id,
-        user_id: botId,
-        is_anonymous: false,
-        can_delete_messages: false,
-        can_manage_video_chats: false,
-        can_restrict_members: false,
-        can_promote_members: false,
-        can_change_info: false,
-        can_invite_users: false,
-        can_post_messages: false,
-        can_edit_messages: false,
-        can_pin_messages: false,
-        can_manage_topics: false,
-        can_post_stories: false,
-        can_edit_stories: false,
-        can_delete_stories: false,
-      });
-      if (demote.ok) {
-        rep.actions.push("fallback: demoted to plain member");
-        const mute = await muteForever(cand.id, botId);
-        rep.actions.push(mute.ok ? "fallback: muted forever" : `fallback mute failed: ${(mute.description ?? "").slice(0, 100)}`);
-        const reproof = await probeSend(cand.id);
-        if (!reproof.ok) {
-          rep.proof_test = "blocked-as-expected";
-          groupBlockedProof += 1;
-          rep.notes.push(`re-proof OK — sending now rejected: ${(reproof.description ?? "").slice(0, 100)}`);
-        } else {
-          rep.notes.push("bot can STILL post after demote+mute — applying the nuclear fallback (leave)");
-          await leaveAsLastResort(rep, cand.id, botId, "demote+mute were not effective — leaving guarantees silence no matter what");
-        }
-      } else {
-        rep.notes.push(`demote failed: ${(demote.description ?? "").slice(0, 100)} — bot could post in the probe; applying the nuclear fallback (leave) since rights cannot be stripped from here`);
-        await leaveAsLastResort(rep, cand.id, botId, "demote impossible (no can_promote_members) while posting was proven possible — leaving is the only guaranteed silence");
-      }
-    }
+    await processChat(cand, botId); // NOSONAR: intentional sequential per-chat hardening (each step depends on the previous)
   }
 
   // ─── Final report ──

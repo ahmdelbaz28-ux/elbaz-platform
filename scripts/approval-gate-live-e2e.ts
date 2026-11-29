@@ -42,11 +42,22 @@ let failures = 0;
 // S8689: redact likely-sensitive material (tokens, passwords, secrets,
 // signatures, cookies/authorization headers) and control characters, then
 // truncate, before anything reaches the console.
+// S5843/S8786: key words live in a set checked in JS; the regex itself is a
+// simple key/separator/value matcher with mutually exclusive value branches
+// (no nested quantifiers), so matching stays linear. A key run (letters,
+// underscores, hyphens) is redacted iff it contains a key word — this hides
+// every value the previous keyword-anchored regex hid (hyphenated keys like
+// "X-Auth-Token" now redact the whole key run instead of just its tail).
+const SENSITIVE_KEY_WORDS = ["token", "password", "passwd", "secret", "signature", "hmac", "cookie", "auth"];
+function isSensitiveKey(key: string): boolean {
+  const k = key.toLowerCase();
+  return SENSITIVE_KEY_WORDS.some((w) => k.includes(w));
+}
 function redact(text: string): string {
   return text
     .replace(
-      /((?:token|password|passwd|secret|signature|hmac|auth[a-z_]*|cookie)[a-z_]*)(\s*["'=:;-]+\s*)(?:\{[^{}]*\}|"[^"]*"|'[^']*'|[^\s,;&}"']+)/gi,
-      "$1$2[REDACTED]",
+      /([a-z_-]+)(\s*["'=:;-]+\s*)(?:\{[^{}]*\}|"[^"]*"|'[^']*'|[^\s,;&}"']+)/gi,
+      (m, key: string, sep: string) => (isSensitiveKey(key) ? `${key}${sep}[REDACTED]` : m),
     )
     .replace(/\p{Cc}+/gu, " ")
     .slice(0, 200);
@@ -54,7 +65,7 @@ function redact(text: string): string {
 function check(name: string, ok: boolean, detail = ""): void {
   const safeDetail = redact(detail);
   const suffix = safeDetail ? ` — ${safeDetail}` : "";
-  console.log(`${ok ? "  PASS" : "  FAIL"} ${name}${suffix}`);
+  console.log(`${ok ? "  PASS" : "  FAIL"} ${redact(name)}${suffix}`);
   if (!ok) failures++;
 }
 

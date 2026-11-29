@@ -28,11 +28,19 @@ const PASSWORD = `Probe${STAMP}bB8${randomBytes(6).toString("hex")}`;
 
 // S5145: upstream/server text is user-influenced — strip control characters
 // and redact sensitive keys before it reaches the console.
+// S5843/S8786: key words live in a set checked in JS; the regex itself is a
+// simple key/separator/value matcher with mutually exclusive value branches
+// (no nested quantifiers), so matching stays linear. A key run (letters,
+// underscores, hyphens) is redacted iff it contains a key word — this hides
+// every value the previous keyword-anchored regex hid (see
+// approval-gate-live-e2e.ts).
+const SENSITIVE_KEY_WORDS = ["token", "password", "secret", "signature", "cookie", "auth"];
 const sanitizeLog = (s: string) =>
   s
     .replace(
-      /((?:token|password|secret|signature|auth[a-z_]*|cookie)[a-z_]*)(\s*["'=:;-]+\s*)(?:\{[^{}]*\}|"[^"]*"|'[^']*'|[^\s,;&}"']+)/gi,
-      "$1$2[REDACTED]",
+      /([a-z_-]+)(\s*["'=:;-]+\s*)(?:\{[^{}]*\}|"[^"]*"|'[^']*'|[^\s,;&}"']+)/gi,
+      (m, key: string, sep: string) =>
+        SENSITIVE_KEY_WORDS.some((w) => key.toLowerCase().includes(w)) ? `${key}${sep}[REDACTED]` : m,
     )
     .replace(/\p{Cc}+/gu, " ")
     .slice(0, 200);

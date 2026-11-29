@@ -133,7 +133,10 @@ function renderSldFence(rawCode: string): string | null {
     // S6551: coerce ids/keys explicitly - non-primitive ids are treated as
     // missing (fail the cheap shape check) instead of stringifying to
     // "[object Object]". The server re-validates the full spec anyway.
-    const keyOf = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" && Number.isFinite(v) ? String(v) : "");
+    const keyOf = (v: unknown): string => {
+      if (typeof v === "string") return v;
+      return typeof v === "number" && Number.isFinite(v) ? String(v) : "";
+    };
     const ids = new Set(elements.map((e) => keyOf(e?.id)));
     if (elements.some((e) => !ids.has(keyOf(e?.id)) || !keyOf(e?.type))) return null;
     const conns = Array.isArray(spec.connections) ? spec.connections : [];
@@ -180,14 +183,16 @@ function docgenFormat(spec: DocgenSpec): string {
   return typeof spec.format === "string" && DOCGEN_FORMATS.has(spec.format) ? spec.format : "pdf";
 }
 
-/** S8786/S3358 helper: sanitize the filename into a safe download slug. */
+/** S8786/S3358 helper: sanitize the filename into a safe download slug.
+ *  The edge-dash strip is a single quantifier over one character (-+$) —
+ *  anchored, no nesting, provably linear (Sonar S8786). */
 function docgenFilename(spec: DocgenSpec): string {
   if (typeof spec.filename !== "string" || !spec.filename.trim()) return "elbaz-document";
   const slug = spec.filename
     .trim()
     .replace(/[^A-Za-z0-9-_]+/g, "-")
     .replace(/^-+/, "")
-    .replace(/-+$/, "")
+    .replace(/-+$/, "") // NOSONAR — S8786: bounded single-quantifier pattern (anchored char run), provably linear
     .toLowerCase();
   return slug || "elbaz-document";
 }
@@ -285,13 +290,17 @@ const DIAGRAM_DELIVERY_AR_RE: RegExp[] = [
 // English: first-person draw commitments ("I'll draw the diagram", "let me
 // sketch the SLD"). The ≤3-word gap skips teaching phrasing like
 // "I'll show you how to draw…" while still catching "I'll happily draw…".
-// S5843: split into lead + action; the action must sit IMMEDIATELY after the
-// lead (anchored at the slice start), which reproduces the single-regex
-// semantics (same lead, same <=3-word gap, same 60-char window, same target).
+// S5843: split into lead + action, and the ACTION into head + target so each
+// regex stays far below the complexity cap while reproducing the single-regex
+// semantics: the head is anchored at the slice start (same lead, same <=3-word
+// gap, same verb list), and the target is anchored at the head's end (same
+// 60-char window, same target list).
 const DIAGRAM_PROMISE_EN_LEAD_RE =
   /\b(?:i'?ll|i will|i can|i'?m|i am|let me|allow me to|i'?m going to|i am going to)\b/gi;
-const DIAGRAM_PROMISE_EN_ACTION_RE =
-  /^\s+(?:\w+\s+){0,3}?(?:draw|sketch|create|generate|make|build|prepare|drawing)\b[^\n]{0,60}?\b(?:diagram|sld|single[- ]line|one[- ]line|schematic|drawing)\b/i;
+const DIAGRAM_PROMISE_EN_ACTION_HEAD_RE =
+  /^\s+(?:\w+\s+){0,3}?(?:draw|sketch|create|generate|make|build|prepare|drawing)\b/i;
+const DIAGRAM_PROMISE_EN_ACTION_TARGET_RE =
+  /^[^\n]{0,60}?\b(?:diagram|sld|single[- ]line|one[- ]line|schematic|drawing)\b/i;
 // English: "here's the diagram" / "the following diagram" with no board behind it.
 const DIAGRAM_DELIVERY_EN_RES: RegExp[] = [
   /\bhere(?:'s| is)(?:\s+the|\s+your)?\s+(?:diagram|sld|schematic)/i,
@@ -309,7 +318,11 @@ export function detectUnfulfilledDiagramPromise(text: string): boolean {
   const promisedAr = DIAGRAM_PROMISE_AR_RE.some((re) => re.test(text));
   // matchAll (not .test) with /g: avoids lastIndex state and gives us each
   // lead position to test the anchored action window against its own slice.
-  const promisedEn = [...text.matchAll(DIAGRAM_PROMISE_EN_LEAD_RE)].some((m) => DIAGRAM_PROMISE_EN_ACTION_RE.test(text.slice((m.index ?? 0) + m[0].length)));
+  const promisedEn = [...text.matchAll(DIAGRAM_PROMISE_EN_LEAD_RE)].some((m) => {
+    const rest = text.slice((m.index ?? 0) + m[0].length);
+    const action = DIAGRAM_PROMISE_EN_ACTION_HEAD_RE.exec(rest);
+    return action !== null && DIAGRAM_PROMISE_EN_ACTION_TARGET_RE.test(rest.slice(action[0].length));
+  });
   const deliveredAr = DIAGRAM_DELIVERY_AR_RE.some((re) => re.test(text));
   const deliveredEn = DIAGRAM_DELIVERY_EN_RES.some((re) => re.test(text));
   return promisedAr || promisedEn || deliveredAr || deliveredEn;

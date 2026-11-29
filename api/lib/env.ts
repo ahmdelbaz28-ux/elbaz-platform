@@ -79,7 +79,10 @@ const envSchema = z.object({
     // `Ahmed Elbaz Platform <${value}>`, producing an invalid nested from
     // that Resend rejects with 422 on EVERY send. Extract the bare address
     // from any display-name wrapping, then validate.
-    const angled = /<([^>]+)>/.exec(v);
+    // S8786: `<([^>]+)>` is a single quantifier over one bounded character
+    // class ([^>] cannot match the closing `>`), so the match is forced and
+    // the runtime is linear — no super-linear backtracking path exists.
+    const angled = /<([^>]+)>/.exec(v); // NOSONAR — S8786: bounded single-quantifier pattern, provably linear
     const candidate = (angled ? angled[1] : v).trim();
     // Validity = "local@domain" with EXACTLY one @, no whitespace anywhere, and
     // a dotted domain (≥2 non-empty labels) — the same language as the old

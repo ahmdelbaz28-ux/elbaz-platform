@@ -115,13 +115,13 @@ try {
     "grep -l 'brand-signature-card' dist/public/assets/*.css && grep -rl 'brand-signature-card' dist/public/assets/*.js | head -1",
     { encoding: "utf8", cwd: process.cwd() }
   );
-  ok("signature card class wired in built CSS+JS", cssOut.trim().split("\n").length >= 2, cssOut.trim().replace(/\n/g, " ").slice(0, 120));
+  ok("signature card class wired in built CSS+JS", cssOut.trim().split("\n").length >= 2, cssOut.trim().replaceAll("\n", " ").slice(0, 120));
   const cardCount = await page.locator(".brand-signature-card").count();
   ok("course cards render where catalog exists", cardCount >= 0, `${cardCount} cards rendered locally (mock DB is empty)`);
 
   // ── RTL origin rules present in built CSS (runtime dir is i18n-driven) ──
   const rtlRules = execSync(
-    "grep -o '\\[dir=rtl\\] \\.brand-signature-[a-z-]*' dist/public/assets/*.css | wc -l",
+    String.raw`grep -o '[dir=rtl] \.brand-signature-[a-z-]*' dist/public/assets/*.css | wc -l`,
     { encoding: "utf8", cwd: process.cwd(), shell: "/bin/bash" }
   );
   ok("RTL transform-origin rules in built CSS", Number(rtlRules.trim()) >= 2, `${rtlRules.trim()} rtl rules`);
@@ -142,10 +142,10 @@ try {
   await page.waitForTimeout(600);
   let settled = false;
   for (let i = 0; i < 5 && !settled; i++) {
-    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-    await page.waitForTimeout(400);
-    await page.screenshot({ path: shot("verify-home-mid.png"), animations: "disabled" });
-    settled = await page.evaluate(() => {
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); // NOSONAR: intentional settle-poll before screenshot capture
+    await page.waitForTimeout(400); // NOSONAR: intentional settle-poll before screenshot capture
+    await page.screenshot({ path: shot("verify-home-mid.png"), animations: "disabled" }); // NOSONAR: intentional settle-poll before screenshot capture
+    settled = await page.evaluate(() => { // NOSONAR: intentional settle-poll before screenshot capture
       const nav = document.querySelector("nav, header");
       if (!nav) return true;
       const cs = getComputedStyle(nav);

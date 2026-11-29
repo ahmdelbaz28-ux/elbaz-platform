@@ -115,97 +115,189 @@ function stripChatControlChars(raw: string): string {
   return raw.replace(/\p{Cc}/gu, "");
 }
 
-export function normalizeChatInput(raw: unknown): { ok: true; data: NormalizedChatInput } | { ok: false; failure: NormalizeFailure } {
-  if (!Array.isArray(raw) || raw.length === 0) {
-    return { ok: false, failure: { status: 400, code: "BAD_REQUEST", en: "Messages array is required", ar: "Messages array is required" } };
-  }
-  const sliced = raw.slice(-50);
+// ── S3776 decomposition of normalizeChatInput (each helper stays ≤15) ──
 
-  // Locate the last user message — the only one allowed to carry images.
-  let lastUserIdx = -1;
+interface ParsedMessage {
+  role: "user" | "assistant";
+  /** Text parts (plain-string content arrives as a single stripped part). */
+  textParts: string[];
+  imageUrls: string[];
+  /** Any image part of THIS message carried `source: "screen_capture"`. */
+  lastImageScreenTagged: boolean;
+}
+
+/** Guarded slice: null when the raw payload is not a non-empty array. */
+function sliceRawMessages(raw: unknown): unknown[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  return raw.slice(-50);
+}
+
+/** Index of the LAST user message in the sliced window (-1 when none). */
+function lastUserMessageIndex(sliced: unknown[]): number {
   for (let i = sliced.length - 1; i >= 0; i--) {
     const m = sliced[i] as { role?: unknown } | null;
-    if (m && m.role === "user") { lastUserIdx = i; break; }
+    if (m?.role === "user") return i;
   }
+  return -1;
+}
+
+/** Classify one raw content part into its text/image contribution
+ *  (null = ignore: not an object, or not a text/image_url part). */
+function partContribution(part: unknown): { text?: string; url?: string; screenTagged?: boolean } | null {
+  if (!part || typeof part !== "object") return null;
+  const p = part as { type?: unknown; text?: unknown; image_url?: { url?: unknown }; source?: unknown };
+  if (p.type === "text" && typeof p.text === "string") return { text: stripChatControlChars(p.text) };
+  if (p.type === "image_url" && typeof p.image_url?.url === "string") {
+    return { url: p.image_url.url, screenTagged: p.source === "screen_capture" };
+  }
+  return null;
+}
+
+/** Split a parts-array content into text parts and image URLs. */
+function parseContentParts(content: unknown[]): { textParts: string[]; imageUrls: string[]; lastImageScreenTagged: boolean } {
+  const textParts: string[] = [];
+  const imageUrls: string[] = [];
+  let lastImageScreenTagged = false;
+  for (const part of content) {
+    const contribution = partContribution(part);
+    if (!contribution) continue;
+    if (contribution.text !== undefined) textParts.push(contribution.text);
+    if (contribution.url !== undefined) {
+      imageUrls.push(contribution.url);
+      // The client tags LIVE screen frames with `source: "screen_capture"`.
+      // Unknown/absent tags are simply ignored — the flag is honored only
+      // for the last user message below (never for flattened history).
+      if (contribution.screenTagged) lastImageScreenTagged = true;
+    }
+  }
+  return { textParts, imageUrls, lastImageScreenTagged };
+}
+
+/** Parse one raw message: role + content split into text/image parts.
+ *  Returns null only for non-object entries (the caller skips them). */
+function parseMessageContent(m: { role?: unknown; content?: unknown } | null): ParsedMessage | null {
+  if (!m || typeof m !== "object") return null;
+  const role = m.role === "assistant" ? "assistant" : "user";
+  const content = m.content;
+  if (typeof content === "string") {
+    return { role, textParts: [stripChatControlChars(content)], imageUrls: [], lastImageScreenTagged: false };
+  }
+  if (!Array.isArray(content)) {
+    return { role, textParts: [], imageUrls: [], lastImageScreenTagged: false };
+  }
+  return { role, ...parseContentParts(content) };
+}
+
+/** Failure to abort with when the last user message's images break a cap. */
+function imageBatchFailure(imageUrls: string[]): NormalizeFailure | null {
+  if (imageUrls.length > MAX_IMAGES_PER_REQUEST) {
+    return {
+      status: 400,
+      code: "BAD_INPUT",
+      en: `Too many images — max ${MAX_IMAGES_PER_REQUEST} per message`,
+      ar: `صور كثيرة — الحد الأقصى ${MAX_IMAGES_PER_REQUEST} صورة لكل رسالة`,
+    };
+  }
+  for (const url of imageUrls) {
+    if (!IMAGE_DATAURL_RE.test(url) || url.length > MAX_IMAGE_PART_BASE64) {
+      return {
+        status: 413,
+        code: "TOO_LARGE",
+        en: "Attached image is too large or in an unsupported format — try a smaller image",
+        ar: "الصورة المرفقة كبيرة جداً أو بصيغة غير مدعومة — جرب صورة أصغر",
+      };
+    }
+  }
+  return null;
+}
+
+/** Last user message with images → multimodal content parts. */
+function buildImageMessageContent(textParts: string[], imageUrls: string[]): ContentPart[] {
+  const text = textParts.join(" ").slice(0, MAX_MESSAGE_CHARS);
+  return [
+    ...(text ? [{ type: "text" as const, text }] : []),
+    ...imageUrls.map((url) => ({ type: "image_url" as const, image_url: { url } })),
+  ];
+}
+
+/** History (or stray) image message — flatten to plain text. */
+function flattenImageMessage(textParts: string[], imageUrls: string[]): string {
+  const text = textParts.join(" ").slice(0, MAX_MESSAGE_CHARS);
+  const separator = text ? " " : "";
+  const note = imageUrls.length > 0 ? `${separator}[صورة مرفقة]` : "";
+  return text + note;
+}
+
+/** Validate the last user message's images and build its multimodal content.
+ *  `failure` aborts the request; otherwise `content` is pushed and the caller
+ *  adopts `screenCapture` (imageCount === parsed.imageUrls.length). */
+function resolveLastUserImageContent(
+  parsed: ParsedMessage,
+): { failure: NormalizeFailure; content?: undefined; screenCapture?: undefined } | { failure: null; content: ContentPart[]; screenCapture: boolean } {
+  const failure = imageBatchFailure(parsed.imageUrls);
+  if (failure) return { failure };
+  return {
+    failure: null,
+    content: buildImageMessageContent(parsed.textParts, parsed.imageUrls),
+    screenCapture: parsed.lastImageScreenTagged,
+  };
+}
+
+/** TRUE when a request has NO images and every message is blank text —
+ *  the wasted-provider-call guard (image-only questions stay valid). */
+function conversationIsBlank(imageCount: number, messages: ChatApiMessage[]): boolean {
+  if (imageCount !== 0) return false;
+  return messages.every((m) => {
+    const t = typeof m.content === "string" ? m.content : "";
+    return t.trim().length === 0;
+  });
+}
+
+/** Text length of one normalized message (string content, or the text parts
+ *  of the multimodal last user message). */
+function messageTextChars(m: ChatApiMessage): number {
+  if (typeof m.content === "string") return m.content.length;
+  if (Array.isArray(m.content)) {
+    return m.content.reduce((s, p) => s + partTextChars(p), 0);
+  }
+  return 0;
+}
+
+function partTextChars(p: unknown): number {
+  return p && typeof p === "object" && typeof (p as { text?: unknown }).text === "string"
+    ? ((p as { text: string }).text.length)
+    : 0;
+}
+
+function countMessageTextChars(messages: ChatApiMessage[]): number {
+  return messages.reduce((sum, m) => sum + messageTextChars(m), 0);
+}
+
+export function normalizeChatInput(raw: unknown): { ok: true; data: NormalizedChatInput } | { ok: false; failure: NormalizeFailure } {
+  const sliced = sliceRawMessages(raw);
+  if (!sliced) {
+    return { ok: false, failure: { status: 400, code: "BAD_REQUEST", en: "Messages array is required", ar: "Messages array is required" } };
+  }
+
+  // Locate the last user message — the only one allowed to carry images.
+  const lastUserIdx = lastUserMessageIndex(sliced);
 
   const messages: ChatApiMessage[] = [];
   let imageCount = 0;
   let screenCapture = false;
 
   for (let i = 0; i < sliced.length; i++) {
-    const m = sliced[i] as { role?: unknown; content?: unknown } | null;
-    if (!m || typeof m !== "object") continue;
-    const role = m.role === "assistant" ? "assistant" : "user";
-    const content = m.content;
-
-    if (typeof content === "string") {
-      const clipped = stripChatControlChars(content).slice(0, MAX_MESSAGE_CHARS);
-      messages.push({ role, content: clipped });
-      continue;
-    }
-
-    if (!Array.isArray(content)) {
-      messages.push({ role, content: "" });
-      continue;
-    }
-
-    // Parts array — split text vs image parts.
-    const textParts: string[] = [];
-    const imageUrls: string[] = [];
-    let lastImageScreenTagged = false;
-    for (const part of content as unknown[]) {
-      if (!part || typeof part !== "object") continue;
-      const p = part as { type?: unknown; text?: unknown; image_url?: { url?: unknown }; source?: unknown };
-      if (p.type === "text" && typeof p.text === "string") {
-        textParts.push(stripChatControlChars(p.text));
-      } else if (p.type === "image_url" && typeof p.image_url?.url === "string") {
-        imageUrls.push(p.image_url.url);
-        // The client tags LIVE screen frames with `source: "screen_capture"`.
-        // Unknown/absent tags are simply ignored — the flag is honored only
-        // for the last user message below (never for flattened history).
-        if (p.source === "screen_capture") lastImageScreenTagged = true;
-      }
-    }
-
-    const isLastUser = i === lastUserIdx && imageUrls.length > 0;
-    if (isLastUser) {
-      if (lastImageScreenTagged) screenCapture = true;
-      if (imageUrls.length > MAX_IMAGES_PER_REQUEST) {
-        return {
-          ok: false,
-          failure: {
-            status: 400,
-            code: "BAD_INPUT",
-            en: `Too many images — max ${MAX_IMAGES_PER_REQUEST} per message`,
-            ar: `صور كثيرة — الحد الأقصى ${MAX_IMAGES_PER_REQUEST} صورة لكل رسالة`,
-          },
-        };
-      }
-      for (const url of imageUrls) {
-        if (!IMAGE_DATAURL_RE.test(url) || url.length > MAX_IMAGE_PART_BASE64) {
-          return {
-            ok: false,
-            failure: {
-              status: 413,
-              code: "TOO_LARGE",
-              en: "Attached image is too large or in an unsupported format — try a smaller image",
-              ar: "الصورة المرفقة كبيرة جداً أو بصيغة غير مدعومة — جرب صورة أصغر",
-            },
-          };
-        }
-      }
-      imageCount = imageUrls.length;
-      const text = textParts.join(" ").slice(0, MAX_MESSAGE_CHARS);
-      const parts: ContentPart[] = [
-        ...(text ? [{ type: "text" as const, text }] : []),
-        ...imageUrls.map((url) => ({ type: "image_url" as const, image_url: { url } })),
-      ];
-      messages.push({ role, content: parts });
+    const parsed = parseMessageContent(sliced[i] as { role?: unknown; content?: unknown } | null);
+    if (!parsed) continue;
+    const keepImages = i === lastUserIdx && parsed.imageUrls.length > 0;
+    if (keepImages) {
+      const resolved = resolveLastUserImageContent(parsed);
+      if (resolved.failure) return { ok: false, failure: resolved.failure };
+      imageCount = parsed.imageUrls.length;
+      if (resolved.screenCapture) screenCapture = true;
+      messages.push({ role: parsed.role, content: resolved.content });
     } else {
-      // History (or stray) image message — flatten to plain text.
-      const text = textParts.join(" ").slice(0, MAX_MESSAGE_CHARS);
-      const note = imageUrls.length > 0 ? `${text ? " " : ""}[صورة مرفقة]` : "";
-      messages.push({ role, content: text + note });
+      messages.push({ role: parsed.role, content: flattenImageMessage(parsed.textParts, parsed.imageUrls) });
     }
   }
 
@@ -222,11 +314,7 @@ export function normalizeChatInput(raw: unknown): { ok: true; data: NormalizedCh
   // a wasted call + a confusing 503 for a client bug. The direct-API caller
   // now gets the clean 400 it always deserved. (A blank message WITH an
   // attached image stays valid — image-only questions are a product flow.)
-  const conversationBlank = imageCount === 0 && messages.every((m) => {
-    const t = typeof m.content === "string" ? m.content : "";
-    return t.trim().length === 0;
-  });
-  if (conversationBlank) {
+  if (conversationIsBlank(imageCount, messages)) {
     return {
       ok: false,
       failure: {
@@ -237,12 +325,5 @@ export function normalizeChatInput(raw: unknown): { ok: true; data: NormalizedCh
       },
     };
   }
-  const totalTrimmedChars = trimmedMessages.reduce((sum, m) => {
-    if (typeof m.content === "string") return sum + m.content.length;
-    if (Array.isArray(m.content)) {
-      return sum + m.content.reduce((s, p) => s + (p && typeof p === "object" && typeof (p as { text?: unknown }).text === "string" ? ((p as { text: string }).text.length) : 0), 0);
-    }
-    return sum;
-  }, 0);
-  return { ok: true, data: { messages: trimmedMessages, vision: imageCount > 0, imageCount, totalTextChars: totalTrimmedChars, screenCapture } };
+  return { ok: true, data: { messages: trimmedMessages, vision: imageCount > 0, imageCount, totalTextChars: countMessageTextChars(trimmedMessages), screenCapture } };
 }

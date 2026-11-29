@@ -55,7 +55,14 @@ if (!token) {
   process.exit(1);
 }
 
-const brainBase = (process.env.TELEGRAM_BRAIN_API_BASE || "https://ahmdelbaz28-ahmdrtap.hf.space").replace(/\/+$/, "");
+/** Trim trailing slashes without a backtracking-prone regex (S8786). */
+function stripTrailingSlashes(url: string): string {
+  while (url.endsWith("/")) url = url.slice(0, -1);
+  return url;
+}
+const brainBase = stripTrailingSlashes(
+  process.env.TELEGRAM_BRAIN_API_BASE || "https://ahmdelbaz28-ahmdrtap.hf.space",
+);
 /** End before the job timeout so the stop + final report are always clean. */
 const lifetimeMs = Number(process.env.WORKER_LIFETIME_MS || 12 * 60_000);
 
@@ -104,7 +111,7 @@ const brain: ChatBrain = async (messages, opts) => {
     const data = (await res.json().catch(() => null)) as
       | { success?: boolean; reply?: string; error?: { message?: string } | string }
       | null;
-    if (data && data.success === true && typeof data.reply === "string") {
+    if (data?.success === true && typeof data.reply === "string") {
       return { reply: data.reply };
     }
     const detail =
@@ -132,7 +139,7 @@ await new Promise((r) => setTimeout(r, lifetimeMs));
 stopTelegramBot();
 const deadline = Date.now() + 45_000;
 while (getTelegramBotStatus().status !== "stopped" && Date.now() < deadline) {
-  await new Promise((r) => setTimeout(r, 500));
+  await new Promise((r) => setTimeout(r, 500)); // NOSONAR: intentional poll until the supervised bot stops
 }
 const final = getTelegramBotStatus();
 console.log(

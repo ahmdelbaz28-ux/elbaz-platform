@@ -108,7 +108,7 @@
       console.warn("[Cache-Nuke] Recovery banner shown:", reason);
     } catch (err) {
       // Banner is best-effort — never break the page from recovery itself.
-      try { console.error("[Cache-Nuke] banner failed:", err && err.message); } catch (_) {}
+      try { console.error("[Cache-Nuke] banner failed:", err?.message); } catch (_) {}
     }
   }
 
@@ -165,13 +165,13 @@
       .catch(function () { /* recovery must never reject */ })
       .then(function () {
         try { window.location.reload(); } catch (err) {
-          try { console.error("[Cache-Nuke] reload failed:", err && err.message); } catch (_) {}
+          try { console.error("[Cache-Nuke] reload failed:", err?.message); } catch (_) {}
         }
         // the callback above cannot reject — trailing catch is belt & braces
         return undefined;
       })
       .catch(function (err) {
-        try { console.error("[Cache-Nuke] reload path failed:", err && err.message); } catch (_) {}
+        try { console.error("[Cache-Nuke] reload path failed:", err?.message); } catch (_) {}
       });
   }
 
@@ -199,11 +199,12 @@
   function readOwnToken() {
     try {
       var scripts = document.querySelectorAll("script[src*='cache-nuke.js']");
-      if (!scripts || !scripts.length) return null;
+      if (!scripts?.length) return null;
       var src = scripts[scripts.length - 1].getAttribute("src") || "";
       var match = /cache-nuke\.js\?v=([^&"' ]+)/.exec(src);
       return match ? match[1] : null;
     } catch (_) {
+      /* intentional: script-tag DOM lookup can fail (CSP/private mode) — token stays unknown */
       return null;
     }
   }
@@ -216,7 +217,7 @@
         return resp.json();
       })
       .then(function (data) {
-        if (!data || !data.buildId) return;
+        if (!data?.buildId) return;
         var serverId = String(data.buildId);
         if (!isRealBuildId(serverId)) return; // untrustworthy environment — skip
 
@@ -247,7 +248,7 @@
       })
       .catch(function (err) {
         // Network error or server down — can't check, just continue.
-        try { console.warn("[Cache-Nuke] Could not check version:", err && err.message); } catch (_) {}
+        try { console.warn("[Cache-Nuke] Could not check version:", err?.message); } catch (_) {}
       });
   }
 

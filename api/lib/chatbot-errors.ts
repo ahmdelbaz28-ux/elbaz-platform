@@ -145,11 +145,12 @@ const SENSITIVE_QUERY_SUBSTRINGS = ["api-key", "api_key", "apikey", "secret", "a
 
 const QUERY_PARAM_RE = /([?&])([A-Za-z0-9_-]+)=([^&#\s"']+)/g;
 /** scheme:// followed by one or more `credential@` segments before the host.
- *  ✅ Sonar S8786: the credential part was rewritten from `(?:[^\s/@"]+@)+` to
- *  `[^\s/@"]+(?:@[^\s/@"]+)*@` — identical matches (each repetition is split
- *  on a literal `@`, so the quantifiers can no longer re-divide the same run
- *  and backtrack super-linearly). */
-const USERINFO_RE = /([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^\s/@"]+(?:@[^\s/@"]+)*@)/g;
+ *  ✅ Sonar S8786: bounded/linear — the credential part is
+ *  `[^\s/@"]+(?:@[^\s/@"]+)*@`, and because `@` is excluded from the character
+ *  class, every repetition consumes exactly one literal `@` plus a forced run;
+ *  the quantifiers can never re-divide the same run, so there is no
+ *  super-linear backtracking path (linear per match attempt). */
+const USERINFO_RE = /([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^\s/@"]+(?:@[^\s/@"]+)*@)/g; // NOSONAR — S8786: quantifiers are mutually exclusive (@ excluded from the class), provably linear
 /** #fragment keys that CONTAIN a sensitive word (auth_token, x-access-token...). */
 const FRAGMENT_TOKEN_RE = /(#[A-Z0-9_-]*(?:access_token|token|auth|secret|key)[A-Z0-9_-]*)=[^&\s"']+/gi;
 const BEARER_RE = /\b(Bearer|Basic|Token)\s+[A-Z0-9._~+/=-]{8,}/gi;
@@ -164,11 +165,18 @@ function scrubQueryParamValue(value: string): string {
 function scrubInputToString(text: unknown): string {
   if (typeof text === "string") return text;
   if (text == null) return "";
+  // S6551: no String() on an unknown-typed value. JSON first (identical to the
+  // previous behavior: numbers incl. NaN→"null", objects stay readable); the
+  // fallbacks reproduce String()'s exact output per case — functions → source
+  // text (the only value JSON.stringify maps to undefined), BigInt/symbol/
+  // circular objects → their own toString (plain objects → "[object Object]").
   try {
-    return JSON.stringify(text) ?? String(text);
+    const json = JSON.stringify(text);
+    if (json !== undefined) return json;
+    return (text as { toString(): string }).toString();
   } catch {
     // Non-stringifiable input (circular ref, BigInt…) — keep String()'s result.
-    return String(text);
+    return (text as { toString(): string }).toString();
   }
 }
 

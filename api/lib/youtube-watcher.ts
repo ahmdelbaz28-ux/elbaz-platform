@@ -301,10 +301,9 @@ async function mapWithConcurrency<T, R>(items: readonly T[], limit: number, fn: 
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
     while (cursor < items.length) {
       const index = cursor++;
-      // NOSONAR: intentional sequential/throttled processing — this is the
-      // bounded-concurrency pool itself: each worker awaits its own item so
-      // at most `limit` oEmbed calls hit YouTube at once.
-      results[index] = await fn(items[index]);
+      // Bounded-concurrency pool: each worker awaits its own item so at most
+      // `limit` oEmbed calls hit YouTube at once (intentional sequential access).
+      results[index] = await fn(items[index]); // NOSONAR: intentional sequential/throttled processing — bounded-concurrency pool
     }
   });
   await Promise.all(workers);

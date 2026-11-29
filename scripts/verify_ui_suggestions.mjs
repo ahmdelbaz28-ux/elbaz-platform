@@ -8,8 +8,7 @@
 //   #5 certificate share image — built-in generator wired + canvas techniques
 //     proven in the exact browser build (SVG-in-canvas, brand fonts, gradient)
 //   + no console / page errors anywhere
-import { spawn } from "node:child_process";
-import { execSync } from "node:child_process";
+import { execSync, spawn } from "node:child_process";
 import { chromium } from "playwright";
 
 const PORT = 4322;
@@ -151,17 +150,17 @@ try {
     // headless-shell hover can race the scroll/compositor — retry with a
     // fresh real-mouse hover + rAF settle until the CSS :hover state lands.
     for (let attempt = 0; attempt < 3 && !hoverOk; attempt++) {
-      await hoverBtn.scrollIntoViewIfNeeded();
-      await page.waitForTimeout(200);
-      await hoverBtn.hover();
-      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-      await page.waitForTimeout(350);
-      hoverOk = await page.evaluate(() => {
+      await hoverBtn.scrollIntoViewIfNeeded(); // NOSONAR: intentional hover/settle retry poll for headless compositor
+      await page.waitForTimeout(200); // NOSONAR: intentional hover/settle retry poll for headless compositor
+      await hoverBtn.hover(); // NOSONAR: intentional hover/settle retry poll for headless compositor
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); // NOSONAR: intentional hover/settle retry poll for headless compositor
+      await page.waitForTimeout(350); // NOSONAR: intentional hover/settle retry poll for headless compositor
+      hoverOk = await page.evaluate(() => { // NOSONAR: intentional hover/settle retry poll for headless compositor
         const el = document.querySelector(".brand-signature-hover");
         if (!el) return false;
         return Number(getComputedStyle(el, "::after").opacity) > 0.9;
       });
-      hoverDetail = await page.evaluate(() => {
+      hoverDetail = await page.evaluate(() => { // NOSONAR: intentional hover/settle retry poll for headless compositor
         const el = document.querySelector(".brand-signature-hover");
         return `matches=:hover→${el?.matches(":hover")} opacity=${getComputedStyle(el, "::after").opacity}`;
       });
@@ -240,7 +239,7 @@ try {
   ok(
     "certificate route handles unknown number gracefully",
     /الشهادة غير صالحة|Certificate Not Found|جاري التحقق/.test(certState),
-    certState.replace(/\n/g, " ").slice(0, 80),
+    certState.replaceAll("\n", " ").slice(0, 80),
   );
 
   // ── Console / page errors ──

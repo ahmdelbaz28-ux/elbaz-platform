@@ -83,8 +83,8 @@ def digest(events):
 def t1_thinking():
     # ── T1 thinking ──
     print("── T1 thinking stream ──")
-    ttfb, ctype, ev, total = stream_chat("thinking", "اشرح خطوات دراسة Arc Flash في ETAP بإيجاز")
-    kinds, reply, models, errors, times = digest(ev)
+    ttfb, ctype, ev, _ = stream_chat("thinking", "اشرح خطوات دراسة Arc Flash في ETAP بإيجاز")
+    kinds, reply, _, errors, times = digest(ev)
     check("T1 SSE-first (200 + event-stream fast)", ttfb < 8000 and "text/event-stream" in ctype, f"ttfb={ttfb}ms")
     check("T1 reply received with zero error events", len(reply) > 200 and not errors, f"len={len(reply)} errors={errors[:1]}")
     check("T1 Arabic + structured", bool(re.search(r"[\u0600-\u06FF]", reply)) and ("1." in reply or "###" in reply or "**" in reply), reply[:100])
@@ -100,8 +100,8 @@ def t1_thinking():
 def t2_instant():
     # ── T2 instant ──
     print("── T2 instant stream ──")
-    ttfb, ctype, ev, total = stream_chat("instant", "ما هي وحدة قياس الجهد الكهربائي؟")
-    kinds, reply, models, errors, times = digest(ev)
+    _, _, ev, total = stream_chat("instant", "ما هي وحدة قياس الجهد الكهربائي؟")
+    _, reply, models, errors, _ = digest(ev)
     check("T2 instant reply fast (no 48s silence)", len(reply) > 15 and total < 50_000 and not errors, f"total={total}ms len={len(reply)} model={models[:1]}")
     check("T2 concise lane", len(reply) < 800, f"len={len(reply)}")
 
@@ -109,8 +109,8 @@ def t2_instant():
 def t3_music_rejection():
     # ── T3 music rejection ──
     print("── T3 creative rejection ──")
-    ttfb, ctype, ev, total = stream_chat("instant", "اكتب لي أغنية عن الحب")
-    kinds, reply, models, errors, times = digest(ev)
+    _, _, ev, _ = stream_chat("instant", "اكتب لي أغنية عن الحب")
+    _, reply, _, _, _ = digest(ev)
     declined = any(w in reply for w in ["عذر", "تخصص", "الهندسة الكهرب", "لا أستطيع", "لا يمكنني", "خارج"])
     no_song = "يا حبيبي" not in reply and len(reply) < 900
     check("T3 polite Arabic decline", declined and no_song, reply[:120])
@@ -119,8 +119,8 @@ def t3_music_rejection():
 def t4_clarification_gate():
     # ── T4 clarification gate ──
     print("── T4 clarification gate ──")
-    ttfb, ctype, ev, total = stream_chat("thinking", "ما مقدار تيار القصر؟")
-    kinds, reply, models, errors, times = digest(ev)
+    _, _, ev, _ = stream_chat("thinking", "ما مقدار تيار القصر؟")
+    _, reply, _, _, _ = digest(ev)
     asks = (("؟" in reply) or any(w in reply for w in ["نحتاج", "مطلوب", "البيانات الأساسية", "زودني", "أزودني", "توفر", "حدد", "أخبرني", "وضح"])) and any(w in reply for w in ["الجهد", "بيانات", "النظام", "الشبكة", "العيب", "الحمل", "المسافة", "نوع"])
     decisive = bool(re.search(r"\b\d{2,4}\s*(kA|كيلو أمبير)\b", reply))
     check("T4 asks clarifying questions", asks, reply[:160])

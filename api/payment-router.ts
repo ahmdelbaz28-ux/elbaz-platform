@@ -154,8 +154,10 @@ async function enrollInFreeCourse(
  * reuse a non-issue). Shared by the serial pre-checks in `create`/`createManual`
  * and by the engine-level replay guard below (audit run-1,
  * payment-router.create.idempotency-check-dead-prefix).
+ * S7503: no await in the body — the drizzle query (a QueryPromise) is
+ * returned directly; callers keep awaiting it unchanged.
  */
-async function findIdempotentPayment(
+function findIdempotentPayment(
   tx: Parameters<Parameters<typeof withTransaction>[0]>[0],
   userId: number,
   idempotencyKey: string,

@@ -51,7 +51,8 @@ let cookieJar = "";
 function absorbCookies(res: Response): void {
   const anyHeaders = res.headers as unknown as { getSetCookie?: () => string[] };
   const fallback = res.headers.get("set-cookie");
-  const set = typeof anyHeaders.getSetCookie === "function" ? anyHeaders.getSetCookie() : fallback ? [fallback] : [];
+  const fromApi = typeof anyHeaders.getSetCookie === "function" ? anyHeaders.getSetCookie() : null;
+  const set = fromApi ?? (fallback ? [fallback] : []);
   for (const c of set) {
     const pair = c.split(";")[0];
     const name = pair.split("=")[0].trim();

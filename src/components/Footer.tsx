@@ -86,15 +86,18 @@ function localizedFooterLinks(lang: "ar" | "en") {
   };
 }
 
+/** Live backend health badge states (S4323: named alias for the reused union). */
+type BackendHealth = "checking" | "ok" | "down";
+
 // Status dot color for the live backend health badge.
-function statusDotClass(status: "checking" | "ok" | "down"): string {
+function statusDotClass(status: BackendHealth): string {
   if (status === "ok") return "bg-emerald-500 animate-pulse";
   if (status === "down") return "bg-amber-500";
   return "bg-text-faint";
 }
 
 // Status label for the live backend health badge.
-function systemStatusLabel(lang: "ar" | "en", status: "checking" | "ok" | "down"): string {
+function systemStatusLabel(lang: "ar" | "en", status: BackendHealth): string {
   if (status === "down") {
     return lang === "ar" ? "بعض الأنظمة تعاني من بطء — تحاول مجدداً" : "Degraded — retrying";
   }
@@ -105,7 +108,7 @@ export default function Footer() {
   const { lang } = useTranslation();
   const { data: contact } = useContactSettings();
   const currentYear = new Date().getFullYear();
-  const [systemStatus, setSystemStatus] = useState<"checking" | "ok" | "down">("checking");
+  const [systemStatus, setSystemStatus] = useState<BackendHealth>("checking");
 
   // Live backend health check — powers the "All systems operational" badge
   useEffect(() => {

@@ -748,7 +748,9 @@ export function enforcePinnedCitation(
     }
     // Trailing blanks per line + collapse 3+ newlines; the end-of-string case
     // is covered by the trailing trimEnd (equivalent to the old /m regex).
-    stripped = stripped.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trimEnd();
+    // S8786: both patterns are single bounded quantifiers over one character
+    // ([ \t]+\n — the class excludes \n; \n{3,}) — no nesting, provably linear.
+    stripped = stripped.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trimEnd(); // NOSONAR — S8786: bounded single-quantifier patterns, provably linear
     return stripped ? `${stripped}\n\n${cite}` : `${reply.trimEnd()}\n\n${cite}`;
   }
 

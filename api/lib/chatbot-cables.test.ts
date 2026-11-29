@@ -39,7 +39,7 @@ import { SKILL_REGISTRY, routeSkills } from "./chatbot-skillnet";
 
 describe("ELSEWEDY-KB integrity", () => {
   it("carries the 20 ampacity tables with sane ascending csa rows", () => {
-    expect(AMPACITY_TABLES.length).toBe(20);
+    expect(AMPACITY_TABLES).toHaveLength(20);
     const ids = AMPACITY_TABLES.map((t) => t.id);
     expect(new Set(ids).size).toBe(ids.length);
     for (const t of AMPACITY_TABLES) {
@@ -73,13 +73,13 @@ describe("ELSEWEDY-KB integrity", () => {
 
   it("documents the catalogue basis and design guidance", () => {
     expect(CATALOGUE_GUIDANCE.voltageDropLimit).toContain("3-5");
-    expect(CATALOGUE_GUIDANCE.selectionFactors.length).toBe(6);
+    expect(CATALOGUE_GUIDANCE.selectionFactors).toHaveLength(6);
   });
 });
 
 describe("EGYCODE-KB integrity", () => {
   it("carries the transcribed Code sections with clause citations", () => {
-    expect(EGYCODE_SECTIONS.length).toBe(18);
+    expect(EGYCODE_SECTIONS).toHaveLength(18);
     expect(EGYCODE_META.sectionCount).toBe(18);
     const ids = EGYCODE_SECTIONS.map((s) => s.id);
     expect(new Set(ids).size).toBe(ids.length);

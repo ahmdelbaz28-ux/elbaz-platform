@@ -585,7 +585,7 @@ async function start() {
   if (env.isProduction) {
     try {
       const { startTelegramBot } = await import("./lib/telegram-bot.js");
-      const started = await startTelegramBot();
+      const started = startTelegramBot(); // S4123: synchronous supervised start — returns boolean, not a Promise
       if (started) appLogger.info("[Server] Telegram bot worker supervised start (join approvals + DM brain) — liveness at /api/health");
       else appLogger.warn("[Server] Telegram bot worker not started — see /api/health checks.telegram for the reason");
     } catch (err) {

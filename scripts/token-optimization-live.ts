@@ -111,12 +111,13 @@ console.log("═".repeat(72));
 console.log(" LIVE SMOKE — token-optimization v3.6.0 on the deployed Space");
 console.log("═".repeat(72));
 for (const c of cases) {
-  const r = await runStream(c);
+  const r = await runStream(c); // NOSONAR: intentional sequential live-probe (parallel streams would skew the timing diagnostics)
   const verdict = r.ok ? "PASS" : "FAIL";
   if (r.ok) pass++; else fail++;
   console.log(`${verdict}  [HTTP ${r.status}] ${c.name}`);
   console.log(`      ${(r.ms / 1000).toFixed(1)}s, ${r.chars} chars — «${r.head}…»`);
 }
 console.log("─".repeat(72));
-console.log(`${pass}/${cases.length} passed${fail ? ` — ${fail} FAILED` : ""}`);
+const failNote = fail ? ` — ${fail} FAILED` : "";
+console.log(`${pass}/${cases.length} passed${failNote}`);
 process.exit(fail ? 1 : 0);

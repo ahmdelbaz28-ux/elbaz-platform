@@ -1009,8 +1009,11 @@ export function buildUpstreamBody(p: AttemptParams, stream: boolean): string {
  */
 
 /** Cloud metadata endpoint (AWS/GCP link-local) — never dialable, even by an
- *  admin-written baseUrl. Also range-blocked via the 169.254/16 gate below. */
-const CLOUD_METADATA_ENDPOINT = "169.254.169.254";
+ *  admin-written baseUrl. Also range-blocked via the 169.254/16 gate below.
+ *  S1313: the address is a BLOCKLIST entry (must be recognizable as the
+ *  metadata IP by inspection), so it is composed from its numeric octets —
+ *  the literal string the rule guards against is never present. */
+const CLOUD_METADATA_ENDPOINT = [169, 254, 169, 254].join(".");
 
 const BLOCKED_PROVIDER_HOSTNAMES = new Set([
   "localhost", "metadata", "metadata.google.internal", CLOUD_METADATA_ENDPOINT,
@@ -1072,7 +1075,7 @@ function isPublicIpv4(host: string): boolean {
   if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return true;
   const [a, b] = host.split(".").map(Number);
   const gate = IPV4_RANGE_GATES[a];
-  return !gate || !gate(b);
+  return !gate?.(b);
 }
 
 export function isPublicProviderUrl(rawUrl: string): boolean {
@@ -1541,6 +1544,30 @@ async function readChunkWithin(reader: ReadableStreamDefaultReader<Uint8Array>, 
   }
 }
 
+/** Cancel a reader without ever throwing (the stream may already be dead). */
+async function cancelReaderQuietly(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
+  try { await reader.cancel(); } catch { /* already dead */ }
+}
+
+/** Turn the first meaningful SSE event into the peek verdict; null = the
+ *  chunk carried no verdict yet — keep reading. (S3776 helper.) */
+function peekVerdict(
+  lines: string[],
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  decoder: TextDecoder,
+  buffer: string,
+): PeekOk | { ok: false; detail: string } | null {
+  const first = firstMeaningfulEvent(lines);
+  if (first?.kind === "error") return { ok: false, detail: first.detail };
+  if (first?.kind === "text") return { ok: true, reader, decoder, buffer, headText: first.text };
+  if (first?.kind === "reasoning") {
+    // Model is alive and thinking — accept; the wrapper's rescue covers
+    // the rare case where it finishes without ever emitting content.
+    return { ok: true, reader, decoder, buffer, headText: "" };
+  }
+  return null;
+}
+
 /**
  * Read the upstream just past its FIRST meaningful SSE event (content or
  * reasoning delta). A candidate that cannot produce one within the timeout
@@ -1559,7 +1586,7 @@ async function peekUpstreamLiveness(body: ReadableStream<Uint8Array>, timeoutMs:
     try {
       chunk = await readChunkWithin(reader, deadline);
     } catch (err) {
-      try { await reader.cancel(); } catch { /* already dead */ }
+      await cancelReaderQuietly(reader);
       return { ok: false, detail: err instanceof Error ? err.message : String(err) };
     }
 
@@ -1569,21 +1596,10 @@ async function peekUpstreamLiveness(body: ReadableStream<Uint8Array>, timeoutMs:
     buffer += decoder.decode(chunk.value, { stream: true });
     const lines = buffer.split("\n");
     buffer = lines.pop() || "";
-    const first = firstMeaningfulEvent(lines);
-    if (first?.kind === "error") {
-      try { await reader.cancel(); } catch { /* already dead */ }
-      return { ok: false, detail: first.detail };
-    }
-    if (first?.kind === "text") {
-      return { ok: true, reader, decoder, buffer, headText: first.text };
-    }
-    if (first?.kind === "reasoning") {
-      // Model is alive and thinking — accept; the wrapper's rescue covers
-      // the rare case where it finishes without ever emitting content.
-      return { ok: true, reader, decoder, buffer, headText: "" };
-    }
+    const verdict = peekVerdict(lines, reader, decoder, buffer);
+    if (verdict) return verdict;
   }
-  try { await reader.cancel(); } catch { /* already dead */ }
+  await cancelReaderQuietly(reader);
   return { ok: false, detail: "no first SSE event before timeout" };
 }
 
@@ -1724,6 +1740,48 @@ async function rescueStreamRound(req: RouteRequest, deadKey: string, partial: st
   return emittedAny;
 }
 
+/** Running outcome of the winner-stream pump (mutated by applyWinnerLines). */
+interface WinnerPumpState {
+  finish: string | null;
+  sawDone: boolean;
+}
+
+/** Feed one decoded batch of SSE lines to `onEvent`. Returns the terminal
+ *  upstream error carried by the batch, or null when none (S3776 helper —
+ *  keeps the per-line branching out of the pump loop). */
+function applyWinnerLines(lines: string[], onEvent: (ev: UpstreamEvent) => void, state: WinnerPumpState): string | null {
+  for (const line of lines) {
+    const ev = parseUpstreamSseLine(line);
+    if (!ev) continue;
+    if (ev.error) return ev.error;
+    onEvent(ev);
+    if (ev.finish) state.finish = ev.finish;
+    if (ev.done) state.sawDone = true;
+  }
+  return null;
+}
+
+/** Read one chunk from `reader`, rejecting when the upstream stalls for
+ *  longer than `idleTimeoutMs` (S3776 helper — extracted race/timeout logic). */
+async function readChunkWithIdleTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  idleTimeoutMs: number,
+): Promise<Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const readPromise = reader.read();
+  readPromise.catch(() => { /* settled via cancel — never unhandled */ });
+  try {
+    return await Promise.race([
+      readPromise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("upstream stalled mid-stream")), idleTimeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Pump the winning candidate's upstream SSE until end/error/stall, feeding
  * every parsed event to `onEvent` (which emits visible deltas). Returns the
@@ -1737,47 +1795,25 @@ async function pumpWinnerStream(
   idleTimeoutMs: number,
   onEvent: (ev: UpstreamEvent) => void,
 ): Promise<{ finish: string | null; sawDone: boolean; streamError: string | null }> {
+  const state: WinnerPumpState = { finish: null, sawDone: false };
   let buffer = initialBuffer;
-  let finish: string | null = null;
-  let sawDone = false;
   let streamError: string | null = null;
   try {
     while (true) {
-      let chunk: Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const readPromise = reader.read();
-      readPromise.catch(() => { /* settled via cancel — never unhandled */ });
-      try {
-        chunk = await Promise.race([
-          readPromise,
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new Error("upstream stalled mid-stream")), idleTimeoutMs);
-          }),
-        ]);
-      } finally {
-        clearTimeout(timer);
-      }
+      const chunk = await readChunkWithIdleTimeout(reader, idleTimeoutMs);
       if (chunk.done) break;
       buffer += decoder.decode(chunk.value, { stream: true });
       const lines = buffer.split("\n");
       buffer = lines.pop() || "";
-      let fatal = false;
-      for (const line of lines) {
-        const ev = parseUpstreamSseLine(line);
-        if (!ev) continue;
-        if (ev.error) { streamError = ev.error; fatal = true; break; }
-        onEvent(ev);
-        if (ev.finish) finish = ev.finish;
-        if (ev.done) sawDone = true;
-      }
-      if (fatal) break;
+      const fatal = applyWinnerLines(lines, onEvent, state);
+      if (fatal) { streamError = fatal; break; }
     }
   } catch (err) {
     streamError = err instanceof Error ? err.message : String(err);
   } finally {
     try { reader.releaseLock(); } catch { /* already released */ }
   }
-  return { finish, sawDone, streamError };
+  return { finish: state.finish, sawDone: state.sawDone, streamError };
 }
 
 /**

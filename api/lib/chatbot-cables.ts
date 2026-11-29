@@ -403,6 +403,11 @@ export type CableTrayCount = 1 | 2 | 3;
 /** The three deterministic checks that can govern the final section. */
 export type SizingCriterion = "ampacity" | "voltage-drop" | "short-circuit";
 
+/** S4323: named unions for the catalogue's multi-value sizing options. */
+export type CableInstallation = "air" | "ground" | "duct";
+export type CableSpacing = "touching" | "s15" | "s30";
+export type DepthCores = "single" | "mv1" | "other";
+
 export interface CableSizingRequest {
   loadKw?: number;
   loadKva?: number;
@@ -415,7 +420,7 @@ export interface CableSizingRequest {
   conductor?: "cu" | "al";
   insulation?: "pvc" | "xlpe";
   cores?: "single" | "multi";
-  installation?: "air" | "ground" | "duct";
+  installation?: CableInstallation;
   /** Single-core layout in ground/air (default trefoil — MV practice). */
   formation?: "trefoil" | "flat";
   trays?: CableTrayCount;
@@ -425,7 +430,7 @@ export interface CableSizingRequest {
   soilResistivity?: number;
   depthM?: number;
   groupingCircuits?: number;
-  spacing?: "touching" | "s15" | "s30";
+  spacing?: CableSpacing;
   maxDropPct?: number;
   faultKa?: number;
   faultDurationS?: number;
@@ -499,7 +504,7 @@ function groundTempFactor(insulation: "pvc" | "xlpe", tempC: number): number {
   return interpFactor(temps, fs, tempC);
 }
 
-function depthSeries(direct: boolean, cores: "single" | "mv1" | "other", csa: number): number[] {
+function depthSeries(direct: boolean, cores: DepthCores, csa: number): number[] {
   // Table 5 — direct buried vs duct; single core (≤185/>185) vs three cores.
   if (cores === "other") {
     return direct
@@ -513,7 +518,7 @@ function depthSeries(direct: boolean, cores: "single" | "mv1" | "other", csa: nu
     : [1, 0.98, 0.95, 0.92, 0.9, 0.89, 0.88, 0.87, 0.85, 0.84];
 }
 
-function depthFactor(installation: "ground" | "duct", cores: "single" | "mv1" | "other", csa: number, depthM: number): number {
+function depthFactor(installation: "ground" | "duct", cores: DepthCores, csa: number, depthM: number): number {
   const series = depthSeries(installation === "ground", cores, csa);
   return interpFactor([0.5, 0.6, 0.8, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0], series, depthM);
 }

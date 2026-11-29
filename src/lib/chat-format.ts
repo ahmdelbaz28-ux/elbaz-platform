@@ -49,7 +49,7 @@ function isTableSeparator(line: string): boolean {
 const PIPE_SENTINEL = String.fromCodePoint(1);
 
 function splitRow(line: string): string[] {
-  const guarded = line.trim().replaceAll("\\|", PIPE_SENTINEL);
+  const guarded = line.trim().replaceAll(String.raw`\|`, PIPE_SENTINEL);
   let body = guarded;
   if (body.startsWith("|")) body = body.slice(1);
   if (body.endsWith("|")) body = body.slice(0, -1);

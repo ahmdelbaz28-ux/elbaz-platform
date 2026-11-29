@@ -37,7 +37,8 @@ wait_up () {
 }
 
 seed () {
-  DATABASE_URL="$MYSQL_URL" node scripts/seed_mock_provider.mjs "$1"
+  local phase="$1"
+  DATABASE_URL="$MYSQL_URL" node scripts/seed_mock_provider.mjs "$phase"
 }
 
 echo "== cleanup leftovers =="
@@ -103,5 +104,5 @@ echo "== cleanup =="
 kill_servers
 pkill -f mock_openrouter.mjs 2>/dev/null
 
-if [ "$EXIT" -ne 0 ]; then echo "NEVER-BUSY E2E: FAILED"; exit 1; fi
+if [[ "$EXIT" -ne 0 ]]; then echo "NEVER-BUSY E2E: FAILED"; exit 1; fi
 echo "NEVER-BUSY E2E: ALL PHASES PASSED"
