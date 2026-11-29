@@ -50,12 +50,13 @@ maintenanceRouter.get("/maintenance/dump/manifest", async (c) => {
   const conn = await pool.getConnection();
   try {
     const tables = await listBaseTables(conn);
-    const manifest: Array<{ name: string; rows: number }> = [];
-    for (const table of tables) {
-      const name = sqlEscapeId(table);
-      const [countRows] = await conn.query<RowDataPacket[]>(`SELECT COUNT(*) AS n FROM ${name}`);
-      manifest.push({ name: table, rows: Number((countRows[0] as { n: number | string }).n ?? 0) });
-    }
+    const manifest = await Promise.all(
+      tables.map(async (table) => {
+        const name = sqlEscapeId(table);
+        const [countRows] = await conn.query<RowDataPacket[]>(`SELECT COUNT(*) AS n FROM ${name}`);
+        return { name: table, rows: Number((countRows[0] as { n: number | string }).n ?? 0) };
+      }),
+    );
     logger.info("[Backup] manifest served", { tables: manifest.length });
     return c.json({ generated_at: new Date().toISOString(), tables: manifest }, 200, { "Cache-Control": "no-store" });
   } catch (error) {
@@ -82,13 +83,16 @@ maintenanceRouter.get("/maintenance/dump", async (c) => {
       "",
     ];
     let totalRows = 0;
+    // Sequential by necessity: every iteration appends the next table's DDL +
+    // rows to the shared dump accumulator — the SQL file order must match the
+    // loop order, and full-table row sets are streamed one table at a time.
     for (const table of tables) {
       const name = sqlEscapeId(table);
-      const [createRows] = await conn.query<RowDataPacket[]>(`SHOW CREATE TABLE ${name}`);
+      const [createRows] = await conn.query<RowDataPacket[]>(`SHOW CREATE TABLE ${name}`); // NOSONAR: intentional sequential/throttled processing
       const ddl = (createRows[0] as unknown as Record<string, string>)["Create Table"];
       if (!ddl) continue;
       parts.push(`-- ── table: ${table} ──`, `DROP TABLE IF EXISTS ${name};`, `${ddl};`, "");
-      const [rows] = await conn.query<RowDataPacket[]>(`SELECT * FROM ${name}`);
+      const [rows] = await conn.query<RowDataPacket[]>(`SELECT * FROM ${name}`); // NOSONAR: intentional sequential/throttled processing
       if (rows.length > 0) {
         const cols = Object.keys(rows[0] as Record<string, unknown>).map((k) => sqlEscapeId(k)).join(", ");
         // ✅ SECURITY FIX (audit run-1, fp.dump.sqlEscape.json-objectToValues):

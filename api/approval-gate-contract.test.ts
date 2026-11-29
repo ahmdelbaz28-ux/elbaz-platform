@@ -68,13 +68,20 @@ describe("admin approval gate — source contract pins", () => {
 
   // ── 2. Login gate order ──
   it("login gate sits AFTER credential+2FA verification and BEFORE any session issuance", () => {
+    // 2026-11-29 refactor: the 2FA verification moved into the shared
+    // assertSecondFactorOk helper, called from the login handler. Runtime
+    // order unchanged: credentials -> 2FA -> approval gate -> session.
     const gateIdx = localAuth.indexOf("APPROVAL_PENDING");
-    const totpIdx = localAuth.indexOf("if (user.totpEnabled) {", localAuth.indexOf("login: publicQuery"));
+    const loginIdx = localAuth.indexOf("login: publicQuery");
+    const totpHelperIdx = localAuth.indexOf("if (!user.totpEnabled) return;");
+    const totpCallIdx = localAuth.indexOf("await assertSecondFactorOk(user, input.totpCode, input.username)", loginIdx);
     const sessionIdx = localAuth.indexOf("lastSignInAt: new Date(),", localAuth.indexOf("login: publicQuery"));
     expect(gateIdx).toBeGreaterThan(-1);
-    expect(totpIdx).toBeGreaterThan(-1);
-    expect(sessionIdx).toBeGreaterThan(totpIdx);
-    expect(gateIdx).toBeGreaterThan(totpIdx);
+    expect(totpHelperIdx).toBeGreaterThan(-1);
+    expect(totpCallIdx).toBeGreaterThan(-1);
+    expect(totpCallIdx).toBeGreaterThan(loginIdx);
+    expect(sessionIdx).toBeGreaterThan(totpCallIdx);
+    expect(gateIdx).toBeGreaterThan(totpCallIdx);
     expect(gateIdx).toBeLessThan(sessionIdx);
   });
 

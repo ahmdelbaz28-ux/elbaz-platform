@@ -144,14 +144,32 @@ const SENSITIVE_QUERY_KEYS = new Set([
 const SENSITIVE_QUERY_SUBSTRINGS = ["api-key", "api_key", "apikey", "secret", "access_token", "refresh_token", "id_token", "auth_token"];
 
 const QUERY_PARAM_RE = /([?&])([A-Za-z0-9_-]+)=([^&#\s"']+)/g;
-/** scheme:// followed by one or more `credential@` segments before the host. */
-const USERINFO_RE = /([A-Za-z][A-Za-z0-9+.-]*:\/\/)((?:[^\s/@"]+@)+)/g;
+/** scheme:// followed by one or more `credential@` segments before the host.
+ *  ✅ Sonar S8786: the credential part was rewritten from `(?:[^\s/@"]+@)+` to
+ *  `[^\s/@"]+(?:@[^\s/@"]+)*@` — identical matches (each repetition is split
+ *  on a literal `@`, so the quantifiers can no longer re-divide the same run
+ *  and backtrack super-linearly). */
+const USERINFO_RE = /([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^\s/@"]+(?:@[^\s/@"]+)*@)/g;
 /** #fragment keys that CONTAIN a sensitive word (auth_token, x-access-token...). */
-const FRAGMENT_TOKEN_RE = /(#[A-Za-z0-9_-]*(?:access_token|token|auth|secret|key)[A-Za-z0-9_-]*)=[^&\s"']+/gi;
-const BEARER_RE = /\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
+const FRAGMENT_TOKEN_RE = /(#[A-Z0-9_-]*(?:access_token|token|auth|secret|key)[A-Z0-9_-]*)=[^&\s"']+/gi;
+const BEARER_RE = /\b(Bearer|Basic|Token)\s+[A-Z0-9._~+/=-]{8,}/gi;
 
 function scrubQueryParamValue(value: string): string {
   return "*".repeat(Math.min(value.length, 6));
+}
+
+/** ✅ Sonar S6551: explicit stringification of the unknown scrub input —
+ *  objects/arrays become JSON (diagnostics stay readable) instead of the
+ *  default "[object Object]"; every other type matches the old String() output. */
+function scrubInputToString(text: unknown): string {
+  if (typeof text === "string") return text;
+  if (text == null) return "";
+  try {
+    return JSON.stringify(text) ?? String(text);
+  } catch {
+    // Non-stringifiable input (circular ref, BigInt…) — keep String()'s result.
+    return String(text);
+  }
 }
 
 /**
@@ -160,7 +178,7 @@ function scrubQueryParamValue(value: string): string {
  * `Bearer …`. Non-sensitive params (e.g. `page=2`) are preserved verbatim.
  */
 export function scrubCredentials(text: unknown): string {
-  let out = String(text ?? "");
+  let out = scrubInputToString(text);
   // credential@host (with or without a password) → ***@host
   out = out.replace(USERINFO_RE, (_m, scheme: string) => `${scheme}***@`);
   // ?key=value → ?key=*** (only for sensitive keys — exact match OR a

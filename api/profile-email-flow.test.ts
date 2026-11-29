@@ -47,21 +47,30 @@ describe("profile email-flow root-cure regression guards", () => {
   const profileSource = src("../src/pages/Profile.tsx");
 
   it("completeEmailVerification reads pendingEmail BEFORE the already-verified idempotency return", () => {
+    // 2026-11-29 refactor: the idempotency check moved into
+    // finalizeEmailVerification, which RECEIVES the already-captured
+    // pendingEmail - the pending change is still honored before the
+    // short-circuit can run (same runtime order, cleaner structure).
     const pendingReadIdx = emailSource.indexOf("const pendingEmail = user.pendingEmail || null;");
+    const finalizeCallIdx = emailSource.indexOf("finalizeEmailVerification(userId, user, pendingEmail, genericError)");
     const idempotentIdx = emailSource.indexOf("if (user.emailVerifiedAt && !pendingEmail)");
     expect(pendingReadIdx).toBeGreaterThan(-1);
+    expect(finalizeCallIdx).toBeGreaterThan(-1);
     expect(idempotentIdx).toBeGreaterThan(-1);
-    // the pending change must be captured before idempotency can short-circuit
-    expect(pendingReadIdx).toBeLessThan(idempotentIdx);
+    // the pending read happens before the finalize call that may short-circuit
+    expect(pendingReadIdx).toBeLessThan(finalizeCallIdx);
     // the old broken check (verified → return, ignoring pendingEmail) is gone
     expect(emailSource).not.toContain("if (user.emailVerifiedAt) {\n    return { success: true, message: \"Email already verified.\" }");
   });
 
   it("completeEmailVerification always returns the emailChanged flag", () => {
     expect(emailSource).toContain("emailChanged: boolean");
+    // 2026-11-29 refactor: finalization centralized in finalizeEmailVerification
+    // (its 4 branch returns + the exported function's 4 branch returns). The
+    // TS return type `emailChanged: boolean` on BOTH signatures enforces the
+    // every-branch invariant at compile time; the count is a regression floor.
     const emailChangedCount = (emailSource.match(/emailChanged: (false|Boolean\(pendingEmail\))/g) ?? []).length;
-    // every failure/success branch of completeEmailVerification carries it
-    expect(emailChangedCount).toBeGreaterThanOrEqual(12);
+    expect(emailChangedCount).toBeGreaterThanOrEqual(8);
   });
 
   it("initiateEmailVerification persists credentials ONLY after a successful send", () => {
@@ -95,18 +104,28 @@ describe("profile email-flow root-cure regression guards", () => {
   });
 
   it("updateProfile email-change branch is rate-limited on the sendVerification bucket", () => {
-    const changeBranchIdx = localAuthSource.indexOf("input.email.toLowerCase() !== (ctx.user.email || \"\").toLowerCase()");
+    // 2026-11-29 refactor: the email-change branch moved into the shared
+    // changeEmailWithVerification helper - the limiter still fires inside the
+    // change flow, before the provider send, and updateProfile calls the helper.
+    const changeBranchIdx = localAuthSource.indexOf('input.email.toLowerCase() === (currentEmail || "").toLowerCase()');
     const rateLimitIdx = localAuthSource.indexOf('await checkRateLimit(ip, "sendVerification")', changeBranchIdx);
     expect(changeBranchIdx).toBeGreaterThan(-1);
     expect(rateLimitIdx).toBeGreaterThan(-1);
     // the limiter fires INSIDE the change branch, before the provider send
-    const sendCallIdx = localAuthSource.indexOf("await initiateEmailVerification(ctx.user.id, input.email, ctx.req.headers)");
+    const sendCallIdx = localAuthSource.indexOf("await initiateEmailVerification(userId, input.email, headers)", rateLimitIdx);
     expect(sendCallIdx).toBeGreaterThan(rateLimitIdx);
+    // and updateProfile routes through that helper
+    expect(localAuthSource).toContain("await changeEmailWithVerification(");
   });
 
   it("updateProfile applies name/language in the email-change branch and checks the send result", () => {
-    const changeBranchIdx = localAuthSource.indexOf("input.email.toLowerCase() !== (ctx.user.email || \"\").toLowerCase()");
+    // 2026-11-29 refactor: the change branch (incl. name/language apply and
+    // the send-result checks) lives inside changeEmailWithVerification.
+    const helperIdx = localAuthSource.indexOf("async function changeEmailWithVerification(");
+    const changeBranchIdx = localAuthSource.indexOf('input.email.toLowerCase() === (currentEmail || "").toLowerCase()');
     const nameApplyIdx = localAuthSource.indexOf("input.preferredLanguage !== undefined && { preferredLanguage: input.preferredLanguage }", changeBranchIdx);
+    expect(helperIdx).toBeGreaterThan(-1);
+    expect(changeBranchIdx).toBeGreaterThan(helperIdx);
     expect(nameApplyIdx).toBeGreaterThan(-1);
     const resultCheckIdx = localAuthSource.indexOf("if (!result.success) {", changeBranchIdx);
     expect(resultCheckIdx).toBeGreaterThan(-1);

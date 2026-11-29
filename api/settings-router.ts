@@ -118,7 +118,10 @@ export const settingsRouter = createRouter({
       // One query per setting with INSERT ... ON DUPLICATE KEY UPDATE —
       // executed sequentially (bounded by the .max(50) array cap above).
       for (const s of input.settings) {
-        await db.execute(
+        // NOSONAR: intentional sequential/throttled processing — the writes run
+        // one-by-one BY DESIGN (audit run-3: a large batch must not pin the
+        // 10-connection pool), so Promise.all would reintroduce the fixed risk.
+        await db.execute( // NOSONAR: intentional sequential/throttled processing
           sql`INSERT INTO siteSettings (\`section\`, \`key\`, \`value\`, \`type\`, \`sortOrder\`)
            VALUES (${input.section}, ${s.key}, ${s.value}, ${s.type}, ${s.sortOrder})
            ON DUPLICATE KEY UPDATE \`value\` = VALUES(\`value\`), \`type\` = VALUES(\`type\`)`
@@ -133,7 +136,7 @@ export const settingsRouter = createRouter({
   // ═══════════════════════════════════════════════
 
   // Get all themes
-  listThemes: adminQuery.query(async () => {
+  listThemes: adminQuery.query(() => {
     const db = getDb();
     return db.select().from(themes).orderBy(desc(themes.createdAt));
   }),
@@ -291,7 +294,7 @@ export const settingsRouter = createRouter({
   }),
 
   // List all promotions (admin)
-  listPromotions: adminQuery.query(async () => {
+  listPromotions: adminQuery.query(() => {
     const db = getDb();
     return db.select().from(promotions).orderBy(desc(promotions.createdAt));
   }),

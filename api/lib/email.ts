@@ -196,9 +196,10 @@ export async function sendEmailWithDiagnostics(message: EmailMessage): Promise<S
     // rendered to the ADMIN only.
     const bodySnippet = errBody.replace(/\s+/g, " ").trim().slice(0, 200);
 
+    const statusSuffix = bodySnippet ? `: ${bodySnippet}` : "";
     const reason = isSandboxBlock
       ? "Resend domain not verified — sandbox mode only allows sending to the account owner's email."
-      : `Resend API error ${response.status}${bodySnippet ? `: ${bodySnippet}` : ""}`;
+      : `Resend API error ${response.status}${statusSuffix}`;
     await recordDeliveryOutcome(message, false, String(response.status), reason);
 
     return {
@@ -361,6 +362,36 @@ export function augmentAdminEmailMessage(baseMessage: string, providerReason?: s
   return `${baseMessage} [provider: ${providerReason}]`;
 }
 
+/** ✅ Sonar S3776: the 6-digit-code path of completePasswordReset (attempt
+ *  budget, timing-safe compare, failed-attempt penalty write) extracted from
+ *  the main flow. Returns true when the code is valid; false otherwise
+ *  (all writes and ordering identical to the previous inline branches). */
+async function verifyPasswordResetOtp(
+  userId: number,
+  tokenOrCode: string,
+  storedOtpHash: string,
+  otpAttempts: number,
+): Promise<boolean> {
+  const db = getDb();
+  if (otpAttempts >= OTP_MAX_ATTEMPTS) {
+    // Attempt budget spent — invalidate the code (the link stays valid).
+    await db.update(users).set({ passwordOtpCode: null, passwordOtpAttempts: 0 }).where(eq(users.id, userId));
+    return false;
+  }
+  const incomingHash = hashOtpCode(tokenOrCode);
+  const a = Buffer.from(incomingHash, "utf8");
+  const b = Buffer.from(storedOtpHash, "utf8");
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    const exhausted = otpAttemptsExhaustedAfterFailure(otpAttempts);
+    const otpPenalty = exhausted
+      ? { passwordOtpCode: null, passwordOtpAttempts: 0 }
+      : { passwordOtpAttempts: otpAttempts + 1 };
+    await db.update(users).set(otpPenalty).where(eq(users.id, userId));
+    return false;
+  }
+  return true;
+}
+
 /**
  * Verify a password reset token OR 6-digit code and update the user's password.
  * `tokenOrCode` is the 64-hex token from the email link, or the 6-digit code
@@ -395,22 +426,8 @@ export async function completePasswordReset(
   if (isOtpFormat(tokenOrCode)) {
     // ── 6-digit code path ──
     if (!user.passwordOtpCode) return { success: false, message: genericError };
-    if (user.passwordOtpAttempts >= OTP_MAX_ATTEMPTS) {
-      // Attempt budget spent — invalidate the code (the link stays valid).
-      await db.update(users).set({ passwordOtpCode: null, passwordOtpAttempts: 0 }).where(eq(users.id, userId));
-      return { success: false, message: genericError };
-    }
-    const incomingHash = hashOtpCode(tokenOrCode);
-    const a = Buffer.from(incomingHash, "utf8");
-    const b = Buffer.from(user.passwordOtpCode, "utf8");
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-      const exhausted = otpAttemptsExhaustedAfterFailure(user.passwordOtpAttempts);
-      await db
-        .update(users)
-        .set({ passwordOtpAttempts: exhausted ? 0 : user.passwordOtpAttempts + 1, ...(exhausted ? { passwordOtpCode: null } : {}) })
-        .where(eq(users.id, userId));
-      return { success: false, message: genericError };
-    }
+    const otpValid = await verifyPasswordResetOtp(userId, tokenOrCode, user.passwordOtpCode, user.passwordOtpAttempts);
+    if (!otpValid) return { success: false, message: genericError };
   } else {
     // ── Link-token path ──
     // Verify token hash
@@ -551,89 +568,73 @@ export async function initiateEmailVerification(userId: number, newEmail?: strin
   return { success: true, message: "Verification email sent. Please check your inbox." };
 }
 
-export async function completeEmailVerification(
+/** ✅ Sonar S3776: the 6-digit-code path of completeEmailVerification (attempt
+ *  budget, timing-safe compare, failed-attempt penalty write) extracted from
+ *  the main flow. Returns true when the code is valid. */
+async function verifyEmailOtpCredential(
   userId: number,
   tokenOrCode: string,
+  storedOtpHash: string | null,
+  otpAttempts: number,
+): Promise<boolean> {
+  const db = getDb();
+  if (!storedOtpHash) return false;
+  if (otpAttempts >= OTP_MAX_ATTEMPTS) {
+    // Attempt budget spent — invalidate the code (the link stays valid).
+    await db.update(users).set({ emailOtpCode: null, emailOtpAttempts: 0 }).where(eq(users.id, userId));
+    return false;
+  }
+  const incomingHash = hashOtpCode(tokenOrCode);
+  let isValid = false;
+  try {
+    isValid = crypto.timingSafeEqual(
+      Buffer.from(incomingHash, "utf8"),
+      Buffer.from(storedOtpHash, "utf8"),
+    );
+  } catch {
+    return false;
+  }
+  if (!isValid) {
+    const exhausted = otpAttemptsExhaustedAfterFailure(otpAttempts);
+    const otpPenalty = exhausted
+      ? { emailOtpCode: null, emailOtpAttempts: 0 }
+      : { emailOtpAttempts: otpAttempts + 1 };
+    await db.update(users).set(otpPenalty).where(eq(users.id, userId));
+  }
+  return isValid;
+}
+
+/** ✅ Sonar S3776: link-token timing-safe comparison of completeEmailVerification
+ *  extracted (throws inside timingSafeEqual collapse to "invalid"). */
+function verifyEmailTokenCredential(tokenOrCode: string, storedTokenHash: string): boolean {
+  const incomingHash = crypto.createHash("sha256").update(tokenOrCode).digest("hex");
+  try {
+    return crypto.timingSafeEqual(
+      Buffer.from(incomingHash, "hex"),
+      Buffer.from(storedTokenHash, "hex"),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Shared approval-gate predicate — verified ≠ approved (see ROOT-CURE note
+ *  at the end of completeEmailVerification). */
+function isApprovalPending(user: typeof users.$inferSelect): boolean {
+  return user.role !== "admin" && user.approvalStatus !== "approved";
+}
+
+/** ✅ Sonar S3776: post-verification finalization of completeEmailVerification
+ *  (idempotency for already-verified users, completion-time uniqueness re-check
+ *  for a pending email change, persistence, truthful approval-gate response)
+ *  extracted; ordering, writes and response shapes unchanged. */
+async function finalizeEmailVerification(
+  userId: number,
+  user: typeof users.$inferSelect,
+  pendingEmail: string | null,
+  genericError: string,
 ): Promise<{ success: boolean; message: string; emailChanged: boolean; approvalPending?: boolean }> {
   const db = getDb();
-
-  const [user] = await db
-    .select()
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-
-  const genericError = "Invalid or expired verification link. Please request a new one.";
-
-  if (!user) {
-    return { success: false, message: genericError, emailChanged: false };
-  }
-
-  // ✅ ROOT FIX (profile email-flow review): read the pending change up front —
-  // the "already verified" idempotency check below must NOT run before the
-  // pending email is honored. The old order (check → return) made an email
-  // change IMPOSSIBLE for already-verified users: the change-confirmation
-  // code "succeeded" while pendingEmail was silently never applied.
-  const pendingEmail = user.pendingEmail || null;
-
-  // ✅ FIX: Validate credential exists and not expired (token and code share the window)
-  if (!user.emailVerificationToken || !user.emailVerificationExpiry) {
-    // stale pending change with no live credential can never complete — clear it
-    await db.update(users).set({ emailOtpCode: null, emailOtpAttempts: 0, pendingEmail: null }).where(eq(users.id, userId));
-    return { success: false, message: genericError, emailChanged: false };
-  }
-
-  if (Date.now() > user.emailVerificationExpiry.getTime()) {
-    // Clear expired credentials (and the pending change they carried)
-    await db.update(users).set({ emailVerificationToken: null, emailVerificationExpiry: null, emailOtpCode: null, emailOtpAttempts: 0, pendingEmail: null }).where(eq(users.id, userId));
-    return { success: false, message: "Verification link has expired. Please request a new one.", emailChanged: false };
-  }
-
-  let isValid = false;
-  if (isOtpFormat(tokenOrCode)) {
-    // ── 6-digit code path ──
-    if (!user.emailOtpCode) return { success: false, message: genericError, emailChanged: false };
-    if (user.emailOtpAttempts >= OTP_MAX_ATTEMPTS) {
-      // Attempt budget spent — invalidate the code (the link stays valid).
-      await db.update(users).set({ emailOtpCode: null, emailOtpAttempts: 0 }).where(eq(users.id, userId));
-      return { success: false, message: genericError, emailChanged: false };
-    }
-    const incomingHash = hashOtpCode(tokenOrCode);
-    try {
-      isValid = crypto.timingSafeEqual(
-        Buffer.from(incomingHash, "utf8"),
-        Buffer.from(user.emailOtpCode, "utf8"),
-      );
-    } catch {
-      return { success: false, message: genericError, emailChanged: false };
-    }
-    if (!isValid) {
-      const exhausted = otpAttemptsExhaustedAfterFailure(user.emailOtpAttempts);
-      await db
-        .update(users)
-        .set({ emailOtpAttempts: exhausted ? 0 : user.emailOtpAttempts + 1, ...(exhausted ? { emailOtpCode: null } : {}) })
-        .where(eq(users.id, userId));
-      return { success: false, message: genericError, emailChanged: false };
-    }
-  } else {
-    // ── Link-token path ──
-    // ✅ FIX: Timing-safe comparison using SHA-256 hash
-    const incomingHash = crypto.createHash("sha256").update(tokenOrCode).digest("hex");
-    const storedHash = user.emailVerificationToken;
-
-    try {
-      isValid = crypto.timingSafeEqual(
-        Buffer.from(incomingHash, "hex"),
-        Buffer.from(storedHash, "hex"),
-      );
-    } catch {
-      return { success: false, message: genericError, emailChanged: false };
-    }
-
-    if (!isValid) {
-      return { success: false, message: genericError, emailChanged: false };
-    }
-  }
 
   // ✅ ROOT FIX (profile email-flow review): idempotency ONLY when there is no
   // pending change. A verified user confirming an email change MUST fall
@@ -644,7 +645,7 @@ export async function completeEmailVerification(
       success: true,
       message: "Email already verified.",
       emailChanged: false,
-      approvalPending: user.role !== "admin" && user.approvalStatus !== "approved",
+      approvalPending: isApprovalPending(user),
     };
   }
 
@@ -700,13 +701,71 @@ export async function completeEmailVerification(
   // in?" confusion. The response now carries the REAL gate state so every
   // UI surface (VerifyEmail page, profile OTP flow) can say the truth:
   // verified ≠ approved; sign-in unlocks ONLY after the admin approves.
-  const approvalPending = user.role !== "admin" && user.approvalStatus !== "approved";
+  const approvalPending = isApprovalPending(user);
 
-  const message = pendingEmail
-    ? "Email address updated and verified successfully."
-    : approvalPending
-      ? "Email verified successfully. Your account is now awaiting admin approval — sign-in unlocks once it is approved."
-      : "Email verified successfully. Your account is now fully secured.";
+  let message: string;
+  if (pendingEmail) {
+    message = "Email address updated and verified successfully.";
+  } else if (approvalPending) {
+    message = "Email verified successfully. Your account is now awaiting admin approval — sign-in unlocks once it is approved.";
+  } else {
+    message = "Email verified successfully. Your account is now fully secured.";
+  }
 
   return { success: true, message, emailChanged: Boolean(pendingEmail), approvalPending };
+}
+
+export async function completeEmailVerification(
+  userId: number,
+  tokenOrCode: string,
+): Promise<{ success: boolean; message: string; emailChanged: boolean; approvalPending?: boolean }> {
+  const db = getDb();
+
+  const [user] = await db
+    .select()
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+
+  const genericError = "Invalid or expired verification link. Please request a new one.";
+
+  if (!user) {
+    return { success: false, message: genericError, emailChanged: false };
+  }
+
+  // ✅ ROOT FIX (profile email-flow review): read the pending change up front —
+  // the "already verified" idempotency check below must NOT run before the
+  // pending email is honored. The old order (check → return) made an email
+  // change IMPOSSIBLE for already-verified users: the change-confirmation
+  // code "succeeded" while pendingEmail was silently never applied.
+  const pendingEmail = user.pendingEmail || null;
+
+  // ✅ FIX: Validate credential exists and not expired (token and code share the window)
+  if (!user.emailVerificationToken || !user.emailVerificationExpiry) {
+    // stale pending change with no live credential can never complete — clear it
+    await db.update(users).set({ emailOtpCode: null, emailOtpAttempts: 0, pendingEmail: null }).where(eq(users.id, userId));
+    return { success: false, message: genericError, emailChanged: false };
+  }
+
+  if (Date.now() > user.emailVerificationExpiry.getTime()) {
+    // Clear expired credentials (and the pending change they carried)
+    await db.update(users).set({ emailVerificationToken: null, emailVerificationExpiry: null, emailOtpCode: null, emailOtpAttempts: 0, pendingEmail: null }).where(eq(users.id, userId));
+    return { success: false, message: "Verification link has expired. Please request a new one.", emailChanged: false };
+  }
+
+  let isValid = false;
+  if (isOtpFormat(tokenOrCode)) {
+    // ── 6-digit code path ──
+    isValid = await verifyEmailOtpCredential(userId, tokenOrCode, user.emailOtpCode, user.emailOtpAttempts);
+  } else {
+    // ── Link-token path ──
+    // ✅ FIX: Timing-safe comparison using SHA-256 hash
+    isValid = verifyEmailTokenCredential(tokenOrCode, user.emailVerificationToken);
+  }
+
+  if (!isValid) {
+    return { success: false, message: genericError, emailChanged: false };
+  }
+
+  return finalizeEmailVerification(userId, user, pendingEmail, genericError);
 }

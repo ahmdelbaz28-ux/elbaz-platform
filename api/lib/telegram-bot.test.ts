@@ -181,7 +181,7 @@ describe("handlePrivateMessage — DM expert brain", () => {
     });
     expect(d.brain).not.toHaveBeenCalled();
     const sent = d.calls.filter((c) => c.method === "sendMessage");
-    expect(sent.length).toBe(1);
+    expect(sent).toHaveLength(1);
     expect(String(sent[0].payload.text)).toContain("المساعد الذكي");
   });
 
@@ -191,7 +191,7 @@ describe("handlePrivateMessage — DM expert brain", () => {
     const methods = d.calls.map((c) => c.method);
     expect(methods).toContain("sendChatAction");
     const sent = d.calls.filter((c) => c.method === "sendMessage");
-    expect(sent.length).toBe(1);
+    expect(sent).toHaveLength(1);
     expect(sent[0].payload.text).toBe("شرح خطوة بخطوة\n\n1. افتح الشجرة");
     expect(d.brain).toHaveBeenCalledWith(
       [{ role: "user", content: PRIVATE_MSG_UPDATE.message!.text }],
@@ -204,7 +204,7 @@ describe("handlePrivateMessage — DM expert brain", () => {
     await handlePrivateMessage(d, PRIVATE_MSG_UPDATE.message!);
     await handlePrivateMessage(d, { ...PRIVATE_MSG_UPDATE.message!, message_id: 2, text: "كمل في نفس الموضوع" });
     const secondCall = (d.brain as ReturnType<typeof vi.fn>).mock.calls[1][0] as Array<{ role: string }>;
-    expect(secondCall.length).toBe(3); // user, assistant, user
+    expect(secondCall).toHaveLength(3); // user, assistant, user
     expect(secondCall[1].role).toBe("assistant");
   });
 
@@ -246,7 +246,7 @@ describe("handlePrivateMessage — DM expert brain", () => {
     // Brain was called for Q1 and Q3 only — commands never reach it.
     expect(d.brain).toHaveBeenCalledTimes(2);
     const freshCall = (d.brain as ReturnType<typeof vi.fn>).mock.calls[1][0] as Array<{ role: string }>;
-    expect(freshCall.length).toBe(1);
+    expect(freshCall).toHaveLength(1);
   });
 });
 

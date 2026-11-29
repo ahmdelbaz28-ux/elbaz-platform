@@ -274,7 +274,8 @@ export async function fetchOembedVerdict(videoId: string): Promise<OembedVerdict
   const viaRelay = await fetchRelayOembedVerdict(videoId);
   if (viaRelay) return viaRelay;
   try {
-    const res = await fetch(`${OEMBED_URL}${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}`, {
+    const watchPageUrl = `https://www.youtube.com/watch?v=${videoId}`;
+    const res = await fetch(`${OEMBED_URL}${encodeURIComponent(watchPageUrl)}`, {
       headers: { "User-Agent": BROWSER_UA, "Accept-Language": "ar,en;q=0.8" },
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       cache: "no-store",
@@ -300,6 +301,9 @@ async function mapWithConcurrency<T, R>(items: readonly T[], limit: number, fn: 
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
     while (cursor < items.length) {
       const index = cursor++;
+      // NOSONAR: intentional sequential/throttled processing — this is the
+      // bounded-concurrency pool itself: each worker awaits its own item so
+      // at most `limit` oEmbed calls hit YouTube at once.
       results[index] = await fn(items[index]);
     }
   });
@@ -496,6 +500,43 @@ let blindTicks = 0;
 let backoffUntil = 0;
 
 /**
+ * 🔄 AUTO-SYNC: the course mirrors the playlist — a video uploaded to
+ * YouTube becomes a published lesson on the site within one tick (15
+ * min), under its exact oEmbed-verified title, and the course cover
+ * follows the first video. Policy-gated (autoImport setting),
+ * never-throw: a failed sync never breaks the notification watcher.
+ * Updates the module-level blindTicks breaker on the sync outcome.
+ */
+async function runAutoPlaylistSyncTick(tickBlind: boolean): Promise<void> {
+  try {
+    // Dynamic import: playlist-sync imports fetchPlaylistVideosForImport
+    // from THIS module — a static cycle here would be fragile under ESM.
+    const { runAutoPlaylistSync } = await import("./playlist-sync.js");
+    const sync = await runAutoPlaylistSync();
+    if (sync && (sync.added || sync.updated || sync.removed || sync.coverUpdated)) {
+      logger.info("[YouTubeWatch] course playlist auto-synced", {
+        added: sync.added,
+        updated: sync.updated,
+        removed: sync.removed,
+        coverUpdated: sync.coverUpdated,
+      });
+    }
+    // A blind notification tick AND a zero-video sync round = the whole
+    // egress is dark this tick.
+    const syncBlind = !!sync && !sync.ok && sync.videosFound === 0;
+    if (tickBlind && (sync === null || syncBlind)) {
+      blindTicks += 1;
+    } else if (!tickBlind) {
+      blindTicks = 0;
+    }
+  } catch (syncErr) {
+    logger.warn("[YouTubeWatch] playlist auto-sync failed", {
+      error: syncErr instanceof Error ? syncErr.message : String(syncErr),
+    });
+  }
+}
+
+/**
  * Start the background watcher. Fire-and-forget safe: every tick is wrapped,
  * a failed tick never kills the interval, and the timer is unref'd so it
  * never keeps the process alive during shutdown.
@@ -529,37 +570,9 @@ export function startYoutubeWatcher(): void {
         logger.warn("[YouTubeWatch] tick failed", { error: err instanceof Error ? err.message : String(err) });
       }
 
-      // 🔄 AUTO-SYNC: the course mirrors the playlist — a video uploaded to
-      // YouTube becomes a published lesson on the site within one tick (15
-      // min), under its exact oEmbed-verified title, and the course cover
-      // follows the first video. Policy-gated (autoImport setting),
-      // never-throw: a failed sync never breaks the notification watcher.
-      try {
-        // Dynamic import: playlist-sync imports fetchPlaylistVideosForImport
-        // from THIS module — a static cycle here would be fragile under ESM.
-        const { runAutoPlaylistSync } = await import("./playlist-sync.js");
-        const sync = await runAutoPlaylistSync();
-        if (sync && (sync.added || sync.updated || sync.removed || sync.coverUpdated)) {
-          logger.info("[YouTubeWatch] course playlist auto-synced", {
-            added: sync.added,
-            updated: sync.updated,
-            removed: sync.removed,
-            coverUpdated: sync.coverUpdated,
-          });
-        }
-        // A blind notification tick AND a zero-video sync round = the whole
-        // egress is dark this tick.
-        const syncBlind = !!sync && !sync.ok && sync.videosFound === 0;
-        if (tickBlind && (sync === null || syncBlind)) {
-          blindTicks += 1;
-        } else if (!tickBlind) {
-          blindTicks = 0;
-        }
-      } catch (syncErr) {
-        logger.warn("[YouTubeWatch] playlist auto-sync failed", {
-          error: syncErr instanceof Error ? syncErr.message : String(syncErr),
-        });
-      }
+      // 🔄 AUTO-SYNC (see runAutoPlaylistSyncTick): never-throw, keeps the
+      // blindTicks circuit-breaker bookkeeping.
+      await runAutoPlaylistSyncTick(tickBlind);
 
       if (blindTicks >= BLIND_TICKS_BEFORE_BACKOFF) {
         backoffUntil = Date.now() + BACKOFF_MS;

@@ -54,6 +54,44 @@ function buildNoteUpdates(note: {
   return updates;
 }
 
+// ─── Helper: sync one note (read-then-write; returns the per-note result) ───
+async function syncOneNote(
+  db: ReturnType<typeof getDb>,
+  userId: number,
+  note: {
+    id?: number;
+    courseId?: number;
+    lessonId?: number;
+    title?: string;
+    content: string;
+    tags?: string[];
+    timestampSeconds?: number;
+    isPinned: boolean;
+  },
+): Promise<{ id: number; action: "created" | "updated" }> {
+  if (!note.id) {
+    // No id → always create
+    const [newNote] = await db.insert(userNotes).values(buildNewNoteValues(userId, note));
+    return { id: Number(newNote.insertId), action: "created" };
+  }
+
+  const [existing] = await db
+    .select({ userId: userNotes.userId })
+    .from(userNotes)
+    .where(and(eq(userNotes.id, note.id), eq(userNotes.userId, userId)))
+    .limit(1);
+
+  if (existing) {
+    // ✅ HARDENING (audit run-3): same self-authorizing WHERE as update().
+    await db.update(userNotes).set(buildNoteUpdates(note)).where(and(eq(userNotes.id, note.id), eq(userNotes.userId, userId)));
+    return { id: note.id, action: "updated" };
+  }
+
+  // note.id was provided but no matching note for this user — create instead
+  const [newNote] = await db.insert(userNotes).values(buildNewNoteValues(userId, note));
+  return { id: Number(newNote.insertId), action: "created" };
+}
+
 export const notesRouter = createRouter({
   list: authQuery
     .input(z.object({
@@ -189,29 +227,12 @@ export const notesRouter = createRouter({
       const db = getDb();
       const results: { id: number; action: "created" | "updated" }[] = [];
 
+      // Sequential BY DESIGN: every note is a read-then-write and the shared
+      // `results` accumulator must keep payload order — parallel per-note
+      // writes (up to 100) would race on duplicate ids in one payload and
+      // exhaust the bounded DB pool, and partial-failure semantics would differ.
       for (const note of input.notes) {
-        if (!note.id) {
-          // No id → always create
-          const [newNote] = await db.insert(userNotes).values(buildNewNoteValues(ctx.user.id, note));
-          results.push({ id: Number(newNote.insertId), action: "created" });
-          continue;
-        }
-
-        const [existing] = await db
-          .select({ userId: userNotes.userId })
-          .from(userNotes)
-          .where(and(eq(userNotes.id, note.id), eq(userNotes.userId, ctx.user.id)))
-          .limit(1);
-
-        if (existing) {
-          // ✅ HARDENING (audit run-3): same self-authorizing WHERE as update().
-          await db.update(userNotes).set(buildNoteUpdates(note)).where(and(eq(userNotes.id, note.id), eq(userNotes.userId, ctx.user.id)));
-          results.push({ id: note.id, action: "updated" });
-        } else {
-          // note.id was provided but no matching note for this user — create instead
-          const [newNote] = await db.insert(userNotes).values(buildNewNoteValues(ctx.user.id, note));
-          results.push({ id: Number(newNote.insertId), action: "created" });
-        }
+        results.push(await syncOneNote(db, ctx.user.id, note)); // NOSONAR: intentional sequential/throttled processing
       }
 
       return { success: true, results };

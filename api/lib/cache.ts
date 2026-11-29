@@ -38,20 +38,22 @@ class MemoryLRUCache {
     setInterval(() => this.cleanup(), 5 * 60 * 1000).unref();
   }
 
-  async get<T>(key: string): Promise<CacheResult<T>> {
+  // Purely synchronous in-memory ops — the Promise shape is kept so the
+  // Memory/Redis implementations stay interchangeable behind the unified API.
+  get<T>(key: string): Promise<CacheResult<T>> {
     const entry = this.store.get(key);
-    if (!entry) return null;
+    if (!entry) return Promise.resolve(null);
     if (Date.now() > entry.expiresAt) {
       this.store.delete(key);
-      return null;
+      return Promise.resolve(null);
     }
     // Move to end (most recently used)
     this.store.delete(key);
     this.store.set(key, entry);
-    return entry.value as T;
+    return Promise.resolve(entry.value as T);
   }
 
-  async set<T>(key: string, value: T, ttlSeconds: number): Promise<void> {
+  set<T>(key: string, value: T, ttlSeconds: number): Promise<void> {
     // Evict oldest if at capacity
     if (this.store.size >= this.maxSize) {
       const firstKey = this.store.keys().next().value;
@@ -61,13 +63,15 @@ class MemoryLRUCache {
       value,
       expiresAt: Date.now() + ttlSeconds * 1000,
     });
+    return Promise.resolve();
   }
 
-  async del(key: string): Promise<void> {
+  del(key: string): Promise<void> {
     this.store.delete(key);
+    return Promise.resolve();
   }
 
-  async delPattern(pattern: string): Promise<void> {
+  delPattern(pattern: string): Promise<void> {
     // Simple prefix matching for in-memory
     const keysToDelete: string[] = [];
     for (const key of this.store.keys()) {
@@ -76,6 +80,7 @@ class MemoryLRUCache {
     for (const k of keysToDelete) {
       this.store.delete(k);
     }
+    return Promise.resolve();
   }
 
   private cleanup(): void {
@@ -171,8 +176,9 @@ class RedisCache {
       // ✅ Use SCAN instead of KEYS — KEYS is O(N) and blocks the Redis server in production
       let cursor = '0';
       do {
-        const [nextCursor, keys] = await client.scan(cursor, 'MATCH', pattern, 'COUNT', 100);
-        if (keys.length > 0) await client.del(...keys);
+        // Cursor-based SCAN pagination: each round's cursor comes from the previous reply, so rounds cannot be parallelized.
+        const [nextCursor, keys] = await client.scan(cursor, 'MATCH', pattern, 'COUNT', 100); // NOSONAR: intentional sequential/throttled processing
+        if (keys.length > 0) await client.del(...keys); // NOSONAR: intentional sequential/throttled processing
         cursor = nextCursor;
       } while (cursor !== '0');
     } catch {

@@ -68,6 +68,39 @@ const SOLID_BRAND: Record<string, { bg: string; glow: string; fg?: string }> = {
   Email: { bg: "#f97316", glow: "rgba(249,115,22,0.45)" },
 };
 
+// Footer nav labels per language — kept out of Footer() to keep its
+// cognitive complexity low (SonarCloud S3776).
+function localizedFooterLinks(lang: "ar" | "en") {
+  const label = (ar: string, en: string) => (lang === "ar" ? ar : en);
+  return {
+    platform: [
+      { label: label("الكورسات", "Courses"), to: "/courses" },
+      { label: label("لوحتي", "Dashboard"), to: "/dashboard" },
+      { label: label("الدعم الفني", "Support"), to: "/support" },
+    ],
+    legal: [
+      { label: label("الشروط والأحكام", "Terms of Service"), to: "/terms" },
+      { label: label("سياسة الخصوصية", "Privacy Policy"), to: "/privacy" },
+      { label: label("سياسة الاسترداد", "Refund Policy"), to: "/refund" },
+    ],
+  };
+}
+
+// Status dot color for the live backend health badge.
+function statusDotClass(status: "checking" | "ok" | "down"): string {
+  if (status === "ok") return "bg-emerald-500 animate-pulse";
+  if (status === "down") return "bg-amber-500";
+  return "bg-text-faint";
+}
+
+// Status label for the live backend health badge.
+function systemStatusLabel(lang: "ar" | "en", status: "checking" | "ok" | "down"): string {
+  if (status === "down") {
+    return lang === "ar" ? "بعض الأنظمة تعاني من بطء — تحاول مجدداً" : "Degraded — retrying";
+  }
+  return lang === "ar" ? "جميع الأنظمة تعمل" : "All systems operational";
+}
+
 export default function Footer() {
   const { lang } = useTranslation();
   const { data: contact } = useContactSettings();
@@ -90,18 +123,7 @@ export default function Footer() {
 
   const tools = ["ETAP", "SKM PowerTools", "PowerFactory", "PVSyst", "AutoCAD Electrical", "MATLAB"];
 
-  const links = {
-    platform: [
-      { label: lang === "ar" ? "الكورسات" : "Courses", to: "/courses" },
-      { label: lang === "ar" ? "لوحتي" : "Dashboard", to: "/dashboard" },
-      { label: lang === "ar" ? "الدعم الفني" : "Support", to: "/support" },
-    ],
-    legal: [
-      { label: lang === "ar" ? "الشروط والأحكام" : "Terms of Service", to: "/terms" },
-      { label: lang === "ar" ? "سياسة الخصوصية" : "Privacy Policy", to: "/privacy" },
-      { label: lang === "ar" ? "سياسة الاسترداد" : "Refund Policy", to: "/refund" },
-    ],
-  };
+  const links = localizedFooterLinks(lang);
 
   const socialLinks = buildSocialLinks(contact);
 
@@ -230,10 +252,8 @@ export default function Footer() {
             {lang === "ar" ? " — جميع الحقوق محفوظة" : " — All rights reserved."}
           </p>
           <div className="flex items-center gap-2 text-[11px] text-text-muted">
-            <div className={`h-1.5 w-1.5 rounded-full ${systemStatus === "ok" ? "bg-emerald-500 animate-pulse" : systemStatus === "down" ? "bg-amber-500" : "bg-text-faint"}`} />
-            {lang === "ar"
-              ? (systemStatus === "down" ? "بعض الأنظمة تعاني من بطء — تحاول مجدداً" : "جميع الأنظمة تعمل")
-              : (systemStatus === "down" ? "Degraded — retrying" : "All systems operational")}
+            <div className={`h-1.5 w-1.5 rounded-full ${statusDotClass(systemStatus)}`} />
+            {systemStatusLabel(lang, systemStatus)}
           </div>
         </div>
       </div>
