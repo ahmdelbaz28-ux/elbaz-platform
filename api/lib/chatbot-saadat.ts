@@ -58,16 +58,16 @@ export type SaadatMode = "thinking" | "instant";
 export function normalizeSaadatText(text: string): string {
   return text
     .toLowerCase()
-    .replace(/[\u0660-\u0669]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x0660 + 0x30))
-    .replace(/[\u06F0-\u06F9]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x06F0 + 0x30))
-    .replace(/\u066B/g, ".")
-    .replace(/\u066C/g, "")
+    .replace(/[\u0660-\u0669]/g, (d) => String.fromCodePoint((d.codePointAt(0) ?? 0) - 0x0660 + 0x30))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String.fromCodePoint((d.codePointAt(0) ?? 0) - 0x06F0 + 0x30))
+    .replaceAll("\u066B", ".")
+    .replaceAll("\u066C", "")
     .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
     .replace(/[\u0623\u0625\u0622\u0671]/g, "\u0627")
-    .replace(/\u0649/g, "\u064A")
-    .replace(/\u0629/g, "\u0647")
-    .replace(/\u0624/g, "\u0648")
-    .replace(/\u0626/g, "\u064A")
+    .replaceAll("\u0649", "\u064A")
+    .replaceAll("\u0629", "\u0647")
+    .replaceAll("\u0624", "\u0648")
+    .replaceAll("\u0626", "\u064A")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -123,7 +123,7 @@ export function hasSaadatIntent(text: string): boolean {
   for (const keyword of SAADAT_INTENT_KEYWORDS) {
     const kw = normalizeSaadatText(keyword);
     if (SHORT_LATENT.test(kw)) {
-      const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
       const re = new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`);
       if (re.test(normalized)) return true;
       continue;
@@ -146,6 +146,22 @@ const PROBLEM_NUM_RE = /(\d{1,2})\s*[.-]\s*(\d{1,2})/g;
 const CONNECTOR_GAP_RE = /^(?:[\sو,،:#]|and|or|او)+$/;
 const ANCHOR_REACH = 12; // chars after the anchor end where the id may live
 const CHAIN_REACH = 10;  // chars after a resolved id where the next id may live
+
+/** TRUE when the id sits inside or within ANCHOR_REACH of an academic anchor. */
+function isDirectHit(anchors: Array<{ start: number; end: number }>, start: number): boolean {
+  return anchors.some(
+    (a) => (start >= a.start && start < a.end) || (start >= a.end && start - a.end <= ANCHOR_REACH),
+  );
+}
+
+/** TRUE when the id chains onto the LAST accepted id through a pure connector
+ *  gap ("و", "and", commas — CONNECTOR_GAP_RE) within CHAIN_REACH chars. */
+function isChainedAfter(accepted: Array<{ end: number }>, start: number, normalized: string): boolean {
+  const prev = accepted.at(-1);
+  return prev !== undefined
+    && start - prev.end <= CHAIN_REACH
+    && CONNECTOR_GAP_RE.test(normalized.slice(prev.end, start));
+}
 
 /**
  * Resolves EVERY explicit problem reference ("حل المسألتين 6.9 و 10.3",
@@ -176,13 +192,7 @@ export function resolveProblemIds(text: string): string[] {
     const id = `${ch}.${pn}`;
     if (!VALID_IDS.has(id)) continue;
 
-    const direct = anchors.some((a) => (start >= a.start && start < a.end) || (start >= a.end && start - a.end <= ANCHOR_REACH));
-    const chain = accepted.length > 0
-      && (() => {
-        const prev = accepted[accepted.length - 1];
-        return start - prev.end <= CHAIN_REACH && CONNECTOR_GAP_RE.test(normalized.slice(prev.end, start));
-      })();
-    if (!direct && !chain) continue;
+    if (!isDirectHit(anchors, start) && !isChainedAfter(accepted, start, normalized)) continue;
     if (!ids.includes(id) && ids.length < 4) {
       ids.push(id);
       accepted.push({ end });
@@ -278,6 +288,38 @@ export interface SaadatRetrieveOptions {
 
 const DEFAULT_EXCERPT = { headLen: 1200, tailLen: 400, window: 1500 } as const;
 
+function termFrequencies(tokens: string[]): Map<string, number> {
+  const tf = new Map<string, number>();
+  for (const t of tokens) tf.set(t, (tf.get(t) ?? 0) + 1);
+  return tf;
+}
+
+/** BM25 scores of the docs not already pinned; only positive scores are kept. */
+function bm25Scores(
+  docs: IndexedDoc[],
+  qSet: string[],
+  df: Map<string, number>,
+  n: number,
+  avgLen: number,
+  pinned: Set<string>,
+): Array<{ doc: IndexedDoc; score: number }> {
+  const scored: Array<{ doc: IndexedDoc; score: number }> = [];
+  for (const doc of docs) {
+    if (pinned.has(doc.entry.id)) continue; // already pinned
+    const tf = termFrequencies(doc.tokens);
+    let score = 0;
+    for (const qt of qSet) {
+      const f = tf.get(qt);
+      if (!f) continue;
+      const dfv = df.get(qt) ?? 0;
+      const idf = Math.log(1 + (n - dfv + 0.5) / (dfv + 0.5));
+      score += idf * ((f * (K1 + 1)) / (f + K1 * (1 - B + (B * doc.tokens.length) / avgLen)));
+    }
+    if (score > 0) scored.push({ doc, score });
+  }
+  return scored;
+}
+
 /**
  * BM25 retrieval over the Solutions Manual KB. Deterministic problem-ID hits
  * (resolveProblemIds — ALL of them, so "المسألتين 6.9 و 10.3" pins both)
@@ -313,22 +355,8 @@ export function retrieveSaadat(query: string, k = 4, options?: SaadatRetrieveOpt
   }
 
   const n = docs.length;
-  const scored: Array<{ doc: IndexedDoc; score: number }> = [];
   const qSet = [...new Set(qTokens)];
-  for (const doc of docs) {
-    if (pinned.has(doc.entry.id)) continue; // already pinned
-    const tf = new Map<string, number>();
-    for (const t of doc.tokens) tf.set(t, (tf.get(t) ?? 0) + 1);
-    let score = 0;
-    for (const qt of qSet) {
-      const f = tf.get(qt);
-      if (!f) continue;
-      const dfv = df.get(qt) ?? 0;
-      const idf = Math.log(1 + (n - dfv + 0.5) / (dfv + 0.5));
-      score += idf * ((f * (K1 + 1)) / (f + K1 * (1 - B + (B * doc.tokens.length) / avgLen)));
-    }
-    if (score > 0) scored.push({ doc, score });
-  }
+  const scored = bm25Scores(docs, qSet, df, n, avgLen, pinned);
   scored.sort((a, b) => b.score - a.score);
   for (const s of scored) {
     if (hits.length >= k) break;
@@ -553,6 +581,9 @@ export function buildSaadatContextBlock(query: string, lang: SaadatLang, mode: S
 
   const budget = instant ? INSTANT_CONTEXT_BUDGET : THINKING_CONTEXT_BUDGET;
   const tocTitle = (ch: number) => SAADAT_TOC.find((t) => t.ch === ch)?.title ?? "";
+  const labels = lang === "ar"
+    ? { pinned: "المسألة المطلوبة", contextual: "مطابقة سياقية" }
+    : { pinned: "Requested problem", contextual: "Context match" };
 
   const parts: string[] = [];
   parts.push(lang === "ar" ? "\n\n📚 SAADAT-KB — مقاطع مسترجعة من دليل حلول كتاب Saadat (نص الكتاب الفعلي):" : "\n\n📚 SAADAT-KB — excerpts retrieved from Saadat's Solutions Manual (actual book text):");
@@ -564,7 +595,7 @@ export function buildSaadatContextBlock(query: string, lang: SaadatLang, mode: S
   let size = parts[0].length + rules.length + citeLine.length;
 
   hits.forEach((hit, i) => {
-    const head = `\n[${i + 1}] ${hit.reason === "problem-id" ? (lang === "ar" ? "المسألة المطلوبة" : "Requested problem") : (lang === "ar" ? "مطابقة سياقية" : "Context match")} — P ${hit.id} · Ch.${hit.ch} (${tocTitle(hit.ch)}) · p.${hit.page}:\n«${hit.excerpt}»`;
+    const head = `\n[${i + 1}] ${hit.reason === "problem-id" ? labels.pinned : labels.contextual} — P ${hit.id} · Ch.${hit.ch} (${tocTitle(hit.ch)}) · p.${hit.page}:\n«${hit.excerpt}»`;
     if (size + head.length > budget && parts.length > 1) return;
     parts.push(head);
     size += head.length;
@@ -590,19 +621,69 @@ export function buildSaadatContextBlock(query: string, lang: SaadatLang, mode: S
 // with the SAME retrieval call that built the prompt, and appended/verified
 // on the reply itself before it reaches the client or persistence.
 
-/** Loose citation match — canonical form, bold-wrapped variants, page ranges. */
-const LOOSE_CITATION_RE = /\*{0,2}\[Saadat,\s*Solutions Manual,\s*Ch\.(\d+),\s*P\s*([\d.]+)[^\]]*,?\s*pp\.\s*(\d+)(?:\s*[–-]\s*\d+)?\]\*{0,2}/;
-// Global twin for find-all: String.match with /g/ returns full matches only
-// (capture groups are dropped), so group extraction uses the non-global RE.
-const LOOSE_CITATION_ALL_RE = new RegExp(LOOSE_CITATION_RE.source, "g");
+/** Citation head: canonical prefix through the problem number (group 1 =
+ *  chapter, group 2 = problem id). Simple linear pattern — no backtracking. */
+const CITATION_HEAD_RE = /\*{0,2}\[Saadat,\s*Solutions Manual,\s*Ch\.(\d+),\s*P\s*([\d.]+)/;
+// Global twin for find-all: matchAll needs the /g flag while group extraction
+// uses the non-global RE (a /g exec would advance lastIndex across calls).
+const CITATION_HEAD_ALL_RE = new RegExp(CITATION_HEAD_RE.source, "g");
+/** Page part that must END a citation bracket: "pp.30", "pp. 30–32". */
+const CITATION_PAGE_RE = /^pp\.\s*(\d+)(?:\s*[–-]\s*\d+)?$/;
+/** ≤2 bold asterisks immediately after a citation's closing bracket. */
+const TRAILING_CITE_STARS_RE = /^\*{0,2}/;
 
-/** Reply prefixes that indicate a refusal — never attribute a refusal to the book. */
-const REFUSAL_PREFIX_RE = /^(?:❌|⚠️|🚫|🔔|📌|\s)*(?:لا\s+(?:أستطيع|يمكنني)|أعتذر|عذراً?|نأسف|لم\s+أستطع|I(?:'m)?\s+sorry|I\s+cannot|I\s+can't|Sorry)/i;
+/**
+ * Collects every loose citation in the reply with the SAME spans the old
+ * single LOOSE_CITATION_RE produced: the bracket opens with ≤2 asterisks,
+ * its content is free-form junk (no "]") ending with the page part, and ≤2
+ * asterisks may follow the "]". The page part's "pp." is the last one in the
+ * bracket (digits and the page range cannot contain "pp."), so the anchored
+ * suffix check pins it. Matches never overlap: a nested head inside an
+ * already-accepted citation span is skipped.
+ */
+function findLooseCitations(reply: string): string[] {
+  const citations: string[] = [];
+  let lastEnd = 0;
+  for (const head of reply.matchAll(CITATION_HEAD_ALL_RE)) {
+    const start = head.index ?? 0;
+    if (start < lastEnd) continue;
+    const headEnd = start + head[0].length;
+    const closeIdx = reply.indexOf("]", headEnd);
+    if (closeIdx === -1) continue;
+    const gap = reply.slice(headEnd, closeIdx);
+    const ppIdx = gap.lastIndexOf("pp.");
+    if (ppIdx === -1 || !CITATION_PAGE_RE.test(gap.slice(ppIdx))) continue;
+    const after = closeIdx + 1;
+    const end = after + (TRAILING_CITE_STARS_RE.exec(reply.slice(after, after + 2))?.[0].length ?? 0);
+    citations.push(reply.slice(start, end));
+    lastEnd = end;
+  }
+  return citations;
+}
+
+/** Reply prefixes that indicate a refusal — never attribute a refusal to the
+ *  book. Decorative emoji/space prefix, then one of the refusal phrases. */
+const REFUSAL_DECOR_RE = /^(?:❌|⚠️|🚫|🔔|📌|\s)*/;
+const REFUSAL_PHRASE_RES = [
+  /^لا\s+(?:أستطيع|يمكنني)/i,
+  /^أعتذر/i,
+  /^عذراً?/i,
+  /^نأسف/i,
+  /^لم\s+أستطع/i,
+  /^I(?:'m)?\s+sorry/i,
+  /^I\s+cannot/i,
+  /^I\s+can't/i,
+  /^Sorry/i,
+];
 
 function isRefusalReply(reply: string): boolean {
   const t = reply.trim();
   if (t.length < 80) return true;
-  return REFUSAL_PREFIX_RE.test(t.slice(0, 120));
+  // The decor run and the refusal phrases share no characters, so stripping
+  // the maximal decorative prefix and re-anchoring is equivalent to testing
+  // the old single combined regex.
+  const head = t.slice(0, 120).replace(REFUSAL_DECOR_RE, "");
+  return REFUSAL_PHRASE_RES.some((re) => re.test(head));
 }
 
 /**
@@ -626,9 +707,9 @@ export function resolvePinnedCitation(query: string, _lang: SaadatLang, mode: Sa
 
 /** True when a loose citation match refers to the pinned chapter + problem id. */
 function matchIsPinned(match: string, cite: string): boolean {
-  const m = match.match(LOOSE_CITATION_RE);
+  const m = CITATION_HEAD_RE.exec(match);
   if (!m) return false;
-  const canonical = cite.match(/\[Saadat,\s*Solutions Manual,\s*Ch\.(\d+),\s*P\s*([\d.]+)/);
+  const canonical = CITATION_HEAD_RE.exec(cite);
   if (!canonical) return false;
   return m[1] === canonical[1] && m[2] === canonical[2];
 }
@@ -654,7 +735,7 @@ export function enforcePinnedCitation(
   if (isRefusalReply(reply)) return reply;
 
   // Does the reply already cite the pinned problem (any loose variant)?
-  const looseMatches = reply.match(LOOSE_CITATION_ALL_RE) ?? [];
+  const looseMatches = findLooseCitations(reply);
   const pinnedCited = looseMatches.some((m) => matchIsPinned(m, cite));
 
   if (opts.appendOnly) return pinnedCited ? reply : `${reply.trimEnd()}\n\n${cite}`;
@@ -665,7 +746,9 @@ export function enforcePinnedCitation(
     for (const m of looseMatches) {
       if (matchIsPinned(m, cite)) { stripped = stripped.replace(m, ""); break; }
     }
-    stripped = stripped.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trimEnd();
+    // Trailing blanks per line + collapse 3+ newlines; the end-of-string case
+    // is covered by the trailing trimEnd (equivalent to the old /m regex).
+    stripped = stripped.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trimEnd();
     return stripped ? `${stripped}\n\n${cite}` : `${reply.trimEnd()}\n\n${cite}`;
   }
 

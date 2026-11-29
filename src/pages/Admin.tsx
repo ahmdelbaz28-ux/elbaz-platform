@@ -70,7 +70,7 @@ function PlaylistImportList({ isRTL, onPick }: { readonly isRTL: boolean; readon
 
   return (
     <div className="space-y-2">
-      {data && data.verified === false && (
+      {data?.verified === false && (
         <p className="rounded-lg border border-amber-500/30 bg-[rgba(245,158,11,0.08)] px-3 py-2 text-[11px] leading-relaxed text-amber-400">
           {isRTL
             ? "تعذّر التحقق النهائي من يوتيوب الآن (شبكة) — القائمة من مصادر يوتيوب مباشرة وبدون الفيديوهات غير المتاحة، بس مش مؤكّدة 100%"
@@ -367,10 +367,12 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
       utils.admin.listCourses.invalidate();
       utils.admin.listLessons.invalidate();
       if (summary.ok) {
+        const coverNoteEn = summary.coverUpdated ? " · cover updated" : "";
+        const coverNoteAr = summary.coverUpdated ? " · تحديث الغلاف" : "";
         toast.success(
           lang === "en"
-            ? `Synced: +${summary.added} added · ${summary.updated} retitled · ${summary.removed} removed${summary.coverUpdated ? " · cover updated" : ""}`
-            : `تمت المزامنة: ${summary.added} إضافة · ${summary.updated} تحديث عنوان · ${summary.removed} حذف${summary.coverUpdated ? " · تحديث الغلاف" : ""}`,
+            ? `Synced: +${summary.added} added · ${summary.updated} retitled · ${summary.removed} removed${coverNoteEn}`
+            : `تمت المزامنة: ${summary.added} إضافة · ${summary.updated} تحديث عنوان · ${summary.removed} حذف${coverNoteAr}`,
         );
       } else {
         toast.error(summary.message ?? (lang === "en" ? "Playlist fetch failed — auto-retry runs every 15 min" : "فشل سحب البلاي ليست — الإعادة التلقائية كل 15 دقيقة"));
@@ -401,7 +403,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
     if (catForm.id) {
       updateCategory.mutate({ id: catForm.id, nameEn: catForm.nameEn.trim(), nameAr: catForm.nameAr.trim(), icon: catForm.icon.trim() || "book", sortOrder: catForm.sortOrder });
     } else {
-      const slug = catForm.slug.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+      const slug = catForm.slug.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").replace(/-+$/, "");
       if (!slug) { toast.error(isRTL ? "أدخل معرفاً لاتينياً صالحاً" : "Enter a valid latin slug"); return; }
       createCategory.mutate({ slug, nameEn: catForm.nameEn.trim(), nameAr: catForm.nameAr.trim(), icon: catForm.icon.trim() || "book", sortOrder: catForm.sortOrder });
     }
@@ -706,9 +708,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   // "Now" is captured once per mount (impure reads must not run on every render).
   const [nowMs] = useState(() => Date.now());
   const hourNow = new Date(nowMs).getHours();
-  const dashGreeting = isRTL
-    ? (hourNow < 12 ? "صباح الخير" : hourNow < 17 ? "طاب يومك" : "مساء الخير")
-    : (hourNow < 12 ? "Good morning" : hourNow < 17 ? "Good afternoon" : "Good evening");
+  const dashGreeting = greetingLabel(hourNow, isRTL);
   const todayLabel = new Intl.DateTimeFormat(isRTL ? "ar-EG" : "en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date(nowMs));
   // 30-day revenue series: the API only returns days that had payments, so we
   // rebuild a dense 30-day axis and map the sparse amounts onto it.
@@ -738,8 +738,32 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
     completed: "bg-[rgba(16,185,129,0.15)] text-emerald-500",
     pending: "bg-[rgba(245,158,11,0.15)] text-amber-500",
   };
+  const localeTag = isRTL ? "ar-EG" : "en-GB";
+  const collapsedSidebarWidth = sidebarCollapsed ? 64 : 240;
+  // Label/class lookups — replace nested ternaries that SonarCloud S3358 flags.
+  const feedbackFilterLabel: Record<string, string> = {
+    all: bilingual("الكل", "All", isRTL),
+    up: `👍 ${bilingual("مفيد", "Up", isRTL)}`,
+    down: `👎 ${bilingual("مش دقيق", "Down", isRTL)}`,
+  };
+  const rosterStatusLabel: Record<string, string> = {
+    all: bilingual("الكل", "All", isRTL),
+    active: bilingual("نشط", "Active", isRTL),
+    completed: bilingual("مكتمل", "Completed", isRTL),
+    refunded: bilingual("مسترد", "Refunded", isRTL),
+    cancelled: bilingual("ملغى", "Cancelled", isRTL),
+  };
+  const rosterStatusBadgeClass: Record<string, string> = {
+    active: "bg-[rgba(16,185,129,0.15)] text-emerald-500",
+    completed: "bg-[rgba(6,182,212,0.15)] text-accent-secondary",
+  };
+  const subGateStateLabel = subGateForm.enabled ? bilingual("مفعّلة", "Enabled", isRTL) : bilingual("متوقفة", "Disabled", isRTL);
+  const paymobModeSuffix = paymobStatusAdmin?.mode ? ` (${paymobStatusAdmin.mode})` : "";
+  const paymobGatewayState = paymobStatusAdmin?.configured
+    ? `${bilingual("مفعّلة", "configured", isRTL)}${paymobModeSuffix}`
+    : bilingual("غير مكتملة", "incomplete", isRTL);
 
-  const sidebarWidth = isDesktop ? (sidebarCollapsed ? 64 : 240) : 264;
+  const sidebarWidth = isDesktop ? collapsedSidebarWidth : 264;
   const sidebarHidden = !isDesktop && !mobileSidebarOpen;
 
   if (isLoading) return <div className="flex min-h-screen items-center justify-center bg-background"><div className="h-10 w-10 animate-spin rounded-full border-4 border-border border-t-[#06b6d4]" /></div>;
@@ -804,7 +828,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
             </div>
           )}
           {isDesktop ? (
-            <button onClick={() => setSidebarCollapsed(!sidebarCollapsed)} aria-label={sidebarCollapsed ? (isRTL ? "توسيع القائمة" : "Expand sidebar") : (isRTL ? "تصغير القائمة" : "Collapse sidebar")} className="rounded-lg p-1.5 hover:bg-[#1f2d44] text-text-muted transition-colors hover:text-foreground">
+            <button onClick={() => setSidebarCollapsed(!sidebarCollapsed)} aria-label={sidebarCollapsed ? bilingual("توسيع القائمة", "Expand sidebar", isRTL) : bilingual("تصغير القائمة", "Collapse sidebar", isRTL)} className="rounded-lg p-1.5 hover:bg-[#1f2d44] text-text-muted transition-colors hover:text-foreground">
               {sidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
             </button>
           ) : (
@@ -832,7 +856,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                     whileHover={{ x: 4 }}
                     whileTap={{ scale: 0.98 }}
                     onClick={() => { setActiveTab(item.id); if (!isDesktop) setMobileSidebarOpen(false); }}
-                    title={isDesktop && sidebarCollapsed ? (isRTL ? item.labelAr : item.labelEn) : undefined}
+                    title={isDesktop && sidebarCollapsed ? bilingual(item.labelAr, item.labelEn, isRTL) : undefined}
                     className={`admin-sidebar-item w-full ${isActive ? "active" : ""}`}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
@@ -871,7 +895,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
       </motion.aside>
 
       {/* Main Content */}
-      <main className="flex-1 transition-all" style={{ marginLeft: isDesktop ? (sidebarCollapsed ? 64 : 240) : 0 }}>
+      <main className="flex-1 transition-all" style={{ marginLeft: isDesktop ? collapsedSidebarWidth : 0 }}>
         {/* Mobile top bar with hamburger to open the drawer */}
         <div className="sticky top-0 z-30 flex items-center gap-3 border-b border-border bg-[rgba(10,14,23,0.9)] backdrop-blur-xl px-4 py-3 lg:hidden">
           <button
@@ -884,7 +908,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
             <Menu className="h-5 w-5" />
           </button>
           <span className="text-sm font-bold text-foreground">
-            {(() => { const cur = SIDEBAR_ITEMS.find((i) => i.id === activeTab); return cur ? (isRTL ? cur.labelAr : cur.labelEn) : t("adminPanel"); })()}
+            {(() => { const cur = SIDEBAR_ITEMS.find((i) => i.id === activeTab); return cur ? bilingual(cur.labelAr, cur.labelEn, isRTL) : t("adminPanel"); })()}
           </span>
         </div>
         <div className="mx-auto max-w-[1400px] p-4 sm:p-6 lg:p-8">
@@ -1055,7 +1079,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                             </div>
                             <div className="flex shrink-0 flex-col items-end gap-1">
                               <Badge variant="outline" className="border-border text-[10px] text-text-faint">{u.role}</Badge>
-                              <span className="text-[10px] text-text-faint">{u.createdAt ? new Date(u.createdAt).toLocaleDateString(isRTL ? "ar-EG" : "en-GB") : "—"}</span>
+                              <span className="text-[10px] text-text-faint">{u.createdAt ? new Date(u.createdAt).toLocaleDateString(localeTag) : "—"}</span>
                             </div>
                           </div>
                         ))}
@@ -1078,7 +1102,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                             </div>
                             <div className="min-w-0 flex-1">
                               <p className="text-sm font-bold text-foreground">{Number(p.amount).toLocaleString("en-US")} {p.currency}</p>
-                              <p className="truncate text-xs text-text-faint">{p.provider}{p.createdAt ? ` · ${new Date(p.createdAt).toLocaleDateString(isRTL ? "ar-EG" : "en-GB")}` : ""}</p>
+                              <p className="truncate text-xs text-text-faint">{p.provider}{p.createdAt ? ` · ${new Date(p.createdAt).toLocaleDateString(localeTag)}` : ""}</p>
                             </div>
                             <Badge className={`border-0 text-[10px] ${paymentStatusBadgeClass[p.status] ?? "bg-[rgba(148,163,184,0.15)] text-text-muted"}`}>{p.status}</Badge>
                           </div>
@@ -1299,63 +1323,17 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                                   <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent className="border-border bg-primary">
-                                  <SelectItem value="user" className="text-foreground">{isRTL ? "مستخدم" : "User"}</SelectItem>
-                                  <SelectItem value="admin" className="text-foreground">{isRTL ? "أدمن" : "Admin"}</SelectItem>
+                                  <SelectItem value="user" className="text-foreground">{bilingual("مستخدم", "User", isRTL)}</SelectItem>
+                                  <SelectItem value="admin" className="text-foreground">{bilingual("أدمن", "Admin", isRTL)}</SelectItem>
                                 </SelectContent>
                               </Select>
                             </td>
                             <td className="p-4 text-text-faint text-xs">{u.createdAt ? new Date(u.createdAt).toLocaleDateString() : "—"}</td>
                             <td className="p-4">
-                              {u.role === "admin" ? (
-                                <Badge variant="outline" className="border-border text-xs text-text-muted">{isRTL ? "أدمن — بدون بوابة" : "Admin — bypasses gate"}</Badge>
-                              ) : u.approvalStatus === "approved" ? (
-                                <Badge variant="outline" className="border-emerald-500/40 text-xs text-emerald-300" data-testid={`status-approved-${u.username}`}>{isRTL ? "موافق عليه ✓" : "Approved ✓"}</Badge>
-                              ) : u.approvalStatus === "rejected" ? (
-                                <Badge variant="outline" className="border-red-500/40 text-xs text-red-300" data-testid={`status-rejected-${u.username}`}>{isRTL ? "مرفوض ✗" : "Rejected ✗"}</Badge>
-                              ) : (
-                                <span className="inline-flex items-center gap-2">
-                                  <Badge variant="outline" className="border-amber-500/40 text-xs text-amber-300" data-testid={`status-pending-${u.username}`}>{isRTL ? "بانتظار موافقتك" : "Awaiting your approval"}</Badge>
-                                  <Button
-                                    size="sm"
-                                    className="h-7 bg-emerald-600 px-2 text-xs text-[#04121c] hover:bg-emerald-500"
-                                    disabled={approveUserMutation.isPending}
-                                    title={isRTL ? "قبول الحساب من هنا مباشرة — الدخول سيتاح فورًا" : "Approve right here — sign-in unlocks immediately"}
-                                    data-testid={`approve-row-${u.username}`}
-                                    onClick={() => approveUserMutation.mutate({ userId: u.id })}
-                                  >
-                                    <UserCheck className="h-3.5 w-3.5" />
-                                    {isRTL ? "قبول" : "Approve"}
-                                  </Button>
-                                </span>
-                              )}
+                              <UserApprovalGateCell user={u} isRTL={isRTL} approvePending={approveUserMutation.isPending} onApprove={(userId) => approveUserMutation.mutate({ userId })} />
                             </td>
                             <td className="p-4">
-                              <Badge variant="outline" className={`border-border text-xs ${u.role === "admin" ? "text-accent-secondary border-[#06b6d4]/30" : "text-text-muted"}`}>
-                                {u.role === "admin" ? <Shield className="h-3 w-3 mr-1" /> : <Users className="h-3 w-3 mr-1" />}
-                                {u.role}
-                              </Badge>
-                              {/* ✅ ROOT FIX (owner report 2026-11-24): re-gate any
-                                  non-admin account from the users table — it leaves
-                                  with revoked access and lands in the approval queue. */}
-                              {u.role !== "admin" && !pendingApprovalIds.has(u.id) && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="ms-2 h-7 px-2 text-xs text-amber-300 hover:bg-amber-500/10 hover:text-amber-200"
-                                  disabled={reopenApprovalMutation.isPending}
-                                  title={isRTL ? "إعادة الحساب لطابور المراجعة: يُوقف دخوله فورًا ويصلك بريد القبول/الرفض" : "Re-open for review: access is revoked now and the approval email is sent to you"}
-                                  data-testid={`reopen-${u.username}`}
-                                  onClick={() => {
-                                    if (!window.confirm(isRTL
-                                      ? "إعادة فتح المراجعة ستوقف دخول هذا الحساب فورًا وتعيده لطابور الموافقة حتى تقبله أنت. متأكد؟"
-                                      : "Re-opening for review will revoke this account's access immediately and put it back into the approval queue until you approve it. Continue?")) return;
-                                    reopenApprovalMutation.mutate({ userId: u.id });
-                                  }}
-                                >
-                                  <RotateCcw className="h-3.5 w-3.5" />
-                                  {isRTL ? "إعادة مراجعة" : "Re-review"}
-                                </Button>
-                              )}
+                              <UserRoleGateCell user={u} isRTL={isRTL} pendingIds={pendingApprovalIds} reopenPending={reopenApprovalMutation.isPending} onReopen={(userId) => reopenApprovalMutation.mutate({ userId })} />
                             </td>
                           </tr>
                         ))}
@@ -1395,7 +1373,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                       </div>
                       <div className="flex items-center gap-2">
                         <Switch checked={subGateForm.enabled} onCheckedChange={(v) => setSubGateForm((f) => ({ ...f, enabled: v }))} data-testid="subscribe-gate-enabled" />
-                        <Label className="text-text-muted text-xs">{subGateForm.enabled ? (isRTL ? "مفعّلة" : "Enabled") : (isRTL ? "متوقفة" : "Disabled")}</Label>
+                        <Label className="text-text-muted text-xs">{subGateStateLabel}</Label>
                       </div>
                     </div>
                     {subGateForm.enabled && (
@@ -1412,7 +1390,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                     )}
                     <div className="mt-3 flex justify-end">
                       <Button size="sm" onClick={saveSubGate} disabled={bulkUpsertSubGate.isPending} className="bg-[#06b6d4] text-background">
-                        <Save className="h-3.5 w-3.5 mr-1" />{bulkUpsertSubGate.isPending ? (isRTL ? "جارٍ الحفظ..." : "Saving...") : (isRTL ? "حفظ الإعدادات" : "Save settings")}
+                        <Save className="h-3.5 w-3.5 mr-1" />{bulkUpsertSubGate.isPending ? bilingual("جارٍ الحفظ...", "Saving...", isRTL) : bilingual("حفظ الإعدادات", "Save settings", isRTL)}
                       </Button>
                     </div>
                   </div>
@@ -1473,8 +1451,8 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                           <p className="text-[10px] uppercase tracking-wider text-text-faint">{isRTL ? "آخر مزامنة" : "Last sync"}</p>
                           <p className="mt-1 text-sm font-medium text-foreground">
                             {ytSync.state?.lastSuccessAt
-                              ? new Date(ytSync.state.lastSuccessAt).toLocaleString(isRTL ? "ar-EG" : "en-GB", { dateStyle: "short", timeStyle: "short" })
-                              : isRTL ? "لم تبدأ بعد" : "not yet"}
+                              ? new Date(ytSync.state.lastSuccessAt).toLocaleString(localeTag, { dateStyle: "short", timeStyle: "short" })
+                              : bilingual("لم تبدأ بعد", "not yet", isRTL)}
                           </p>
                         </div>
                         <div className="rounded-lg border border-border/70 bg-background p-3">
@@ -1610,12 +1588,12 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                         <div className="flex-1 min-w-[200px]">
                           <div className="flex items-center gap-2 flex-wrap">
                             <p className="text-sm font-semibold text-foreground">{isRTL ? a.titleAr : a.titleEn}</p>
-                            <Badge className={a.isPublished ? "bg-[rgba(16,185,129,0.15)] text-emerald-500 text-[10px]" : "bg-[rgba(245,158,11,0.15)] text-amber-500 text-[10px]"}>{a.isPublished ? (isRTL ? "منشور" : "Published") : (isRTL ? "مسودة" : "Draft")}</Badge>
+                            <Badge className={a.isPublished ? "bg-[rgba(16,185,129,0.15)] text-emerald-500 text-[10px]" : "bg-[rgba(245,158,11,0.15)] text-amber-500 text-[10px]"}>{a.isPublished ? bilingual("منشور", "Published", isRTL) : bilingual("مسودة", "Draft", isRTL)}</Badge>
                           </div>
                           <p className="text-xs text-text-muted mt-1" dir="ltr">/articles/{a.slug} · {a.category} · {a.viewCount} {isRTL ? "مشاهدة" : "views"}</p>
                         </div>
                         <div className="flex gap-1">
-                          <Button size="sm" variant="ghost" className="h-8 text-xs text-accent-secondary" onClick={() => toggleArticlePublish.mutate({ id: a.id, isPublished: !a.isPublished })}>{a.isPublished ? (isRTL ? "إلغاء النشر" : "Unpublish") : (isRTL ? "نشر" : "Publish")}</Button>
+                          <Button size="sm" variant="ghost" className="h-8 text-xs text-accent-secondary" onClick={() => toggleArticlePublish.mutate({ id: a.id, isPublished: !a.isPublished })}>{a.isPublished ? bilingual("إلغاء النشر", "Unpublish", isRTL) : bilingual("نشر", "Publish", isRTL)}</Button>
                           <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-accent-secondary" onClick={() => openArticleForm(a)}><Pencil className="h-3.5 w-3.5" /></Button>
                           <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-destructive" onClick={() => { if (window.confirm(isRTL ? "حذف هذا المقال؟" : "Delete this article?")) deleteArticle.mutate({ id: a.id }); }}><Trash2 className="h-3.5 w-3.5" /></Button>
                         </div>
@@ -1647,12 +1625,12 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                           <div className="flex items-center gap-2 flex-wrap">
                             <p className="text-sm font-semibold text-foreground">{f.questionAr}</p>
                             <Badge variant="outline" className="border-border text-[10px] text-text-muted">{f.category}</Badge>
-                            <Badge className={f.isPublished ? "bg-[rgba(16,185,129,0.15)] text-emerald-500 text-[10px]" : "bg-[rgba(245,158,11,0.15)] text-amber-500 text-[10px]"}>{f.isPublished ? (isRTL ? "منشور" : "Published") : (isRTL ? "مسودة" : "Draft")}</Badge>
+                            <Badge className={f.isPublished ? "bg-[rgba(16,185,129,0.15)] text-emerald-500 text-[10px]" : "bg-[rgba(245,158,11,0.15)] text-amber-500 text-[10px]"}>{f.isPublished ? bilingual("منشور", "Published", isRTL) : bilingual("مسودة", "Draft", isRTL)}</Badge>
                           </div>
                           <p className="text-xs text-text-muted mt-1">{f.questionEn} · {f.viewCount} {isRTL ? "مشاهدة" : "views"} · #{f.sortOrder}</p>
                         </div>
                         <div className="flex gap-1">
-                          <Button size="sm" variant="ghost" className="h-8 text-xs text-accent-secondary" onClick={() => updateFaq.mutate({ id: f.id, isPublished: !f.isPublished })}>{f.isPublished ? (isRTL ? "إلغاء النشر" : "Unpublish") : (isRTL ? "نشر" : "Publish")}</Button>
+                          <Button size="sm" variant="ghost" className="h-8 text-xs text-accent-secondary" onClick={() => updateFaq.mutate({ id: f.id, isPublished: !f.isPublished })}>{f.isPublished ? bilingual("إلغاء النشر", "Unpublish", isRTL) : bilingual("نشر", "Publish", isRTL)}</Button>
                           <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-accent-secondary" onClick={() => { setFaqForm({ id: f.id, questionEn: f.questionEn, questionAr: f.questionAr, answerEn: f.answerEn, answerAr: f.answerAr, category: f.category, sortOrder: f.sortOrder, isPublished: f.isPublished }); setShowFaqForm(true); }}><Pencil className="h-3.5 w-3.5" /></Button>
                           <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-destructive" onClick={() => { if (window.confirm(isRTL ? "حذف هذا السؤال؟" : "Delete this FAQ entry?")) deleteFaq.mutate({ id: f.id }); }}><Trash2 className="h-3.5 w-3.5" /></Button>
                         </div>
@@ -1663,7 +1641,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                   <Dialog open={showFaqForm} onOpenChange={setShowFaqForm}>
                     <DialogContent className="max-w-2xl bg-[#0d1420] border-border max-h-[85vh] overflow-y-auto">
                       <DialogHeader>
-                        <DialogTitle className="text-foreground">{faqForm.id ? (isRTL ? "تعديل السؤال" : "Edit FAQ") : (isRTL ? "سؤال جديد" : "New FAQ")}</DialogTitle>
+                        <DialogTitle className="text-foreground">{faqForm.id ? bilingual("تعديل السؤال", "Edit FAQ", isRTL) : bilingual("سؤال جديد", "New FAQ", isRTL)}</DialogTitle>
                       </DialogHeader>
                       <div className="grid gap-3">
                         <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "السؤال (عربي)" : "Question (AR)"}</Label><Input value={faqForm.questionAr} onChange={(e) => setFaqForm({ ...faqForm, questionAr: e.target.value })} className="bg-background border-border text-foreground" /></div>
@@ -1721,12 +1699,12 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                                   <Star key={i} className={`h-3.5 w-3.5 ${i < r.rating ? "fill-amber-400 text-amber-400" : "text-slate-600"}`} />
                                 ))}
                               </span>
-                              <Badge className={r.isPublished ? "bg-[rgba(16,185,129,0.15)] text-emerald-500 text-[10px]" : "bg-[rgba(244,63,94,0.15)] text-rose-500 text-[10px]"}>{r.isPublished ? (isRTL ? "منشور" : "Published") : (isRTL ? "مخفي" : "Hidden")}</Badge>
+                              <Badge className={r.isPublished ? "bg-[rgba(16,185,129,0.15)] text-emerald-500 text-[10px]" : "bg-[rgba(244,63,94,0.15)] text-rose-500 text-[10px]"}>{r.isPublished ? bilingual("منشور", "Published", isRTL) : bilingual("مخفي", "Hidden", isRTL)}</Badge>
                             </div>
                             <p className="text-xs text-text-muted mt-0.5">{r.courseTitle || "—"}</p>
                             {r.comment && <p className="mt-1.5 text-sm text-text-muted line-clamp-3">{r.comment}</p>}
                           </div>
-                          <Button size="sm" variant="ghost" className="h-8 text-xs text-accent-secondary" onClick={() => toggleReviewPublish.mutate({ id: r.id })}>{r.isPublished ? (isRTL ? "إخفاء" : "Hide") : (isRTL ? "إظهار" : "Show")}</Button>
+                          <Button size="sm" variant="ghost" className="h-8 text-xs text-accent-secondary" onClick={() => toggleReviewPublish.mutate({ id: r.id })}>{r.isPublished ? bilingual("إخفاء", "Hide", isRTL) : bilingual("إظهار", "Show", isRTL)}</Button>
                         </div>
                       ))}
                     </div>
@@ -1760,8 +1738,8 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                             <p className="mt-1.5 text-sm text-text-muted line-clamp-3">{c.content}</p>
                           </div>
                           <div className="flex gap-1">
-                            <Button size="sm" variant="ghost" className="h-8 text-xs text-accent-secondary" onClick={() => toggleCommentHide.mutate({ id: c.id, isHidden: !c.isHidden })}>{c.isHidden ? (isRTL ? "إظهار" : "Show") : (isRTL ? "إخفاء" : "Hide")}</Button>
-                            <Button size="sm" variant="ghost" className="h-8 text-xs text-accent-secondary" onClick={() => toggleCommentPin.mutate({ id: c.id, isPinned: !c.isPinned })}>{c.isPinned ? (isRTL ? "إلغاء التثبيت" : "Unpin") : (isRTL ? "تثبيت" : "Pin")}</Button>
+                            <Button size="sm" variant="ghost" className="h-8 text-xs text-accent-secondary" onClick={() => toggleCommentHide.mutate({ id: c.id, isHidden: !c.isHidden })}>{c.isHidden ? bilingual("إظهار", "Show", isRTL) : bilingual("إخفاء", "Hide", isRTL)}</Button>
+                            <Button size="sm" variant="ghost" className="h-8 text-xs text-accent-secondary" onClick={() => toggleCommentPin.mutate({ id: c.id, isPinned: !c.isPinned })}>{c.isPinned ? bilingual("إلغاء التثبيت", "Unpin", isRTL) : bilingual("تثبيت", "Pin", isRTL)}</Button>
                             <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-destructive" onClick={() => { if (window.confirm(isRTL ? "حذف هذا التعليق؟" : "Delete this comment?")) deleteComment.mutate({ id: c.id }); }}><Trash2 className="h-3.5 w-3.5" /></Button>
                           </div>
                         </div>
@@ -1876,13 +1854,11 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                       <div className="flex flex-wrap gap-2">
                         <Badge className={`text-xs ${paymobStatusAdmin?.configured ? "bg-[rgba(16,185,129,0.15)] text-emerald-400" : "bg-[rgba(245,158,11,0.15)] text-amber-400"}`}>
                           {isRTL ? "بوابة إلكترونية: " : "Electronic gateway: "}
-                          {paymobStatusAdmin?.configured
-                            ? `${isRTL ? "مفعّلة" : "configured"}${paymobStatusAdmin.mode ? ` (${paymobStatusAdmin.mode})` : ""}`
-                            : isRTL ? "غير مكتملة" : "incomplete"}
+                          {paymobGatewayState}
                         </Badge>
                         <Badge className={`text-xs ${manualPayDetails?.enabled ? "bg-[rgba(16,185,129,0.15)] text-emerald-400" : "bg-[rgba(244,63,94,0.15)] text-destructive"}`}>
                           {isRTL ? "تحويل يدوي: " : "Manual transfer: "}
-                          {manualPayDetails?.enabled ? (isRTL ? "مفعّل" : "enabled") : (isRTL ? "معطّل (أدخل التفاصيل بالأسفل)" : "disabled (fill details below)")}
+                          {manualPayDetails?.enabled ? bilingual("مفعّل", "enabled", isRTL) : bilingual("معطّل (أدخل التفاصيل بالأسفل)", "disabled (fill details below)", isRTL)}
                         </Badge>
                       </div>
                     </div>
@@ -1942,7 +1918,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                         onClick={savePaymentSettings}
                         disabled={bulkUpsertPaymentSettings.isPending}
                       >
-                        {bulkUpsertPaymentSettings.isPending ? (isRTL ? "جاري الحفظ..." : "Saving...") : (isRTL ? "حفظ تفاصيل الدفع" : "Save payment details")}
+                        {bulkUpsertPaymentSettings.isPending ? bilingual("جاري الحفظ...", "Saving...", isRTL) : bilingual("حفظ تفاصيل الدفع", "Save payment details", isRTL)}
                       </Button>
                       <Button
                         variant="outline"
@@ -1950,7 +1926,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                         onClick={() => paymobSelfTest.mutate()}
                         disabled={paymobSelfTest.isPending}
                       >
-                        {paymobSelfTest.isPending ? (isRTL ? "جاري الاختبار..." : "Testing…") : (isRTL ? "اختبار الاتصال بـ Paymob" : "Test Paymob connection")}
+                        {paymobSelfTest.isPending ? bilingual("جاري الاختبار...", "Testing…", isRTL) : bilingual("اختبار الاتصال بـ Paymob", "Test Paymob connection", isRTL)}
                       </Button>
                     </div>
                   </div>
@@ -2242,7 +2218,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                           className="gap-2 bg-gradient-to-r from-[#06b6d4] to-[#0891b2] font-semibold text-[#0a0e17]"
                         >
                           <Save className="h-4 w-4" />
-                          {saveTestimonial.isPending ? (isRTL ? "جاري الحفظ..." : "Saving...") : (isRTL ? "حفظ" : "Save")}
+                          {saveTestimonial.isPending ? bilingual("جاري الحفظ...", "Saving...", isRTL) : bilingual("حفظ", "Save", isRTL)}
                         </Button>
                         <Button variant="ghost" onClick={() => setShowTestimonialForm(false)} className="text-text-muted hover:text-foreground">
                           {isRTL ? "إلغاء" : "Cancel"}
@@ -2461,7 +2437,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                               : "text-text-muted border border-border hover:text-foreground"
                           }`}
                         >
-                          {r === "all" ? (isRTL ? "الكل" : "All") : r === "up" ? `👍 ${isRTL ? "مفيد" : "Up"}` : `👎 ${isRTL ? "مش دقيق" : "Down"}`}
+                          {feedbackFilterLabel[r]}
                         </button>
                       ))}
                       <Button variant="ghost" size="sm" className="ms-auto" onClick={() => refetchChatbotFeedback()}>
@@ -2647,7 +2623,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowCourseForm(false)} className="border-border text-text-muted">{isRTL ? "إلغاء" : "Cancel"}</Button>
-            <Button onClick={submitCourseForm} disabled={createCourse.isPending} className="bg-[#06b6d4] text-background">{createCourse.isPending ? (isRTL ? "جارٍ الإنشاء..." : "Creating...") : (isRTL ? "إنشاء" : "Create")}</Button>
+            <Button onClick={submitCourseForm} disabled={createCourse.isPending} className="bg-[#06b6d4] text-background">{createCourse.isPending ? bilingual("جارٍ الإنشاء...", "Creating...", isRTL) : bilingual("إنشاء", "Create", isRTL)}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -2680,17 +2656,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium text-foreground truncate">{lang === "en" ? lesson.titleEn : lesson.titleAr}</p>
                   <div className="mt-0.5 flex items-center gap-2 text-xs text-text-muted">
-                    {lessonYtId ? (
-                      <span className="inline-flex items-center gap-1 rounded bg-[rgba(255,59,48,0.14)] px-1.5 py-0.5 text-[10px] font-semibold text-[#ff6b6b]">
-                        <Youtube className="h-3 w-3" />{isRTL ? "يوتيوب" : "YouTube"}
-                      </span>
-                    ) : lesson.videoUrl ? (
-                      <span className="inline-flex items-center gap-1 rounded bg-[rgba(6,182,212,0.14)] px-1.5 py-0.5 text-[10px] font-semibold text-accent-secondary">
-                        <Shield className="h-3 w-3" />{isRTL ? "R2 / رابط" : "R2 / link"}
-                      </span>
-                    ) : (
-                      <span>{isRTL ? "بدون فيديو" : "no video"}</span>
-                    )}
+                    <LessonSourceBadge videoUrl={lesson.videoUrl} isRTL={isRTL} />
                     <span>{lesson.durationMinutes ?? 0} min</span>
                   </div>
                 </div>
@@ -2718,8 +2684,8 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                   >
                     {importAllPlaylist.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <ListVideo className="h-4 w-4 mr-1" />}
                     {importAllPlaylist.isPending
-                      ? (isRTL ? "جارٍ الاستيراد..." : "Importing...")
-                      : (isRTL ? "استيراد كل فيديوهات البلايليست" : "Import ALL playlist videos")}
+                      ? bilingual("جارٍ الاستيراد...", "Importing...", isRTL)
+                      : bilingual("استيراد كل فيديوهات البلايليست", "Import ALL playlist videos", isRTL)}
                   </Button>
                 </div>
           </div>
@@ -2730,7 +2696,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
       <Dialog open={showLessonForm} onOpenChange={setShowLessonForm}>
         <DialogContent className="bg-[#0d1420] border-border max-w-xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="text-foreground">{editingLesson ? (isRTL ? "تعديل الدرس" : "Edit Lesson") : (isRTL ? "درس جديد" : "New Lesson")}</DialogTitle>
+            <DialogTitle className="text-foreground">{editingLesson ? bilingual("تعديل الدرس", "Edit Lesson", isRTL) : bilingual("درس جديد", "New Lesson", isRTL)}</DialogTitle>
             <DialogDescription className="text-text-muted">{isRTL ? "رابط يوتيوب من بلايليست القناة (يُبث جوه الموقع) أو مفتاح R2 مثل etap/lesson01.mp4" : "A YouTube playlist link (streams in-site) or an R2 key like etap/lesson01.mp4"}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-3 py-2">
@@ -2755,7 +2721,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                 </button>
               </div>
               <Input value={lessonForm.videoUrl} onChange={(e) => setLessonForm((f) => ({ ...f, videoUrl: e.target.value }))} placeholder={isRTL ? "https://www.youtube.com/watch?v=... أو etap/lesson01.mp4" : "https://www.youtube.com/watch?v=... or etap/lesson01.mp4"} dir={extractYouTubeId(lessonForm.videoUrl) ? "ltr" : undefined} className="border-border bg-background text-foreground" />
-              {extractYouTubeId(lessonForm.videoUrl) ? (
+              {extractYouTubeId(lessonForm.videoUrl) && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="flex items-center gap-1 text-[11px] font-medium text-[#22d3ee]">
                     <Youtube className="h-3 w-3" />
@@ -2769,13 +2735,14 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                   >
                     <Youtube className="h-3 w-3" />
                     {syncYouTubeTitle.isPending
-                      ? (isRTL ? "جاري الجلب..." : "Fetching...")
-                      : (isRTL ? "استخدم عنوان اليوتيوب الرسمي" : "Use official YouTube title")}
+                      ? bilingual("جاري الجلب...", "Fetching...", isRTL)
+                      : bilingual("استخدم عنوان اليوتيوب الرسمي", "Use official YouTube title", isRTL)}
                   </button>
                 </div>
-              ) : lessonForm.videoUrl.trim() ? (
+              )}
+              {!extractYouTubeId(lessonForm.videoUrl) && lessonForm.videoUrl.trim() && (
                 <p className="text-[11px] text-text-muted">{isRTL ? "رابط مباشر / مفتاح R2 — هيُبث من مشغل المنصة المحمي" : "Direct link / R2 key — plays in the protected self-hosted player"}</p>
-              ) : null}
+              )}
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1"><Label className="text-text-muted">{isRTL ? "المدة (دقائق)" : "Duration (min)"}</Label><Input type="number" min={0} max={1440} value={lessonForm.durationMinutes} onChange={(e) => setLessonForm((f) => ({ ...f, durationMinutes: Number(e.target.value) }))} className="border-border bg-background text-foreground" /></div>
@@ -2826,7 +2793,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
       <Dialog open={showArticleForm} onOpenChange={setShowArticleForm}>
         <DialogContent className="bg-[#0d1420] border-border max-w-2xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="text-foreground">{articleForm.id ? (isRTL ? "تعديل المقال" : "Edit Article") : (isRTL ? "مقال جديد" : "New Article")}</DialogTitle>
+            <DialogTitle className="text-foreground">{articleForm.id ? bilingual("تعديل المقال", "Edit Article", isRTL) : bilingual("مقال جديد", "New Article", isRTL)}</DialogTitle>
             <DialogDescription className="text-text-muted">{isRTL ? "المحتوى نصي — فقرات بأسطر فارغة، ## للعناوين الفرعية، - للقوائم" : "Plain text — blank-line paragraphs, ## subheadings, - list items"}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-3 py-2">
@@ -2899,7 +2866,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
             <div className="flex justify-end gap-2">
               {catForm.id && <Button variant="outline" className="border-border text-text-muted" onClick={() => setCatForm({ slug: "", nameEn: "", nameAr: "", icon: "book", sortOrder: 0 })}>{isRTL ? "جديد" : "New"}</Button>}
               <Button onClick={submitCatForm} disabled={createCategory.isPending || updateCategory.isPending} className="bg-[#06b6d4] text-background" data-testid="save-category">
-                <Save className="h-3.5 w-3.5 mr-1" />{catForm.id ? (isRTL ? "حفظ التعديل" : "Save changes") : (isRTL ? "إنشاء" : "Create")}
+                <Save className="h-3.5 w-3.5 mr-1" />{catForm.id ? bilingual("حفظ التعديل", "Save changes", isRTL) : bilingual("إنشاء", "Create", isRTL)}
               </Button>
             </div>
           </div>
@@ -2932,7 +2899,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                 </div>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   {(isRTL ? (q.optionsAr ?? []) : (q.optionsEn ?? [])).map((opt, oi) => (
-                    <span key={oi} className={`rounded px-2 py-0.5 text-[11px] ${oi === q.correctIndex ? "bg-[rgba(16,185,129,0.15)] text-emerald-500 font-semibold" : "bg-[rgba(31,45,68,0.6)] text-text-muted"}`}>
+                    <span key={opt} className={`rounded px-2 py-0.5 text-[11px] ${oi === q.correctIndex ? "bg-[rgba(16,185,129,0.15)] text-emerald-500 font-semibold" : "bg-[rgba(31,45,68,0.6)] text-text-muted"}`}>
                       {oi === q.correctIndex ? "✓ " : ""}{opt}
                     </span>
                   ))}
@@ -2969,7 +2936,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
               <div className="flex justify-end gap-2">
                 <Button variant="outline" className="border-border text-text-muted" onClick={() => setShowQuizForm(false)}>{isRTL ? "إلغاء" : "Cancel"}</Button>
                 <Button onClick={submitQuizForm} disabled={createQuizQuestion.isPending || updateQuizQuestion.isPending} className="bg-[#06b6d4] text-background" data-testid="save-quiz-question">
-                  <Save className="h-3.5 w-3.5 mr-1" />{quizForm.id ? (isRTL ? "حفظ التعديل" : "Save changes") : (isRTL ? "إضافة السؤال" : "Add question")}
+                  <Save className="h-3.5 w-3.5 mr-1" />{quizForm.id ? bilingual("حفظ التعديل", "Save changes", isRTL) : bilingual("إضافة السؤال", "Add question", isRTL)}
                 </Button>
               </div>
             </div>
@@ -2994,11 +2961,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                 className={`rounded-full px-3 py-1 text-xs font-semibold transition ${rosterStatus === s ? "bg-[#06b6d4] text-background" : "border border-border text-text-muted hover:bg-[rgba(6,182,212,0.06)]"}`}
                 data-testid={`roster-filter-${s}`}
               >
-                {s === "all" ? (isRTL ? "الكل" : "All")
-                  : s === "active" ? (isRTL ? "نشط" : "Active")
-                  : s === "completed" ? (isRTL ? "مكتمل" : "Completed")
-                  : s === "refunded" ? (isRTL ? "مسترد" : "Refunded")
-                  : (isRTL ? "ملغى" : "Cancelled")}
+                {rosterStatusLabel[s]}
                 {rosterCounts && typeof rosterCounts[s] === "number" ? ` (${rosterCounts[s]})` : ""}
               </button>
             ))}
@@ -3044,14 +3007,14 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                   <p className="text-sm font-medium text-foreground truncate">{row.fullName || row.username}</p>
                   <p className="text-xs text-text-muted truncate" dir="ltr">{row.email} · {Math.round(Number(row.progress))}% {isRTL ? "تقدم" : "progress"}</p>
                 </div>
-                <Badge className={`text-[10px] ${row.status === "active" ? "bg-[rgba(16,185,129,0.15)] text-emerald-500" : row.status === "completed" ? "bg-[rgba(6,182,212,0.15)] text-accent-secondary" : "bg-[rgba(244,63,94,0.12)] text-destructive"}`}>
-                  {row.status === "active" ? (isRTL ? "نشط" : "Active") : row.status === "completed" ? (isRTL ? "مكتمل" : "Completed") : row.status === "refunded" ? (isRTL ? "مسترد" : "Refunded") : (isRTL ? "ملغى" : "Cancelled")}
+                <Badge className={`text-[10px] ${rosterStatusBadgeClass[row.status] ?? "bg-[rgba(244,63,94,0.12)] text-destructive"}`}>
+                  {rosterStatusLabel[row.status] ?? bilingual("ملغى", "Cancelled", isRTL)}
                 </Badge>
                 <div className="flex gap-1">
                   {row.status !== "active" ? (
-                    <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-emerald-500" title={isRTL ? "إعادة تفعيل" : "Reactivate"} aria-label={isRTL ? "إعادة تفعيل" : "Reactivate"} onClick={() => reactivateEnrollment.mutate({ enrollmentId: row.id })} data-testid={`reactivate-${row.id}`}><RotateCcw className="h-3.5 w-3.5" /></Button>
+                    <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-emerald-500" title={bilingual("إعادة تفعيل", "Reactivate", isRTL)} aria-label={bilingual("إعادة تفعيل", "Reactivate", isRTL)} onClick={() => reactivateEnrollment.mutate({ enrollmentId: row.id })} data-testid={`reactivate-${row.id}`}><RotateCcw className="h-3.5 w-3.5" /></Button>
                   ) : (
-                    <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-destructive" title={isRTL ? "سحب الوصول" : "Revoke access"} aria-label={isRTL ? "سحب الوصول" : "Revoke access"} onClick={() => { if (window.confirm(isRTL ? `سحب وصول ${row.fullName || row.username} من هذا الكورس؟` : `Revoke ${row.fullName || row.username}'s access to this course?`)) revokeEnrollment.mutate({ enrollmentId: row.id }); }} data-testid={`revoke-${row.id}`}><UserMinus className="h-3.5 w-3.5" /></Button>
+                    <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-destructive" title={bilingual("سحب الوصول", "Revoke access", isRTL)} aria-label={bilingual("سحب الوصول", "Revoke access", isRTL)} onClick={() => { if (window.confirm(bilingual(`سحب وصول ${row.fullName || row.username} من هذا الكورس؟`, `Revoke ${row.fullName || row.username}'s access to this course?`, isRTL))) revokeEnrollment.mutate({ enrollmentId: row.id }); }} data-testid={`revoke-${row.id}`}><UserMinus className="h-3.5 w-3.5" /></Button>
                   )}
                 </div>
               </div>
@@ -3083,4 +3046,91 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
 function hexToRgb(hex: string): string {
   const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
   return result ? `${Number.parseInt(result[1], 16)}, ${Number.parseInt(result[2], 16)}, ${Number.parseInt(result[3], 16)}` : "6, 182, 212";
+}
+
+function greetingLabel(hour: number, isRTL: boolean): string {
+  if (hour < 12) return bilingual("صباح الخير", "Good morning", isRTL);
+  if (hour < 17) return bilingual("طاب يومك", "Good afternoon", isRTL);
+  return bilingual("مساء الخير", "Good evening", isRTL);
+}
+
+// ─── Extracted row cells (S3776: keeps the big list callbacks under the
+//     cognitive-complexity budget without changing rendering) ───
+interface AdminUserRow { id: number; name: string | null; username: string; email: string | null; role: string; approvalStatus?: string | null; createdAt?: string | null; }
+
+function UserApprovalGateCell({ user, isRTL, approvePending, onApprove }: { user: AdminUserRow; isRTL: boolean; approvePending: boolean; onApprove: (userId: number) => void }) {
+  if (user.role === "admin") {
+    return <Badge variant="outline" className="border-border text-xs text-text-muted">{bilingual("أدمن — بدون بوابة", "Admin — bypasses gate", isRTL)}</Badge>;
+  }
+  if (user.approvalStatus === "approved") {
+    return <Badge variant="outline" className="border-emerald-500/40 text-xs text-emerald-300" data-testid={`status-approved-${user.username}`}>{bilingual("موافق عليه ✓", "Approved ✓", isRTL)}</Badge>;
+  }
+  if (user.approvalStatus === "rejected") {
+    return <Badge variant="outline" className="border-red-500/40 text-xs text-red-300" data-testid={`status-rejected-${user.username}`}>{bilingual("مرفوض ✗", "Rejected ✗", isRTL)}</Badge>;
+  }
+  return (
+    <span className="inline-flex items-center gap-2">
+      <Badge variant="outline" className="border-amber-500/40 text-xs text-amber-300" data-testid={`status-pending-${user.username}`}>{bilingual("بانتظار موافقتك", "Awaiting your approval", isRTL)}</Badge>
+      <Button
+        size="sm"
+        className="h-7 bg-emerald-600 px-2 text-xs text-[#04121c] hover:bg-emerald-500"
+        disabled={approvePending}
+        title={bilingual("قبول الحساب من هنا مباشرة — الدخول سيتاح فورًا", "Approve right here — sign-in unlocks immediately", isRTL)}
+        data-testid={`approve-row-${user.username}`}
+        onClick={() => onApprove(user.id)}
+      >
+        <UserCheck className="h-3.5 w-3.5" />
+        {bilingual("قبول", "Approve", isRTL)}
+      </Button>
+    </span>
+  );
+}
+
+function UserRoleGateCell({ user, isRTL, pendingIds, reopenPending, onReopen }: { user: AdminUserRow; isRTL: boolean; pendingIds: Set<number>; reopenPending: boolean; onReopen: (userId: number) => void }) {
+  return (
+    <>
+      <Badge variant="outline" className={`border-border text-xs ${user.role === "admin" ? "text-accent-secondary border-[#06b6d4]/30" : "text-text-muted"}`}>
+        {user.role === "admin" ? <Shield className="h-3 w-3 mr-1" /> : <Users className="h-3 w-3 mr-1" />}
+        {user.role}
+      </Badge>
+      {/* ✅ ROOT FIX (owner report 2026-11-24): re-gate any
+          non-admin account from the users table — it leaves
+          with revoked access and lands in the approval queue. */}
+      {user.role !== "admin" && !pendingIds.has(user.id) && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="ms-2 h-7 px-2 text-xs text-amber-300 hover:bg-amber-500/10 hover:text-amber-200"
+          disabled={reopenPending}
+          title={bilingual("إعادة الحساب لطابور المراجعة: يُوقف دخوله فورًا ويصلك بريد القبول/الرفض", "Re-open for review: access is revoked now and the approval email is sent to you", isRTL)}
+          data-testid={`reopen-${user.username}`}
+          onClick={() => {
+            if (!window.confirm(bilingual("إعادة فتح المراجعة ستوقف دخول هذا الحساب فورًا وتعيده لطابور الموافقة حتى تقبله أنت. متأكد؟", "Re-opening for review will revoke this account's access immediately and put it back into the approval queue until you approve it. Continue?", isRTL))) return;
+            onReopen(user.id);
+          }}
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          {bilingual("إعادة مراجعة", "Re-review", isRTL)}
+        </Button>
+      )}
+    </>
+  );
+}
+
+function LessonSourceBadge({ videoUrl, isRTL }: { videoUrl: string | null; isRTL: boolean }) {
+  if (extractYouTubeId(videoUrl)) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded bg-[rgba(255,59,48,0.14)] px-1.5 py-0.5 text-[10px] font-semibold text-[#ff6b6b]">
+        <Youtube className="h-3 w-3" />{bilingual("يوتيوب", "YouTube", isRTL)}
+      </span>
+    );
+  }
+  if (videoUrl) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded bg-[rgba(6,182,212,0.14)] px-1.5 py-0.5 text-[10px] font-semibold text-accent-secondary">
+        <Shield className="h-3 w-3" />{bilingual("R2 / رابط", "R2 / link", isRTL)}
+      </span>
+    );
+  }
+  return <span>{bilingual("بدون فيديو", "no video", isRTL)}</span>;
 }

@@ -65,16 +65,16 @@ export type CablesMode = "thinking" | "instant";
 export function normalizeCablesText(text: string): string {
   return text
     .toLowerCase()
-    .replace(/[\u0660-\u0669]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x0660 + 0x30))
-    .replace(/[\u06F0-\u06F9]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x06F0 + 0x30))
-    .replace(/\u066B/g, ".")
-    .replace(/\u066C/g, "")
+    .replace(/[\u0660-\u0669]/g, (d) => String.fromCodePoint((d.codePointAt(0) ?? 0) - 0x0660 + 0x30))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String.fromCodePoint((d.codePointAt(0) ?? 0) - 0x06F0 + 0x30))
+    .replaceAll("\u066B", ".")
+    .replaceAll("\u066C", "")
     .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
     .replace(/[\u0623\u0625\u0622\u0671]/g, "\u0627")
-    .replace(/\u0649/g, "\u064A")
-    .replace(/\u0629/g, "\u0647")
-    .replace(/\u0624/g, "\u0648")
-    .replace(/\u0626/g, "\u064A")
+    .replaceAll("\u0649", "\u064A")
+    .replaceAll("\u0629", "\u0647")
+    .replaceAll("\u0624", "\u0648")
+    .replaceAll("\u0626", "\u064A")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -119,7 +119,7 @@ export function hasCablesIntent(text: string): boolean {
   for (const keyword of CABLES_INTENT_KEYWORDS) {
     const kw = normalizeCablesText(keyword);
     if (SHORT_CABLE_LATENT.test(kw)) {
-      const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
       const re = new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`);
       if (re.test(normalized)) return true;
       continue;
@@ -312,25 +312,32 @@ const STOPWORDS = new Set([
 
 function tokenize(text: string): string[] {
   const normalized = normalizeCablesText(text);
-  const raw = normalized.match(/[a-z\u0621-\u064A0-9.%²]{1,}/g) ?? [];
+  const raw = normalized.match(/[a-z\u0621-\u064A0-9.%²]+/g) ?? [];
   const tokens: string[] = [];
   for (const t of raw) {
     if (STOPWORDS.has(t)) continue;
     // single-char tokens only as digits ("4 قلوب" must survive tokenization)
     if (t.length === 1 && !/\d/.test(t)) continue;
-    tokens.push(t);
-    // Arabic prefix-variant: query "الارض/بالاسلاك/للماسوره" must match doc
-    // tokens "ارض/سلاك/ماسوره" and vice versa (one strip per token).
-    const stripped = t.replace(/^(?:فال|كال|بال|وال|لل|ال)/, "");
-    if (stripped !== t && stripped.length >= 2 && !STOPWORDS.has(stripped)) tokens.push(stripped);
+    pushTokenVariants(tokens, t);
     // Split decimals so "0.8" also matches token "8".
-    if (t.includes(".")) {
-      for (const part of t.split(".")) {
-        if (part.length >= 2) tokens.push(part);
-      }
-    }
+    pushDecimalParts(tokens, t);
   }
   return tokens;
+}
+
+// Arabic prefix-variant: query "الارض/بالاسلاك/للماسوره" must match doc
+// tokens "ارض/سلاك/ماسوره" and vice versa (one strip per token).
+function pushTokenVariants(tokens: string[], t: string): void {
+  tokens.push(t);
+  const stripped = t.replace(/^(?:فال|كال|بال|وال|لل|ال)/, "");
+  if (stripped !== t && stripped.length >= 2 && !STOPWORDS.has(stripped)) tokens.push(stripped);
+}
+
+function pushDecimalParts(tokens: string[], t: string): void {
+  if (!t.includes(".")) return;
+  for (const part of t.split(".")) {
+    if (part.length >= 2) tokens.push(part);
+  }
 }
 
 function getIndex(): { docs: IndexedDoc[]; df: Map<string, number>; avgLen: number } {
@@ -390,6 +397,12 @@ export function retrieveCables(query: string, k = 3): CablesHit[] {
 
 // ─── SIZING ENGINE (deterministic, KB-grounded) ─────────────────────────────
 
+/** Number of trays carrying the run (Table 10/11 rows). */
+export type CableTrayCount = 1 | 2 | 3;
+
+/** The three deterministic checks that can govern the final section. */
+export type SizingCriterion = "ampacity" | "voltage-drop" | "short-circuit";
+
 export interface CableSizingRequest {
   loadKw?: number;
   loadKva?: number;
@@ -405,7 +418,7 @@ export interface CableSizingRequest {
   installation?: "air" | "ground" | "duct";
   /** Single-core layout in ground/air (default trefoil — MV practice). */
   formation?: "trefoil" | "flat";
-  trays?: 1 | 2 | 3;
+  trays?: CableTrayCount;
   cablesPerTray?: number;
   ambientAirC?: number;
   groundTempC?: number;
@@ -421,7 +434,7 @@ export interface CableSizingRequest {
 }
 
 export interface SizingCheck {
-  check: "ampacity" | "voltage-drop" | "short-circuit";
+  check: SizingCriterion;
   pass: boolean;
   detail: string;
   citation: string;
@@ -450,7 +463,7 @@ export interface SizingResult {
   /** Tabulated ampacity required BEFORE derating. */
   requiredTabulatedAmp?: number;
   /** The governing criterion of the final selection. */
-  governedBy?: "ampacity" | "voltage-drop" | "short-circuit";
+  governedBy?: SizingCriterion;
   families: SizingFamilyResult[];
   final?: SizingFamilyResult;
   checks: SizingCheck[];
@@ -464,14 +477,14 @@ export interface SizingResult {
 
 function interpFactor(ks: number[], fs: number[], x: number): number {
   if (x <= ks[0]) return fs[0];
-  if (x >= ks[ks.length - 1]) return fs[fs.length - 1];
+  if (x >= ks.at(-1)!) return fs.at(-1)!;
   for (let i = 1; i < ks.length; i++) {
     if (x <= ks[i]) {
       const t = (x - ks[i - 1]) / (ks[i] - ks[i - 1]);
       return fs[i - 1] + t * (fs[i] - fs[i - 1]);
     }
   }
-  return fs[fs.length - 1];
+  return fs.at(-1)!;
 }
 
 function airTempFactor(insulation: "pvc" | "xlpe", tempC: number): number {
@@ -486,15 +499,22 @@ function groundTempFactor(insulation: "pvc" | "xlpe", tempC: number): number {
   return interpFactor(temps, fs, tempC);
 }
 
-function depthFactor(installation: "ground" | "duct", cores: "single" | "mv1" | "other", csa: number, depthM: number): number {
+function depthSeries(direct: boolean, cores: "single" | "mv1" | "other", csa: number): number[] {
   // Table 5 — direct buried vs duct; single core (≤185/>185) vs three cores.
-  const direct = installation === "ground";
-  const series =
-    cores === "other"
-      ? direct ? [1, 0.99, 0.96, 0.94, 0.92, 0.91, 0.9, 0.89, 0.88, 0.87] : [1, 0.99, 0.97, 0.96, 0.94, 0.93, 0.92, 0.91, 0.9, 0.89]
-      : csa <= 185
-        ? direct ? [1, 0.98, 0.96, 0.94, 0.92, 0.91, 0.9, 0.89, 0.88, 0.87] : [1, 0.98, 0.96, 0.94, 0.92, 0.91, 0.9, 0.89, 0.88, 0.87]
-        : direct ? [1, 0.98, 0.94, 0.92, 0.9, 0.88, 0.86, 0.85, 0.83, 0.81] : [1, 0.98, 0.95, 0.92, 0.9, 0.89, 0.88, 0.87, 0.85, 0.84];
+  if (cores === "other") {
+    return direct
+      ? [1, 0.99, 0.96, 0.94, 0.92, 0.91, 0.9, 0.89, 0.88, 0.87]
+      : [1, 0.99, 0.97, 0.96, 0.94, 0.93, 0.92, 0.91, 0.9, 0.89];
+  }
+  // ≤185مم² the direct-buried and duct series coincide in the catalogue.
+  if (csa <= 185) return [1, 0.98, 0.96, 0.94, 0.92, 0.91, 0.9, 0.89, 0.88, 0.87];
+  return direct
+    ? [1, 0.98, 0.94, 0.92, 0.9, 0.88, 0.86, 0.85, 0.83, 0.81]
+    : [1, 0.98, 0.95, 0.92, 0.9, 0.89, 0.88, 0.87, 0.85, 0.84];
+}
+
+function depthFactor(installation: "ground" | "duct", cores: "single" | "mv1" | "other", csa: number, depthM: number): number {
+  const series = depthSeries(installation === "ground", cores, csa);
   return interpFactor([0.5, 0.6, 0.8, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0], series, depthM);
 }
 
@@ -522,15 +542,17 @@ function groupingFactorGround(cores: "single" | "mv1" | "other", formation: "tre
   const table = cores === "other" ? T9 : T8;
   const nr = Math.max(2, Math.min(6, Math.round(circuits)));
   const idx = Math.min(Math.max(nr - 2, 0), 4);
-  return table[`${formation}${spacing === "touching" ? "Touching" : spacing === "s15" ? "S15" : "S30"}`][idx];
+  const spacingKeys: Record<"touching" | "s15" | "s30", string> = { touching: "Touching", s15: "S15", s30: "S30" };
+  return table[`${formation}${spacingKeys[spacing]}`][idx];
 }
 
-function groupingFactorAirMulticore(trays: 1 | 2 | 3, cables: number): number {
+function groupingFactorAirMulticore(trays: CableTrayCount, cables: number): number {
   // Table 10 — perforated trays, touching (conservative default).
   const t1 = [1.0, 0.88, 0.82, 0.79, 0.76, 0.73];
   const t2 = [1.0, 0.87, 0.8, 0.77, 0.73, 0.68];
   const t3 = [1.0, 0.86, 0.79, 0.76, 0.71, 0.66];
-  const series = trays === 1 ? t1 : trays === 2 ? t2 : t3;
+  const seriesByTray: Record<CableTrayCount, number[]> = { 1: t1, 2: t2, 3: t3 };
+  const series = seriesByTray[trays];
   const cables_ = [1, 2, 3, 4, 6, 9];
   const idx = cables_.indexOf(cables);
   if (idx === -1) {
@@ -541,30 +563,128 @@ function groupingFactorAirMulticore(trays: 1 | 2 | 3, cables: number): number {
   return series[idx];
 }
 
-function groupingFactorAirSingle(trays: 1 | 2 | 3, circuits: number): number {
+function groupingFactorAirSingle(trays: CableTrayCount, circuits: number): number {
   // Table 11 — three cables in horizontal formation on perforated trays.
   const t1 = [0.98, 0.91, 0.87];
   const t2 = [0.96, 0.87, 0.81];
   const t3 = [0.95, 0.85, 0.78];
-  const series = trays === 1 ? t1 : trays === 2 ? t2 : t3;
+  const seriesByTray: Record<CableTrayCount, number[]> = { 1: t1, 2: t2, 3: t3 };
+  const series = seriesByTray[trays];
   const idx = Math.min(Math.max(circuits - 1, 0), 2);
   return series[idx];
 }
 
 // ─── Request parsing (Arabic + English free text) ───────────────────────────
 
-const NUM = "(\\d+(?:\\.\\d+)?)";
+const NUM = String.raw`(\d+(?:\.\d+)?)`;
+
+const LOAD_KW_RE = new RegExp(String.raw`${NUM}\s*(?:ك\.?و(?![a-z0-9])|كيلو ?واط|كيلووات|kw(?![a-z0-9]))`);
+const LOAD_KVA_RE = new RegExp(String.raw`${NUM}\s*(?:ك\.?ف\.?ا|كيلو ?فولت ?أمبير|كيلو فولت امبير|kva(?![a-z0-9]))`);
+const LOAD_A_RE = new RegExp(String.raw`${NUM}\s*(?:أمبير|امبير|amp(?:s|ere)?(?![a-z0-9])|\bA(?![a-z0-9]))`);
 
 function pickLoad(text: string): { kw?: number; kva?: number; a?: number } {
   // منطق كلمات مفتاحية بلا \b بعد العربية (الحدود \b لا تعمل بعد حروف غير ASCII)
-  const kwMw = text.match(new RegExp(`${NUM}\\s*(?:ك\\.?و(?![a-z0-9])|كيلو ?واط|كيلووات|kw(?![a-z0-9]))`));
-  const kva = text.match(new RegExp(`${NUM}\\s*(?:ك\\.?ف\\.?ا|كيلو ?فولت ?أمبير|كيلو فولت امبير|kva(?![a-z0-9]))`));
-  const a = text.match(new RegExp(`${NUM}\\s*(?:أمبير|امبير|amp(?:s|ere)?(?![a-z0-9])|\\bA(?![a-z0-9]))`));
+  const kwMw = LOAD_KW_RE.exec(text);
+  const kva = LOAD_KVA_RE.exec(text);
+  const a = LOAD_A_RE.exec(text);
   return {
     kw: kwMw ? Number(kwMw[1]) : undefined,
     kva: kva ? Number(kva[1]) : undefined,
     a: a ? Number(a[1]) : undefined,
   };
+}
+
+const LENGTH_RE = new RegExp(String.raw`(?:طول|مسافه|لمسافه|length)\D{0,12}${NUM}\s*(?:متر|م\b|meter|metre|km|كم)`);
+const LENGTH_KM_RE = new RegExp(String.raw`${NUM}\s*(?:كم|km\b)`);
+const MV_KV_RE = new RegExp(String.raw`${NUM}\s*(?:ك\.?ف(?!\.?ا)(?![a-z0-9])|kv(?![a-z0-9])|كي ?لو ?فولت)`);
+const VOLT_RE = new RegExp(String.raw`${NUM}\s*(?:فولت|volt|v\b)`);
+const PF_RE = new RegExp(String.raw`(?:معامل قدره|كوس|cos|power factor|pf)\D{0,10}${NUM}`);
+const CIRCUITS_NUM_RE = new RegExp(String.raw`(?:عدد الدوائر)\D{0,6}${NUM}`);
+const CIRCUITS_N_RE = new RegExp(String.raw`${NUM}\s*(?:دوائر|دائره|دواير|circuits?)`);
+const AMBIENT_RE = new RegExp(String.raw`(?:درجه حرار[هة]|حراره|حرارة|ambient)\D{0,12}${NUM}`);
+const FAULT_RE = new RegExp(String.raw`(?:تيار )?قصر\D{0,15}${NUM}\s*(?:ك\.?ا(?![a-z0-9])|kilo ?amp|ka(?![a-z0-9])|كيلو ?امبير)`);
+const DURATION_RE = new RegExp(String.raw`${NUM}\s*(?:ثاني[هة]|ث\b|sec\b|s\b)`);
+const DROP_RE = new RegExp(String.raw`(?:هبوط|فرق الجهد|voltage drop|vd)\D{0,12}${NUM}\s*%`);
+
+function pickLength(text: string, req: CableSizingRequest): void {
+  const len = LENGTH_RE.exec(text);
+  const lenKm = LENGTH_KM_RE.exec(text);
+  if (len) req.lengthM = Number(len[1]) * (len[0].includes("كم") || len[0].includes("km") ? 1000 : 1);
+  else if (lenKm) req.lengthM = Number(lenKm[1]) * 1000;
+}
+
+function pickVoltage(text: string, req: CableSizingRequest): void {
+  const kv = MV_KV_RE.exec(text);
+  if (kv) {
+    const val = Number(kv[1]);
+    if (val > 1.5) req.mvKv = val;
+    else req.voltage = val * 1000;
+  } else {
+    const v = VOLT_RE.exec(text);
+    if (v) req.voltage = Number(v[1]);
+    else if (/\b380\b/.test(text)) req.voltage = 380;
+    else if (/\b400\b/.test(text)) req.voltage = 400;
+    else if (/\b220\b/.test(text)) req.voltage = 220;
+  }
+}
+
+function pickPf(text: string, req: CableSizingRequest): void {
+  const pf = PF_RE.exec(text);
+  if (pf && Number(pf[1]) > 0 && Number(pf[1]) <= 1) req.pf = Number(pf[1]);
+}
+
+function pickPhases(text: string, req: CableSizingRequest): void {
+  req.phases = /احادى|أحادي|احادي الطور|single phase| 单相|1 ?phase|طور واحد/.test(text) ? 1 : 3;
+}
+
+function pickConductorInsulation(text: string, req: CableSizingRequest): void {
+  if (/نحاس|copper/.test(text)) req.conductor = "cu";
+  else if (/الومنيوم|المنيوم|ألومنيوم|alumi/.test(text)) req.conductor = "al";
+  else req.conductor = undefined;
+  if (/\bxlpe\b|اكس ?ل ?ب|إكس ?إل/.test(text)) req.insulation = "xlpe";
+  else if (/\bpvc\b|سيفي|سي ?في ?بي/.test(text)) req.insulation = "pvc";
+  else req.insulation = undefined;
+}
+
+function pickInstallation(text: string, req: CableSizingRequest): void {
+  if (/مدفون|دفن|في الارض|في الأرض|underground|buried|تراب/.test(text)) req.installation = "ground";
+  else if (/مجرى|مجاري|دكت|duct|انبوب/.test(text)) req.installation = "duct";
+  else if (/هواء|هوائي|معلق|سرير|سراير|حوامل|tray|air/.test(text)) req.installation = "air";
+}
+
+function pickFormation(text: string, req: CableSizingRequest): void {
+  if (/مسطح|flat/.test(text)) req.formation = "flat";
+  else if (/مثلث|trefoil/.test(text)) req.formation = "trefoil";
+}
+
+function pickCircuits(text: string, req: CableSizingRequest): void {
+  const circuits = CIRCUITS_NUM_RE.exec(text) ?? CIRCUITS_N_RE.exec(text);
+  if (circuits) req.groupingCircuits = Number(circuits[1]);
+  else if (/دائرتين|مسالتين/.test(text)) req.groupingCircuits = 2;
+  else if (/ثلاث ?دوائر|3 ?دوائر/.test(text)) req.groupingCircuits = 3;
+  else if (/اربع ?دوائر|4 ?دوائر/.test(text)) req.groupingCircuits = 4;
+}
+
+function pickAmbientTemp(text: string, req: CableSizingRequest): void {
+  const temp = AMBIENT_RE.exec(text);
+  if (!temp) return;
+  const t = Number(temp[1]);
+  if (t >= -10 && t <= 70) {
+    req.ambientAirC = t;
+    req.groundTempC = t;
+  }
+}
+
+function pickFault(text: string, req: CableSizingRequest): void {
+  const fault = FAULT_RE.exec(text);
+  if (fault) req.faultKa = Number(fault[1]);
+  const dur = DURATION_RE.exec(text);
+  if (dur && req.faultKa) req.faultDurationS = Number(dur[1]);
+}
+
+function pickMaxDrop(text: string, req: CableSizingRequest): void {
+  const drop = DROP_RE.exec(text);
+  if (drop) req.maxDropPct = Number(drop[1]);
 }
 
 /** Extracts a cable-sizing request from free text. Returns null when the
@@ -579,65 +699,18 @@ export function parseSizingRequest(rawText: string): CableSizingRequest | null {
   req.loadKw = load.kw;
   req.loadKva = load.kva;
   req.loadA = load.a;
-
-  const len = text.match(new RegExp(`(?:طول|مسافه|لمسافه|length)\\D{0,12}${NUM}\\s*(?:متر|م\\b|meter|metre|km|كم)`));
-  const lenKm = text.match(new RegExp(`${NUM}\\s*(?:كم|km\\b)`));
-  if (len) req.lengthM = Number(len[1]) * (len[0].includes("كم") || len[0].includes("km") ? 1000 : 1);
-  else if (lenKm) req.lengthM = Number(lenKm[1]) * 1000;
-
-  const kv = text.match(new RegExp(`${NUM}\\s*(?:ك\\.?ف(?!\\.?ا)(?![a-z0-9])|kv(?![a-z0-9])|كي ?لو ?فولت)`));
-  if (kv) {
-    const val = Number(kv[1]);
-    if (val > 1.5) req.mvKv = val;
-    else req.voltage = val * 1000;
-  } else {
-    const v = text.match(new RegExp(`${NUM}\\s*(?:فولت|volt|v\\b)`));
-    if (v) req.voltage = Number(v[1]);
-    else if (/\b380\b/.test(text)) req.voltage = 380;
-    else if (/\b400\b/.test(text)) req.voltage = 400;
-    else if (/\b220\b/.test(text)) req.voltage = 220;
-  }
-
-  const pf = text.match(new RegExp(`(?:معامل قدره|كوس|cos|power factor|pf)\\D{0,10}${NUM}`));
-  if (pf && Number(pf[1]) > 0 && Number(pf[1]) <= 1) req.pf = Number(pf[1]);
-
-  req.phases = /احادى|أحادي|احادي الطور|single phase| 单相|1 ?phase|طور واحد/.test(text) ? 1 : 3;
+  pickLength(text, req);
+  pickVoltage(text, req);
+  pickPf(text, req);
+  pickPhases(text, req);
   if (req.phases === 1 && !req.voltage) req.voltage = 220;
-
-  req.conductor = /نحاس|copper/.test(text) ? "cu" : /الومنيوم|المنيوم|ألومنيوم|alumi/.test(text) ? "al" : undefined;
-  req.insulation = /\bxlpe\b|اكس ?ل ?ب|إكس ?إل/.test(text) ? "xlpe" : /\bpvc\b|سيفي|سي ?في ?بي/.test(text) ? "pvc" : undefined;
-
-  if (/مدفون|دفن|في الارض|في الأرض|underground|buried|تراب/.test(text)) req.installation = "ground";
-  else if (/مجرى|مجاري|دكت|duct|انبوب/.test(text)) req.installation = "duct";
-  else if (/هواء|هوائي|معلق|سرير|سراير|حوامل|tray|air/.test(text)) req.installation = "air";
-
-  if (/مسطح|flat/.test(text)) req.formation = "flat";
-  else if (/مثلث|trefoil/.test(text)) req.formation = "trefoil";
-
-  const circuits = text.match(new RegExp(`(?:عدد الدوائر)\\D{0,6}${NUM}`))
-    ?? text.match(new RegExp(`${NUM}\\s*(?:دوائر|دائره|دواير|circuits?)`));
-  if (circuits) req.groupingCircuits = Number(circuits[1]);
-  else if (/دائرتين|مسالتين/.test(text)) req.groupingCircuits = 2;
-  else if (/ثلاث ?دوائر|3 ?دوائر/.test(text)) req.groupingCircuits = 3;
-  else if (/اربع ?دوائر|4 ?دوائر/.test(text)) req.groupingCircuits = 4;
-
-  const temp = text.match(new RegExp(`(?:درجه حرار[هة]|حراره|حرارة|ambient)\\D{0,12}${NUM}`));
-  if (temp) {
-    const t = Number(temp[1]);
-    if (t >= -10 && t <= 70) {
-      req.ambientAirC = t;
-      req.groundTempC = t;
-    }
-  }
-
-  const fault = text.match(new RegExp(`(?:تيار )?قصر\\D{0,15}${NUM}\\s*(?:ك\\.?ا(?![a-z0-9])|kilo ?amp|ka(?![a-z0-9])|كيلو ?امبير)`));
-  if (fault) req.faultKa = Number(fault[1]);
-  const dur = text.match(new RegExp(`${NUM}\\s*(?:ثاني[هة]|ث\\b|sec\\b|s\\b)`));
-  if (dur && req.faultKa) req.faultDurationS = Number(dur[1]);
-
-  const drop = text.match(new RegExp(`(?:هبوط|فرق الجهد|voltage drop|vd)\\D{0,12}${NUM}\\s*%`));
-  if (drop) req.maxDropPct = Number(drop[1]);
-
+  pickConductorInsulation(text, req);
+  pickInstallation(text, req);
+  pickFormation(text, req);
+  pickCircuits(text, req);
+  pickAmbientTemp(text, req);
+  pickFault(text, req);
+  pickMaxDrop(text, req);
   return req;
 }
 
@@ -645,10 +718,13 @@ export function parseSizingRequest(rawText: string): CableSizingRequest | null {
 
 const SQRT3 = Math.sqrt(3);
 
+const TABLE_UM_RE = /\(([\d.]+)\)\s*kV/i;
+const TABLE_U0_RE = /^([\d.]+)\//;
+
 function voltageCovers(tableVoltage: string, mvKv: number): boolean {
   // U0/U(Um) designations — system U0 = kV/√3 must fit the table's U0.
-  const umMatch = tableVoltage.match(/\(([\d.]+)\)\s*kV/i);
-  const u0Match = tableVoltage.match(/^([\d.]+)\//);
+  const umMatch = TABLE_UM_RE.exec(tableVoltage);
+  const u0Match = TABLE_U0_RE.exec(tableVoltage);
   if (!u0Match) return false;
   const tableU0 = Number(u0Match[1]);
   const tableUm = umMatch ? Number(umMatch[1]) : tableU0 * 2;
@@ -715,44 +791,133 @@ function scValue(conductor: "cu" | "al", insulation: "pvc" | "xlpe", csa: number
   return oneSecond / Math.sqrt(durationS);
 }
 
-/**
- * Deterministic cable sizing from the KB tables. Every numeric step cites its
- * source; assumptions are stated; nothing is invented.
- */
-export function sizeCable(req: CableSizingRequest): SizingResult {
-  const steps: string[] = [];
-  const citations: string[] = [];
-  const assumptions: string[] = [];
-  const warnings: string[] = [];
-  const checks: SizingCheck[] = [];
+const SPACING_LABELS: Record<"touching" | "s15" | "s30", string> = { touching: "متلامس", s15: "0.15م", s30: "0.30م" };
 
-  const conductor = req.conductor ?? "cu";
-  const insulation = req.insulation ?? "xlpe";
-  const phases = req.phases ?? 3;
-  const installation = req.installation ?? "air";
-  const formation = req.formation ?? "trefoil";
+const GOVERNED_BY_AR: Record<SizingCriterion, string> = {
+  ampacity: "الأمبيراسية المصححة",
+  "voltage-drop": "هبوط الجهد",
+  "short-circuit": "تيار القصر",
+};
+
+const TABLE_SYSTEM_V_RE = /\/\s*(\d+\.?\d*)/;
+
+/** System voltage in volts for MV tables (req.mvKv wins, else the table's
+ *  U0/U designation denominator). */
+function mvSystemVoltage(t: CableAmpacityTable, req: CableSizingRequest): number {
+  return req.mvKv ? req.mvKv * 1000 : Number(TABLE_SYSTEM_V_RE.exec(t.voltage)?.[1] ?? 0) * 1000;
+}
+
+/** MV voltage drop in volts from the row's R/X (catalogue §9 formula). */
+function mvDropVolts(row: CableAmpacityRow, pf: number, ib: number, lengthM: number): number {
+  const rOhm = row.ac;
+  const xOhm = row.indMhKm !== undefined ? 2 * Math.PI * 50 * row.indMhKm * 1e-3 : 0.08;
+  const sinPhi = Math.sqrt(Math.max(0, 1 - pf * pf));
+  return SQRT3 * ib * (lengthM / 1000) * (rOhm * pf + xOhm * sinPhi);
+}
+
+/** Shared immutable inputs for the sizing sub-steps. */
+interface SizingCtx {
+  req: CableSizingRequest;
+  conductor: "cu" | "al";
+  insulation: "pvc" | "xlpe";
+  pf: number;
+  ib: number;
+  derating: number;
+  voltage: number;
+  formation: "trefoil" | "flat";
+  lengthM: number | undefined;
+  maxDropPct: number;
+}
+
+/** Output accumulators shared by the sizing sub-steps. */
+interface SizingSinks {
+  steps: string[];
+  citations: string[];
+  assumptions: string[];
+  warnings: string[];
+  checks: SizingCheck[];
+}
+
+function resolveSizingDefaults(req: CableSizingRequest, assumptions: string[]): Omit<SizingCtx, "ib" | "derating"> {
   const pf = req.pf ?? 0.8;
   if (req.pf === undefined) assumptions.push(`معامل القدرة افتراضي 0.8 (أساس جدول هبوط الجهد بالكتالوج) — حدده إن اختلف`);
-  const voltage = req.voltage ?? (req.mvKv ? req.mvKv * 1000 : phases === 1 ? 220 : 380);
+  const phases = req.phases ?? 3;
+  const fallbackVoltage = phases === 1 ? 220 : 380;
+  const voltage = req.voltage ?? (req.mvKv ? req.mvKv * 1000 : fallbackVoltage);
   if (req.voltage === undefined && !req.mvKv) assumptions.push(`الجهد افتراضي ${voltage} فولت (${phases === 1 ? "أحادي" : "ثلاثي"} الطور)`);
-  const lengthM = req.lengthM;
   const maxDropPct = req.maxDropPct ?? 5;
   if (req.maxDropPct === undefined) assumptions.push(`حد هبوط الجهد 5% (نطاق الكتالوج 3-5% §9، ص.15) — حدده إن كان المشروع أ stricter`);
+  return {
+    req,
+    conductor: req.conductor ?? "cu",
+    insulation: req.insulation ?? "xlpe",
+    pf,
+    voltage,
+    formation: req.formation ?? "trefoil",
+    lengthM: req.lengthM,
+    maxDropPct,
+  };
+}
 
-  // 1) Design current
-  let ib: number | undefined;
-  if (req.loadA) ib = req.loadA;
-  else if (req.loadKva) ib = phases === 1 ? (req.loadKva * 1000) / voltage : (req.loadKva * 1000) / (SQRT3 * voltage);
-  else if (req.loadKw) ib = phases === 1 ? (req.loadKw * 1000) / (voltage * pf) : (req.loadKw * 1000) / (SQRT3 * voltage * pf);
-  if (ib === undefined || !Number.isFinite(ib) || ib <= 0) {
-    return { ok: false, families: [], checks, steps, citations, assumptions, warnings: ["لم يُمكن تحديد تيار الحمل — أدخل الحمل (ك.و أو ك.ف.ا أو أمبير)"] };
+function computeDesignCurrent(req: CableSizingRequest, phases: 1 | 3, voltage: number, pf: number): number | undefined {
+  if (req.loadA) return req.loadA;
+  if (req.loadKva) return phases === 1 ? (req.loadKva * 1000) / voltage : (req.loadKva * 1000) / (SQRT3 * voltage);
+  if (req.loadKw) return phases === 1 ? (req.loadKw * 1000) / (voltage * pf) : (req.loadKw * 1000) / (SQRT3 * voltage * pf);
+  return undefined;
+}
+
+function describeLoad(req: CableSizingRequest, voltage: number, phases: 1 | 3, pf: number): string {
+  if (req.loadA) return "معطى مباشرة";
+  const unit = req.loadKva ? "ك.ف.ا" : "ك.و";
+  const phaseWord = phases === 1 ? "أحادي" : "ثلاثي";
+  const pfPart = req.loadKw ? `، cosφ=${pf}` : "";
+  return `من الحمل ${req.loadKva ?? req.loadKw} ${unit}، جهد ${voltage}V، ${phaseWord} الطور${pfPart}`;
+}
+
+/** Air grouping factor (Tables 10/11) — 1 outside air or without grouping. */
+function airGroupingFactor(req: CableSizingRequest, circuits: number, trays: CableTrayCount, cablesPerTray: number): number {
+  if (req.installation !== "air" || (circuits <= 1 && cablesPerTray <= 1)) return 1;
+  const isSingleCoreReq = (req.cores ?? (req.phases === 1 ? "single" : "multi")) === "single";
+  return isSingleCoreReq
+    ? groupingFactorAirSingle(trays, Math.max(1, Math.min(3, cablesPerTray || circuits)))
+    : groupingFactorAirMulticore(trays, cablesPerTray);
+}
+
+function pushTemperatureFactors(installation: "air" | "ground" | "duct", k: DeratingFactors, parts: string[]): void {
+  if (installation === "air") {
+    parts.push(`حرارة الهواء ${k.ambientAirC}°→${k.kAir.toFixed(2)} [Table 3، ص.16]`);
+    return;
   }
-  const loadDesc = req.loadA
-    ? "معطى مباشرة"
-    : `من الحمل ${req.loadKva ?? req.loadKw} ${req.loadKva ? "ك.ف.ا" : "ك.و"}، جهد ${voltage}V، ${phases === 1 ? "أحادي" : "ثلاثي"} الطور${req.loadKw ? `، cosφ=${pf}` : ""}`;
-  steps.push(`1) تيار التصميم Ib = ${ib.toFixed(1)} أمبير — ${loadDesc} [الصيغة القياسية: I = P/(√3·U·cosφ)]`);
+  parts.push(`حرارة الأرض ${k.groundTempC}°→${k.kGroundT.toFixed(2)} [Table 4، ص.16]`);
+  if (k.depthM !== 0.5) parts.push(`عمق ${k.depthM}م→${k.kDepth.toFixed(2)} [Table 5، ص.17]`);
+  if (installation === "ground" && k.soil !== 1.0) parts.push(`تربة ${k.soil} K.°C/W→${k.kSoil.toFixed(2)} [Table 6، ص.17]`);
+}
 
-  // 2) Derating factors
+function pushGroupingFactors(req: CableSizingRequest, installation: "air" | "ground" | "duct", formation: "trefoil" | "flat", k: DeratingFactors, parts: string[]): void {
+  if (installation === "ground" && k.circuits > 1) parts.push(`تجميع ${k.circuits} دوائر (${formation === "trefoil" ? "مثلثي" : "مسطح"}/${SPACING_LABELS[req.spacing ?? "touching"]})→${k.kGroupGround.toFixed(2)} [Tables 8-9، ص.17]`);
+  if (installation === "air" && (k.circuits > 1 || k.cablesPerTray > 1)) parts.push(`تجميع في الهواء ${k.trays} رف × ${k.cablesPerTray} كابل→${k.kGroupAir.toFixed(2)} [Table 10، ص.18]`);
+}
+
+interface DeratingFactors {
+  ambientAirC: number;
+  groundTempC: number;
+  depthM: number;
+  soil: number;
+  circuits: number;
+  trays: CableTrayCount;
+  cablesPerTray: number;
+  kAir: number;
+  kGroundT: number;
+  kDepth: number;
+  kSoil: number;
+  kGroupGround: number;
+  kGroupAir: number;
+}
+
+function computeDerating(req: CableSizingRequest, steps: string[], citations: string[]): number {
+  const installation = req.installation ?? "air";
+  const insulation = req.insulation ?? "xlpe";
+  const formation = req.formation ?? "trefoil";
   const ambientAirC = req.ambientAirC ?? 30;
   const groundTempC = req.groundTempC ?? 20;
   const depthM = req.depthM ?? 0.5;
@@ -766,60 +931,28 @@ export function sizeCable(req: CableSizingRequest): SizingResult {
   const kDepth = installation === "ground" || installation === "duct" ? depthFactor(installation, "other", 1000, depthM) : 1;
   const kSoil = installation === "ground" ? soilFactor(soil) : 1;
   const kGroupGround = installation === "ground" && circuits > 1 ? groupingFactorGround("other", formation, req.spacing ?? "touching", circuits) : 1;
-  const isSingleCoreReq = (req.cores ?? (phases === 1 ? "single" : "multi")) === "single";
-  const kGroupAir = installation === "air" && (circuits > 1 || cablesPerTray > 1)
-    ? (isSingleCoreReq
-      ? groupingFactorAirSingle(trays, Math.max(1, Math.min(3, cablesPerTray || circuits)))
-      : groupingFactorAirMulticore(trays, cablesPerTray))
-    : 1;
+  const kGroupAir = airGroupingFactor(req, circuits, trays, cablesPerTray);
   const derating = kAir * kGroundT * kDepth * kSoil * kGroupGround * kGroupAir;
 
+  const k: DeratingFactors = { ambientAirC, groundTempC, depthM, soil, circuits, trays, cablesPerTray, kAir, kGroundT, kDepth, kSoil, kGroupGround, kGroupAir };
   const factorParts: string[] = [];
-  if (installation === "air") factorParts.push(`حرارة الهواء ${ambientAirC}°→${kAir.toFixed(2)} [Table 3، ص.16]`);
-  if (installation !== "air") {
-    factorParts.push(`حرارة الأرض ${groundTempC}°→${kGroundT.toFixed(2)} [Table 4، ص.16]`);
-    if (depthM !== 0.5) factorParts.push(`عمق ${depthM}م→${kDepth.toFixed(2)} [Table 5، ص.17]`);
-    if (installation === "ground" && soil !== 1.0) factorParts.push(`تربة ${soil} K.°C/W→${kSoil.toFixed(2)} [Table 6، ص.17]`);
-  }
-  if (installation === "ground" && circuits > 1) factorParts.push(`تجميع ${circuits} دوائر (${formation === "trefoil" ? "مثلثي" : "مسطح"}/${req.spacing === "s30" ? "0.30م" : req.spacing === "s15" ? "0.15م" : "متلامس"})→${kGroupGround.toFixed(2)} [Tables 8-9، ص.17]`);
-  if (installation === "air" && (circuits > 1 || cablesPerTray > 1)) factorParts.push(`تجميع في الهواء ${trays} رف × ${cablesPerTray} كابل→${kGroupAir.toFixed(2)} [Table 10، ص.18]`);
+  pushTemperatureFactors(installation, k, factorParts);
+  pushGroupingFactors(req, installation, formation, k, factorParts);
   steps.push(`2) معاملات التصحيح: ${factorParts.length ? factorParts.join(" × ") : "لا شيء (الشروط القياسية للكتالوج)"} ⇒ المعامل الكلي K = ${derating.toFixed(3)}`);
   if (factorParts.length) citations.push(deratingDocs[0].citation);
+  return derating;
+}
 
-  const requiredTabulatedAmp = ib / derating;
-  steps.push(`3) الأمبيراسية المطلوبة في الجدول = Ib / K = ${ib.toFixed(1)} / ${derating.toFixed(3)} = ${requiredTabulatedAmp.toFixed(1)} أمبير`);
-
-  // 3) Ampacity selection per family
-  const tables = candidateTables(req);
-  if (tables.length === 0) {
-    return {
-      ok: false,
-      ib,
-      families: [],
-      checks,
-      steps,
-      citations,
-      assumptions,
-      warnings: [
-        req.mvKv
-          ? `لا يوجد جدول أمبيراسية في قاعدة المعرفة يغطي جهد ${req.mvKv}kV (المطلوب designation أعلى) — قاعدة المعرفة تغطي 3.6/6 و6/10 و8.7/15 kV`
-          : "لا يوجد جدول مطابق للمعطيات",
-      ],
-    };
-  }
-
+function selectAmpacityFamilies(ctx: SizingCtx, tables: CableAmpacityTable[], governedCause: Map<string, SizingCriterion>, sinks: SizingSinks): SizingFamilyResult[] {
   const families: SizingFamilyResult[] = [];
-  /** Per-family governing cause — the last check that raised the section. */
-  const governedCause = new Map<string, "ampacity" | "voltage-drop" | "short-circuit">();
-  let minCsaOverall: SizingFamilyResult | null = null;
   for (const t of tables) {
-    const { col, ar } = ratingColumnOf(t, req);
+    const { col, ar } = ratingColumnOf(t, ctx.req);
     const row = t.rows.find((r) => {
       const amp = (r as unknown as Record<string, number>)[col];
-      return amp !== undefined && amp * derating >= ib;
+      return amp !== undefined && amp * ctx.derating >= ctx.ib;
     });
     if (!row) {
-      warnings.push(`${t.label}: أكبر مقطع بالكتالوج (${t.rows[t.rows.length - 1].csa}مم²) لا يكفي للحمل عند هذه الشروط — يلزم كابلات بالتوازي لكل طور`);
+      sinks.warnings.push(`${t.label}: أكبر مقطع بالكتالوج (${t.rows.at(-1)!.csa}مم²) لا يكفي للحمل عند هذه الشروط — يلزم كابلات بالتوازي لكل طور`);
       continue;
     }
     const tabulatedAmp = (row as unknown as Record<string, number>)[col];
@@ -831,165 +964,225 @@ export function sizeCable(req: CableSizingRequest): SizingResult {
       csaLabel: row.csaLabel,
       ratingColumn: ar,
       tabulatedAmp,
-      deratedAmp: tabulatedAmp * derating,
+      deratedAmp: tabulatedAmp * ctx.derating,
       vdPct: null,
       scKa: null,
       citation: `[Elsewedy Electric — Power Cables Catalogue، ${t.label}، ص.${t.page}]`,
     };
     families.push(family);
     governedCause.set(family.tableId, "ampacity");
-    if (!minCsaOverall || family.csa < minCsaOverall.csa) minCsaOverall = family;
   }
-  if (!minCsaOverall) {
-    return { ok: false, ib, families: [], checks, steps, citations, assumptions, warnings };
+  if (families.length === 0) return families;
+  const familyLine = families.map((f) => `${f.label} ⇒ أول مقطع يكفي = ${f.csa}مم² (${f.ratingColumn}: ${f.tabulatedAmp}A مجدولة × ${ctx.derating.toFixed(3)} = ${f.deratedAmp.toFixed(1)}A ≥ ${ctx.ib.toFixed(1)}A)`).join("؛ ");
+  sinks.steps.push(`4) الأمبيراسية: ${familyLine}`);
+  for (const f of families) {
+    if (!sinks.citations.includes(f.citation)) sinks.citations.push(f.citation);
   }
-  steps.push(`4) الأمبيراسية: ${families.map((f) => `${f.label} ⇒ أول مقطع يكفي = ${f.csa}مم² (${f.ratingColumn}: ${f.tabulatedAmp}A مجدولة × ${derating.toFixed(3)} = ${f.deratedAmp.toFixed(1)}A ≥ ${ib.toFixed(1)}A)`).join("؛ ")}`);
-  for (const f of families) if (!citations.includes(f.citation)) citations.push(f.citation);
+  return families;
+}
 
-  // 4) Voltage-drop check (on the ampacity-selected csa per family)
+/** Initial voltage-drop figure for a family at the given section (LV entries
+ *  missing from the VD table leave vdPct untouched). */
+function assignVdPctAtCsa(f: SizingFamilyResult, csa: number, t: CableAmpacityTable, ctx: SizingCtx, lengthM: number): void {
+  if (t.voltage !== "0.6/1 kV") {
+    const row = t.rows.find((r) => r.csa === csa)!;
+    f.vdPct = (mvDropVolts(row, ctx.pf, ctx.ib, lengthM) / mvSystemVoltage(t, ctx.req)) * 100;
+  } else {
+    const mv = vdTableEntry(ctx.conductor, ctx.insulation, t.cores === "single" ? "single" : "multi", csa, ctx.formation);
+    if (mv !== null) f.vdPct = ((mv * ctx.ib * lengthM) / 1000 / ctx.voltage) * 100;
+  }
+}
+
+/** Voltage-drop figure right after a VD bump (LV lookup asserted, as before). */
+function updateVdAfterBump(f: SizingFamilyResult, nextRow: CableAmpacityRow, t: CableAmpacityTable, ctx: SizingCtx, lengthM: number): void {
+  if (t.voltage !== "0.6/1 kV") {
+    f.vdPct = (mvDropVolts(nextRow, ctx.pf, ctx.ib, lengthM) / mvSystemVoltage(t, ctx.req)) * 100;
+  } else {
+    const mv = vdTableEntry(ctx.conductor, ctx.insulation, t.cores === "single" ? "single" : "multi", f.csa, ctx.formation)!;
+    f.vdPct = ((mv * ctx.ib * lengthM) / 1000 / ctx.voltage) * 100;
+  }
+}
+
+function bumpFamilyForVoltageDrop(f: SizingFamilyResult, ctx: SizingCtx, governedCause: Map<string, SizingCriterion>, sinks: SizingSinks): void {
+  const lengthM = ctx.lengthM!;
+  const t = AMPACITY_TABLES.find((x) => x.id === f.tableId)!;
+  while (f.vdPct !== null && f.vdPct > ctx.maxDropPct) {
+    const nextRow = t.rows.find((r) => r.csa > f.csa);
+    if (!nextRow) {
+      sinks.warnings.push(`${f.label}: لا مقطع في الكتالوج يحقق هبوط ≤${ctx.maxDropPct}% بهذا الطول — يلزم كابلات بالتوازي أو رفع الجهد`);
+      break;
+    }
+    const amp = (nextRow as unknown as Record<string, number>)[ratingColumnOf(t, ctx.req).col];
+    if (amp === undefined) break;
+    f.csa = nextRow.csa;
+    f.csaLabel = nextRow.csaLabel;
+    f.tabulatedAmp = amp;
+    f.deratedAmp = amp * ctx.derating;
+    governedCause.set(f.tableId, "voltage-drop");
+    updateVdAfterBump(f, nextRow, t, ctx, lengthM);
+  }
+}
+
+// 4) Voltage-drop check (on the ampacity-selected csa per family)
+function applyVoltageDropCheck(ctx: SizingCtx, families: SizingFamilyResult[], governedCause: Map<string, SizingCriterion>, sinks: SizingSinks): void {
+  const lengthM = ctx.lengthM;
   if (lengthM && lengthM > 0) {
     for (const f of families) {
       const t = AMPACITY_TABLES.find((x) => x.id === f.tableId)!;
-      const isMv = t.voltage !== "0.6/1 kV";
-      if (isMv) {
-        const row = t.rows.find((r) => r.csa === f.csa)!;
-        const rOhm = row.ac;
-        const xOhm = row.indMhKm !== undefined ? 2 * Math.PI * 50 * row.indMhKm * 1e-3 : 0.08;
-        const lKm = lengthM / 1000;
-        const sinPhi = Math.sqrt(Math.max(0, 1 - pf * pf));
-        const vdVolts = SQRT3 * ib * lKm * (rOhm * pf + xOhm * sinPhi);
-        const sysV = req.mvKv ? req.mvKv * 1000 : Number(t.voltage.match(/\/\s*(\d+\.?\d*)/)?.[1] ?? 0) * 1000;
-        f.vdPct = (vdVolts / sysV) * 100;
-      } else {
-        const mv = vdTableEntry(conductor, insulation, t.cores === "single" ? "single" : "multi", f.csa, formation);
-        if (mv === null) continue;
-        const vdVolts = (mv * ib * lengthM) / 1000;
-        f.vdPct = (vdVolts / voltage) * 100;
-      }
+      assignVdPctAtCsa(f, f.csa, t, ctx, lengthM);
     }
     const vdCitation = "[Elsewedy Electric — Power Cables Catalogue، Tables 18-19 (هبوط الجهد)، ص.23-24]";
     const byVd = [...families].sort((a, b) => a.csa - b.csa);
-    const vdFail = byVd.filter((f) => f.vdPct !== null && f.vdPct > maxDropPct);
+    const vdFail = byVd.filter((f) => f.vdPct !== null && f.vdPct > ctx.maxDropPct);
     if (vdFail.length) {
       // bump each failing family until VD passes
-      for (const f of vdFail) {
-        const t = AMPACITY_TABLES.find((x) => x.id === f.tableId)!;
-        while (f.vdPct !== null && f.vdPct > maxDropPct) {
-          const nextRow = t.rows.find((r) => r.csa > f.csa);
-          if (!nextRow) {
-            warnings.push(`${f.label}: لا مقطع في الكتالوج يحقق هبوط ≤${maxDropPct}% بهذا الطول — يلزم كابلات بالتوازي أو رفع الجهد`);
-            break;
-          }
-          const amp = (nextRow as unknown as Record<string, number>)[ratingColumnOf(t, req).col];
-          if (amp === undefined) break;
-          f.csa = nextRow.csa;
-          f.csaLabel = nextRow.csaLabel;
-          f.tabulatedAmp = amp;
-          f.deratedAmp = amp * derating;
-          governedCause.set(f.tableId, "voltage-drop");
-          const isMv = t.voltage !== "0.6/1 kV";
-          if (isMv) {
-            const rOhm = nextRow.ac;
-            const xOhm = nextRow.indMhKm !== undefined ? 2 * Math.PI * 50 * nextRow.indMhKm * 1e-3 : 0.08;
-            const lKm = lengthM / 1000;
-            const sinPhi = Math.sqrt(Math.max(0, 1 - pf * pf));
-            const sysV = req.mvKv ? req.mvKv * 1000 : Number(t.voltage.match(/\/\s*(\d+\.?\d*)/)?.[1] ?? 0) * 1000;
-            f.vdPct = ((SQRT3 * ib * lKm * (rOhm * pf + xOhm * sinPhi)) / sysV) * 100;
-          } else {
-            const mv = vdTableEntry(conductor, insulation, t.cores === "single" ? "single" : "multi", f.csa, formation)!;
-            f.vdPct = ((mv * ib * lengthM) / 1000 / voltage) * 100;
-          }
-        }
-      }
-      steps.push(`5) هبوط الجهد (الطول ${lengthM}م): رُفع المقطع في: ${vdFail.map((f) => `${f.label} ⇒ ${f.csa}مم² (هبوط ${f.vdPct?.toFixed(2)}%)`).join("؛ ")}`);
+      for (const f of vdFail) bumpFamilyForVoltageDrop(f, ctx, governedCause, sinks);
+      const bumpedList = vdFail.map((f) => `${f.label} ⇒ ${f.csa}مم² (هبوط ${f.vdPct?.toFixed(2)}%)`).join("؛ ");
+      sinks.steps.push(`5) هبوط الجهد (الطول ${lengthM}م): رُفع المقطع في: ${bumpedList}`);
     } else {
       const sample = byVd[0];
-      steps.push(`5) هبوط الجهد (الطول ${lengthM}م): مقطع ${sample.csa}مم² ⇒ ${sample.vdPct?.toFixed(2)}% ≤ ${maxDropPct}% ✓`);
+      sinks.steps.push(`5) هبوط الجهد (الطول ${lengthM}م): مقطع ${sample.csa}مم² ⇒ ${sample.vdPct?.toFixed(2)}% ≤ ${ctx.maxDropPct}% ✓`);
     }
-    citations.push(vdCitation);
+    sinks.citations.push(vdCitation);
     const finalVd = [...families].sort((a, b) => b.csa - a.csa)[0];
-    checks.push({
+    sinks.checks.push({
       check: "voltage-drop",
-      pass: finalVd.vdPct === null || finalVd.vdPct <= maxDropPct,
-      detail: `هبوط الجهد عند ${lengthM}م = ${finalVd.vdPct?.toFixed(2) ?? "غير محسوب"}% (الحد ${maxDropPct}%)`,
+      pass: finalVd.vdPct === null || finalVd.vdPct <= ctx.maxDropPct,
+      detail: `هبوط الجهد عند ${lengthM}م = ${finalVd.vdPct?.toFixed(2) ?? "غير محسوب"}% (الحد ${ctx.maxDropPct}%)`,
       citation: vdCitation,
     });
   } else {
-    assumptions.push("لم يُعطَ طول المسار — لم يُحسب هبوط الجهد؛ عند إعطاء الطول يُعاد الفحص وقد يرفع المقطع");
+    sinks.assumptions.push("لم يُعطَ طول المسار — لم يُحسب هبوط الجهد؛ عند إعطاء الطول يُعاد الفحص وقد يرفع المقطع");
+  }
+}
+
+function applyShortCircuitBump(f: SizingFamilyResult, csa: number, ctx: SizingCtx, governedCause: Map<string, SizingCriterion>): void {
+  f.csa = csa;
+  f.csaLabel = String(csa);
+  governedCause.set(f.tableId, "short-circuit");
+  const t = AMPACITY_TABLES.find((x) => x.id === f.tableId)!;
+  const amp = (t.rows.find((r) => r.csa === csa) as unknown as Record<string, number>)[ratingColumnOf(t, ctx.req).col];
+  if (amp !== undefined) {
+    f.tabulatedAmp = amp;
+    f.deratedAmp = amp * ctx.derating;
+  }
+  // keep the voltage-drop figure in sync with the raised section
+  const lengthM = ctx.lengthM;
+  if (lengthM && lengthM > 0) {
+    assignVdPctAtCsa(f, csa, t, ctx, lengthM);
+  }
+}
+
+function raiseForShortCircuit(f: SizingFamilyResult, ctx: SizingCtx, tS: number, faultKa: number, governedCause: Map<string, SizingCriterion>, sinks: SizingSinks): boolean {
+  let csa = f.csa;
+  let val = scValue(ctx.conductor, ctx.insulation, csa, tS);
+  let guard = 0;
+  let scGoverned = false;
+  while (val !== null && val < faultKa && guard < 40) {
+    const t = AMPACITY_TABLES.find((x) => x.id === f.tableId)!;
+    const nextRow = t.rows.find((r) => r.csa > csa);
+    if (!nextRow) {
+      sinks.warnings.push(`${f.label}: أكبر مقطع بالكتالوج لا يتحمل ${faultKa}kA لمدة ${tS}ث — يلزم كابلين بالتوازي لكل طور`);
+      break;
+    }
+    csa = nextRow.csa;
+    val = scValue(ctx.conductor, ctx.insulation, csa, tS);
+    guard++;
+    scGoverned = true;
+  }
+  if (csa !== f.csa) applyShortCircuitBump(f, csa, ctx, governedCause);
+  f.scKa = val;
+  return scGoverned;
+}
+
+// 5) Short-circuit check
+function applyShortCircuitCheck(ctx: SizingCtx, families: SizingFamilyResult[], governedCause: Map<string, SizingCriterion>, sinks: SizingSinks): void {
+  const faultKa = ctx.req.faultKa;
+  if (!faultKa || faultKa <= 0) return;
+  const tS = ctx.req.faultDurationS ?? 1;
+  if (ctx.req.faultDurationS === undefined) sinks.assumptions.push(`زمن القصر افتراضي 1 ثانية — حدد زمن فصل الحماية الفعلي`);
+  let scGoverned = false;
+  for (const f of families) {
+    const raised = raiseForShortCircuit(f, ctx, tS, faultKa, governedCause, sinks);
+    scGoverned = scGoverned || raised;
+  }
+  const scTableCite = `[Elsewedy Electric — Power Cables Catalogue، Tables 14-17 (تيار القصر)، ص.20-22]`;
+  const afterSc = [...families].sort((a, b) => b.csa - a.csa)[0];
+  const scTail = scGoverned ? " — القصر هو الحاكم ورُفع المقطع" : " — أمبيراسية/الهبوط هما الحاكان";
+  sinks.steps.push(`6) القصر: ${faultKa}kA لمدة ${tS}ث ⇒ أصغر مقطع نحاس/${ctx.insulation === "xlpe" ? "XLPE" : "PVC"} يتحمل = ${afterSc.csa}مم² (${afterSc.scKa?.toFixed(1)}kA ≥ ${faultKa}kA)${scTail}`);
+  sinks.citations.push(scTableCite);
+  sinks.checks.push({
+    check: "short-circuit",
+    pass: afterSc.scKa !== null && afterSc.scKa >= faultKa,
+    detail: `تحمل ${afterSc.csa}مم² عند ${tS}ث = ${afterSc.scKa?.toFixed(1) ?? "؟"}kA مقابل ${faultKa}kA مطلوبة`,
+    citation: scTableCite,
+  });
+}
+
+/**
+ * Deterministic cable sizing from the KB tables. Every numeric step cites its
+ * source; assumptions are stated; nothing is invented.
+ */
+export function sizeCable(req: CableSizingRequest): SizingResult {
+  const sinks: SizingSinks = { steps: [], citations: [], assumptions: [], warnings: [], checks: [] };
+
+  const base = resolveSizingDefaults(req, sinks.assumptions);
+
+  // 1) Design current
+  const ib = computeDesignCurrent(req, req.phases ?? 3, base.voltage, base.pf);
+  if (ib === undefined || !Number.isFinite(ib) || ib <= 0) {
+    return { ok: false, families: [], checks: sinks.checks, steps: sinks.steps, citations: sinks.citations, assumptions: sinks.assumptions, warnings: ["لم يُمكن تحديد تيار الحمل — أدخل الحمل (ك.و أو ك.ف.ا أو أمبير)"] };
+  }
+  sinks.steps.push(`1) تيار التصميم Ib = ${ib.toFixed(1)} أمبير — ${describeLoad(req, base.voltage, req.phases ?? 3, base.pf)} [الصيغة القياسية: I = P/(√3·U·cosφ)]`);
+
+  // 2) Derating factors
+  const derating = computeDerating(req, sinks.steps, sinks.citations);
+  const requiredTabulatedAmp = ib / derating;
+  sinks.steps.push(`3) الأمبيراسية المطلوبة في الجدول = Ib / K = ${ib.toFixed(1)} / ${derating.toFixed(3)} = ${requiredTabulatedAmp.toFixed(1)} أمبير`);
+
+  const ctx: SizingCtx = { ...base, ib, derating };
+
+  // 3) Ampacity selection per family
+  const tables = candidateTables(req);
+  if (tables.length === 0) {
+    return {
+      ok: false,
+      ib,
+      families: [],
+      checks: sinks.checks,
+      steps: sinks.steps,
+      citations: sinks.citations,
+      assumptions: sinks.assumptions,
+      warnings: [
+        req.mvKv
+          ? `لا يوجد جدول أمبيراسية في قاعدة المعرفة يغطي جهد ${req.mvKv}kV (المطلوب designation أعلى) — قاعدة المعرفة تغطي 3.6/6 و6/10 و8.7/15 kV`
+          : "لا يوجد جدول مطابق للمعطيات",
+      ],
+    };
   }
 
-  // 5) Short-circuit check
-  let scGoverned = false;
-  if (req.faultKa && req.faultKa > 0) {
-    const tS = req.faultDurationS ?? 1;
-    if (req.faultDurationS === undefined) assumptions.push(`زمن القصر افتراضي 1 ثانية — حدد زمن فصل الحماية الفعلي`);
-    for (const f of families) {
-      let csa = f.csa;
-      let val = scValue(conductor, insulation, csa, tS);
-      let guard = 0;
-      while (val !== null && val < req.faultKa && guard < 40) {
-        const t = AMPACITY_TABLES.find((x) => x.id === f.tableId)!;
-        const nextRow = t.rows.find((r) => r.csa > csa);
-        if (!nextRow) {
-          warnings.push(`${f.label}: أكبر مقطع بالكتالوج لا يتحمل ${req.faultKa}kA لمدة ${tS}ث — يلزم كابلين بالتوازي لكل طور`);
-          break;
-        }
-        csa = nextRow.csa;
-        val = scValue(conductor, insulation, csa, tS);
-        guard++;
-        scGoverned = true;
-      }
-      const bumped = csa !== f.csa;
-      if (bumped) {
-        f.csa = csa;
-        f.csaLabel = String(csa);
-        governedCause.set(f.tableId, "short-circuit");
-        const t = AMPACITY_TABLES.find((x) => x.id === f.tableId)!;
-        const amp = (t.rows.find((r) => r.csa === csa) as unknown as Record<string, number>)[ratingColumnOf(t, req).col];
-        if (amp !== undefined) {
-          f.tabulatedAmp = amp;
-          f.deratedAmp = amp * derating;
-        }
-        // keep the voltage-drop figure in sync with the raised section
-        if (lengthM && lengthM > 0) {
-          const isMvRow = t.voltage !== "0.6/1 kV";
-          if (isMvRow) {
-            const row = t.rows.find((r) => r.csa === csa)!;
-            const rOhm = row.ac;
-            const xOhm = row.indMhKm !== undefined ? 2 * Math.PI * 50 * row.indMhKm * 1e-3 : 0.08;
-            const lKm = lengthM / 1000;
-            const sinPhi = Math.sqrt(Math.max(0, 1 - pf * pf));
-            const sysV = req.mvKv ? req.mvKv * 1000 : Number(t.voltage.match(/\/\s*(\d+\.?\d*)/)?.[1] ?? 0) * 1000;
-            f.vdPct = ((SQRT3 * ib * lKm * (rOhm * pf + xOhm * sinPhi)) / sysV) * 100;
-          } else {
-            const mv = vdTableEntry(conductor, insulation, t.cores === "single" ? "single" : "multi", csa, formation);
-            if (mv !== null) f.vdPct = ((mv * ib * lengthM) / 1000 / voltage) * 100;
-          }
-        }
-      }
-      f.scKa = val;
-    }
-    const scTableCite = `[Elsewedy Electric — Power Cables Catalogue، Tables 14-17 (تيار القصر)، ص.20-22]`;
-    const afterSc = [...families].sort((a, b) => b.csa - a.csa)[0];
-    steps.push(`6) القصر: ${req.faultKa}kA لمدة ${tS}ث ⇒ أصغر مقطع نحاس/${insulation === "xlpe" ? "XLPE" : "PVC"} يتحمل = ${afterSc.csa}مم² (${afterSc.scKa?.toFixed(1)}kA ≥ ${req.faultKa}kA)${scGoverned ? " — القصر هو الحاكم ورُفع المقطع" : " — أمبيراسية/الهبوط هما الحاكان"}`);
-    citations.push(scTableCite);
-    checks.push({
-      check: "short-circuit",
-      pass: afterSc.scKa !== null && afterSc.scKa >= req.faultKa,
-      detail: `تحمل ${afterSc.csa}مم² عند ${tS}ث = ${afterSc.scKa?.toFixed(1) ?? "؟"}kA مقابل ${req.faultKa}kA مطلوبة`,
-      citation: scTableCite,
-    });
+  /** Per-family governing cause — the last check that raised the section. */
+  const governedCause = new Map<string, SizingCriterion>();
+  const families = selectAmpacityFamilies(ctx, tables, governedCause, sinks);
+  if (families.length === 0) {
+    return { ok: false, ib, families: [], checks: sinks.checks, steps: sinks.steps, citations: sinks.citations, assumptions: sinks.assumptions, warnings: sinks.warnings };
   }
+
+  // 4) Voltage-drop check (on the ampacity-selected csa per family)
+  applyVoltageDropCheck(ctx, families, governedCause, sinks);
+
+  // 5) Short-circuit check
+  applyShortCircuitCheck(ctx, families, governedCause, sinks);
 
   // 6) Final selection
   const final = [...families].sort((a, b) => b.csa - a.csa)[0];
   const governedBy = governedCause.get(final.tableId) ?? "ampacity";
-  steps.push(`✅ التوصية: ${final.label} — مقطع ${final.csaLabel}مم² (الحاكم: ${governedBy === "ampacity" ? "الأمبيراسية المصححة" : governedBy === "voltage-drop" ? "هبوط الجهد" : "تيار القصر"}) — ${final.citation}`);
+  sinks.steps.push(`✅ التوصية: ${final.label} — مقطع ${final.csaLabel}مم² (الحاكم: ${GOVERNED_BY_AR[governedBy]}) — ${final.citation}`);
   if (families.length > 1) {
     const other = families.filter((f) => f !== final).map((f) => `${f.label} ⇒ ${f.csa}مم²`);
-    if (other.length) steps.push(`ℹ️ بدائل أخرى من الجداول نفسها: ${other.join("؛ ")}`);
+    if (other.length) sinks.steps.push(`ℹ️ بدائل أخرى من الجداول نفسها: ${other.join("؛ ")}`);
   }
-  checks.unshift({
+  sinks.checks.unshift({
     check: "ampacity",
     pass: true,
     detail: `${final.csa}مم² تتحمل ${final.deratedAmp.toFixed(1)}A مصححة ≥ ${ib.toFixed(1)}A مطلوبة`,
@@ -1004,11 +1197,11 @@ export function sizeCable(req: CableSizingRequest): SizingResult {
     governedBy,
     families,
     final,
-    checks,
-    steps,
-    citations: [...new Set(citations)],
-    assumptions,
-    warnings,
+    checks: sinks.checks,
+    steps: sinks.steps,
+    citations: [...new Set(sinks.citations)],
+    assumptions: sinks.assumptions,
+    warnings: sinks.warnings,
   };
 }
 
@@ -1036,6 +1229,22 @@ export interface CablesVerifyResult {
   tolerancePct: number;
 }
 
+/** Closest number to `claimed` inside one doc text (keeps the ±45-char context
+ *  window); breaks early on an exact hit like the original inline scan. */
+function closestNumberIn(text: string, claimed: number, best: { value: number; ctx: string } | null): { value: number; ctx: string } | null {
+  for (const m of text.matchAll(/-?\d+(?:\.\d+)?/g)) {
+    const value = Number(m[0]);
+    if (!Number.isFinite(value)) continue;
+    const dist = Math.abs(value - claimed);
+    if (best === null || dist < Math.abs(best.value - claimed)) {
+      const start = Math.max(0, m.index! - 45);
+      best = { value, ctx: text.slice(start, (m.index ?? 0) + m[0].length + 45) };
+    }
+    if (dist === 0) break;
+  }
+  return best;
+}
+
 /** Verifies a claimed ampacity / voltage-drop / short-circuit / derating value
  *  against every numeric value inside the given doc ids (or the whole corpus). */
 export function verifyCablesNumber(claimed: number, docIds?: string[], tolerancePct = 0.5): CablesVerifyResult {
@@ -1044,16 +1253,7 @@ export function verifyCablesNumber(claimed: number, docIds?: string[], tolerance
   const docs = docIds?.length ? CABLES_DOCS.filter((d) => docIds.includes(d.id)) : CABLES_DOCS;
   let best: { value: number; ctx: string } | null = null;
   for (const d of docs) {
-    for (const m of d.text.matchAll(/-?\d+(?:\.\d+)?/g)) {
-      const value = Number(m[0]);
-      if (!Number.isFinite(value)) continue;
-      const dist = Math.abs(value - claimed);
-      if (best === null || dist < Math.abs(best.value - claimed)) {
-        const start = Math.max(0, m.index! - 45);
-        best = { value, ctx: d.text.slice(start, (m.index ?? 0) + m[0].length + 45) };
-      }
-      if (dist === 0) break;
-    }
+    best = closestNumberIn(d.text, claimed, best);
   }
   if (!best) return base;
   const denominator = Math.abs(best.value);
@@ -1133,7 +1333,14 @@ const CONTEXT_RULES_EN = `Context usage rules: the excerpts below are original d
  *  words («محركات», «إنارة», «معامل الطلب») must NOT drag the Elsewedy /
  *  Egyptian-Code KB into the prompt (that reference is not the asked source).
  *  Symmetric to the refs-side cablesIntentActive exclusion (no double burn). */
-const CABLE_NOUN_RE = /(كابل|كابلات|cables?|مقطع|المقاطع|سويدي|elsewedy|امبيراسيه|امبيراسية|أمبيراسية|ampacit|csa|مم2|مم²|مم 2|xlpe|n2xy|nyy|نحاس|ألومنيوم|الومنيوم|aluminium|aluminum|copper)/i;
+const CABLE_NOUN_RE_A = /(كابل|كابلات|cables?|مقطع|المقاطع|سويدي|elsewedy|امبيراسيه|امبيراسية|أمبيراسية|ampacit|csa)/i;
+const CABLE_NOUN_RE_B = /(مم2|مم²|مم 2|xlpe|n2xy|nyy|نحاس|ألومنيوم|الومنيوم|aluminium|aluminum|copper)/i;
+
+/** True when the query names an explicit cable noun (split regexes — same
+ *  alternation set as the original single pattern, ORed). */
+function hasCableNoun(query: string): boolean {
+  return CABLE_NOUN_RE_A.test(query) || CABLE_NOUN_RE_B.test(query);
+}
 
 /** ✅ v3.9.2 SHARED LOADING PREDICATE — the single source of truth for "does
  *  the cables block ride in the prompt for this query?". The builder uses it
@@ -1143,7 +1350,31 @@ const CABLE_NOUN_RE = /(كابل|كابلات|cables?|مقطع|المقاطع|س
  *  refsRouteActive is the chatbot.ts junction value:
  *  hasRefsIntent(query) && routeRefsQuery(query, cablesIntent).docs.length>0. */
 export function cablesBlockLoads(query: string, refsRouteActive: boolean): boolean {
-  return hasCablesIntent(query) && !(refsRouteActive && !CABLE_NOUN_RE.test(query));
+  return hasCablesIntent(query) && !(refsRouteActive && !hasCableNoun(query));
+}
+
+const HITS_HEADER_AR = "\n\n📚 CABLES-KB — بيانات مسترجعة من كتالوج السويدي والدليل الإرشادي للكود المصري (نص المرجعين الفعلي):";
+const HITS_HEADER_EN = "\n\n📚 CABLES-KB — excerpts retrieved from the Elsewedy catalogue and the Egyptian Code guiding volume (actual reference text):";
+
+/** Appends the KB-excerpt header + budgeted hit blocks + citation lines; returns
+ *  the updated running size. */
+function appendHitBlocks(parts: string[], hits: CablesHit[], lang: CablesLang, instant: boolean, budget: number, size: number): number {
+  const header = lang === "ar" ? HITS_HEADER_AR : HITS_HEADER_EN;
+  parts.push(header);
+  size += header.length + CONTEXT_RULES_AR.length;
+  hits.forEach((hit, i) => {
+    const head = `\n[${i + 1}] ${hit.citation}\n«${hit.excerpt}»`;
+    if (size + head.length > budget && parts.length > 2) return;
+    parts.push(head);
+    size += head.length;
+  });
+  parts.push(`\n📌 ${lang === "ar" ? CONTEXT_RULES_AR : CONTEXT_RULES_EN}`);
+  // Prefilled citation lines (deterministic compliance — v1.1.1 Saadat lesson)
+  if (!instant || hits[0]) {
+    const citeLines = hits.slice(0, instant ? 1 : 2).map((h) => (lang === "ar" ? h.citation : h.citationEn));
+    parts.push(`\n📌 سطور الاستشهاد الإلزامية — انسخها في نهاية الرد: ${citeLines.join(" ")}`);
+  }
+  return size;
 }
 
 export function buildCablesContextBlock(query: string, lang: CablesLang, mode: CablesMode = "thinking", opts: { refsRouteActive?: boolean } = {}): string {
@@ -1166,20 +1397,7 @@ export function buildCablesContextBlock(query: string, lang: CablesLang, mode: C
 
   const hits = retrieveCables(query, instant ? 1 : 3);
   if (hits.length) {
-    parts.push(lang === "ar" ? "\n\n📚 CABLES-KB — بيانات مسترجعة من كتالوج السويدي والدليل الإرشادي للكود المصري (نص المرجعين الفعلي):" : "\n\n📚 CABLES-KB — excerpts retrieved from the Elsewedy catalogue and the Egyptian Code guiding volume (actual reference text):");
-    size += parts[parts.length - 1].length + CONTEXT_RULES_AR.length;
-    hits.forEach((hit, i) => {
-      const head = `\n[${i + 1}] ${hit.citation}\n«${hit.excerpt}»`;
-      if (size + head.length > budget && parts.length > 2) return;
-      parts.push(head);
-      size += head.length;
-    });
-    parts.push(`\n📌 ${lang === "ar" ? CONTEXT_RULES_AR : CONTEXT_RULES_EN}`);
-    // Prefilled citation lines (deterministic compliance — v1.1.1 Saadat lesson)
-    if (!instant || hits[0]) {
-      const citeLines = hits.slice(0, instant ? 1 : 2).map((h) => (lang === "ar" ? h.citation : h.citationEn));
-      parts.push(`\n📌 سطور الاستشهاد الإلزامية — انسخها في نهاية الرد: ${citeLines.join(" ")}`);
-    }
+    appendHitBlocks(parts, hits, lang, instant, budget, size);
   } else if (parts.length === 0) {
     return "";
   }
@@ -1201,10 +1419,15 @@ export function resolveCablesCitations(query: string, lang: CablesLang, mode: Ca
   return hits.slice(0, mode === "instant" ? 1 : 2).map((h) => (lang === "ar" ? h.citation : h.citationEn));
 }
 
+const REFUSAL_PREFIX_RE = /^(?:❌|⚠️|🚫|🔔|📌|\s)+/;
+const REFUSAL_PHRASE_RE = /^(?:لا\s+(?:أستطيع|يمكنني)|أعتذر|عذراً?|نأسف|I(?:'m)?\s+sorry|I\s+cannot|Sorry)/i;
+
 function isRefusalReply(reply: string): boolean {
   const t = reply.trim();
   if (t.length < 60) return true;
-  return /^(?:❌|⚠️|🚫|🔔|📌|\s)*(?:لا\s+(?:أستطيع|يمكنني)|أعتذر|عذراً?|نأسف|I(?:'m)?\s+sorry|I\s+cannot|Sorry)/i.test(t.slice(0, 120));
+  // same semantics as the original single pattern: skip the maximal emoji/
+  // whitespace run, then require a refusal phrase at that position.
+  return REFUSAL_PHRASE_RE.test(t.slice(0, 120).replace(REFUSAL_PREFIX_RE, ""));
 }
 
 /** Appends any missing mandatory citation line(s) to the reply (append-only —

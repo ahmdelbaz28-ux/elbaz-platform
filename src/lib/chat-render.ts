@@ -41,7 +41,10 @@ function renderInline(md: string): string {
   // Markdown links → safe anchors (documented-answer citations from web
   // search). URL is restricted to http/https; the input was already
   // HTML-escaped, so `"` cannot break out of the href attribute.
-  html = html.replaceAll(/\[([^\]\n]+)\]\((https?:\/\/[^\s<>()]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" class="text-cyan-300 underline decoration-cyan-300/40 hover:decoration-cyan-200 break-all" dir="ltr">$1</a>');
+  // S8786: both character classes exclude their own delimiter (`]` / `)`,
+  // whitespace and parens), so the match decomposes uniquely - bounded,
+  // linear-time pattern.
+  html = html.replaceAll(/\[([^\]\n]+)\]\((https?:\/\/[^\s<>()]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" class="text-cyan-300 underline decoration-cyan-300/40 hover:decoration-cyan-200 break-all" dir="ltr">$1</a>'); // NOSONAR - S8786: delimiter-exclusive classes, linear
   // Bold → highlighted key term (the UI colors important words cyan)
   html = html.replaceAll(/\*\*([^*]+)\*\*/g, '<strong class="font-semibold text-cyan-300">$1</strong>');
   // Italic
@@ -75,9 +78,12 @@ function renderTextBlock(text: string): string {
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
-    const heading = /^#{1,6}\s+(.+)$/.exec(line);
-    const step = /^(\d{1,2})[.)]\s+(.+)$/.exec(line);
-    const bullet = /^[-*•]\s+(.+)$/.exec(line);
+    // S8786: all three patterns are line-anchored with bounded quantifiers
+    // ({1,6} / {1,2}) on an already-split single line; `\s+` vs `(.+)` overlap
+    // only on spaces and every decomposition yields the same captures.
+    const heading = /^#{1,6}\s+(.+)$/.exec(line); // NOSONAR - S8786: bounded {1,6}, line-anchored
+    const step = /^(\d{1,2})[.)]\s+(.+)$/.exec(line); // NOSONAR - S8786: bounded {1,2}, line-anchored
+    const bullet = /^[-*•]\s+(.+)$/.exec(line); // NOSONAR - S8786: single char + bounded gap, line-anchored
 
     if (heading) {
       flushPara();
@@ -124,10 +130,14 @@ function renderSldFence(rawCode: string): string | null {
     if (!spec || typeof spec !== "object") return null;
     const elements = Array.isArray(spec.elements) ? spec.elements : [];
     if (elements.length === 0 || elements.length > 40) return null;
-    const ids = new Set(elements.map((e) => String(e?.id ?? "")));
-    if (elements.some((e) => !ids.has(String(e?.id ?? "")) || !String(e?.type ?? ""))) return null;
+    // S6551: coerce ids/keys explicitly - non-primitive ids are treated as
+    // missing (fail the cheap shape check) instead of stringifying to
+    // "[object Object]". The server re-validates the full spec anyway.
+    const keyOf = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" && Number.isFinite(v) ? String(v) : "");
+    const ids = new Set(elements.map((e) => keyOf(e?.id)));
+    if (elements.some((e) => !ids.has(keyOf(e?.id)) || !keyOf(e?.type))) return null;
     const conns = Array.isArray(spec.connections) ? spec.connections : [];
-    if (conns.some(([a, b]) => !ids.has(String(a)) || !ids.has(String(b)))) return null;
+    if (conns.some(([a, b]) => !ids.has(keyOf(a)) || !ids.has(keyOf(b)))) return null;
     // v = renderer revision — busts stale browser/edge caches when the SLD
     // rendering engine itself changes (labels, geometry, themes).
     const url = `/api/diagrams/sld?spec=${encodeURIComponent(rawCode)}&v=4`;
@@ -142,13 +152,16 @@ function renderSldFence(rawCode: string): string | null {
 
 const DOCGEN_FORMATS = new Set(["pdf", "docx", "md"]);
 
+/** S3358: badge lookup table (replaces the nested ternary chain). */
+const DOCGEN_BADGE: Record<string, string> = { pdf: "PDF", docx: "DOCX", md: "MD" };
+
 /** UTF-8-safe base64 (btoa is latin-1 only; chunked to avoid stack overflow). */
 function utf8ToBase64(text: string): string {
   const bytes = new TextEncoder().encode(text);
   let bin = "";
   const CHUNK = 0x8000;
   for (let i = 0; i < bytes.length; i += CHUNK) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+    bin += String.fromCodePoint(...bytes.subarray(i, i + CHUNK));
   }
   return btoa(bin);
 }
@@ -160,18 +173,37 @@ function utf8ToBase64(text: string): string {
  * server re-validates everything — here we only guarantee the card renders
  * for specs that look right, and a malformed fence degrades to a code block.
  */
+type DocgenSpec = { format?: unknown; filename?: unknown; title?: unknown; sections?: unknown };
+
+/** S3358 helper: normalize the requested format against the allow-list. */
+function docgenFormat(spec: DocgenSpec): string {
+  return typeof spec.format === "string" && DOCGEN_FORMATS.has(spec.format) ? spec.format : "pdf";
+}
+
+/** S8786/S3358 helper: sanitize the filename into a safe download slug. */
+function docgenFilename(spec: DocgenSpec): string {
+  if (typeof spec.filename !== "string" || !spec.filename.trim()) return "elbaz-document";
+  const slug = spec.filename
+    .trim()
+    .replace(/[^A-Za-z0-9-_]+/g, "-")
+    .replace(/^-+/, "")
+    .replace(/-+$/, "")
+    .toLowerCase();
+  return slug || "elbaz-document";
+}
+
 function renderDocgenFence(rawCode: string): string | null {
   try {
-    const spec = JSON.parse(rawCode) as { format?: unknown; filename?: unknown; title?: unknown; sections?: unknown } | null;
+    const spec = JSON.parse(rawCode) as DocgenSpec | null;
     if (!spec || typeof spec !== "object") return null;
-    const format = typeof spec.format === "string" && DOCGEN_FORMATS.has(spec.format) ? spec.format : "pdf";
+    const format = docgenFormat(spec);
     const title = typeof spec.title === "string" && spec.title.trim() ? spec.title.trim().slice(0, 160) : "";
-    const filename = typeof spec.filename === "string" && spec.filename.trim() ? spec.filename.trim().replace(/[^A-Za-z0-9-_]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() : "elbaz-document";
+    const filename = docgenFilename(spec);
     const sections = Array.isArray(spec.sections) ? spec.sections : [];
     if (!title || sections.length === 0 || sections.length > 30) return null;
     const fileLabel = `${filename}.${format}`;
 
-    const badge = format === "pdf" ? "PDF" : format === "docx" ? "DOCX" : "MD";
+    const badge = DOCGEN_BADGE[format] ?? "PDF";
     const isAr = ARABIC_RE.test(title);
     const label = isAr ? "تحميل الملف" : "Download file";
     const meta = isAr ? "مُولَّد داخل المنصة — يُبنى من مواصفات متحقق منها" : "Generated in-platform from a verified spec";
@@ -221,21 +253,51 @@ function hasValidSldFence(text: string): boolean {
 // Arabic: affirmative promises/offers around drawing. Deliberately does NOT
 // match the bare imperative "ارسم" (that is the USER's ask, quoted back) nor
 // teaching phrases like "لرسم المخطط في ETAP" — only first-person commitments.
-const DIAGRAM_PROMISE_AR_RE =
-  /(س[أا]رسم|ه[أا]رسم|سوف\s+أرسم|دعني\s+أرسم|دعيني\s+أرسم|أن\s+أرسم|أرسم\s+(?:لك|لكم|ه|ها|هو|هم)|أرسم(?:ه|ها|هم)\s+لك|سأقوم\s+برسم|سوف\s+أقوم\s+برسم|أقوم\s+برسم\s+(?:المخطط|مخطط|الرسمة|رسمة)|جاري\s+رسم|سأجهز\s+(?:لك\s+)?(?:المخطط|مخطط|الرسمة|رسمة)|هجهز\s+(?:لك\s+)?(?:المخطط|مخطط|الرسمة|رسمة)|هعمل\s+(?:لك\s+)?(?:المخطط|مخطط|الرسمة|رسمة)|سأرسل\s+(?:لك\s+)?(?:المخطط|مخطط|الرسمة|رسمة)|سأرفق\s+(?:المخطط|مخطط|الرسمة|رسمة))/;
+const DIAGRAM_PROMISE_AR_RE: RegExp[] = [
+  /س[أا]رسم/,
+  /ه[أا]رسم/,
+  /سوف\s+أرسم/,
+  /دعني\s+أرسم/,
+  /دعيني\s+أرسم/,
+  /أن\s+أرسم/,
+  /أرسم\s+(?:لك|لكم|ه|ها|هو|هم)/,
+  /أرسم(?:ه|ها|هم)\s+لك/,
+  /سأقوم\s+برسم/,
+  /سوف\s+أقوم\s+برسم/,
+  /أقوم\s+برسم\s+(?:المخطط|مخطط|الرسمة|رسمة)/,
+  /جاري\s+رسم/,
+  /سأجهز\s+(?:لك\s+)?(?:المخطط|مخطط|الرسمة|رسمة)/,
+  /هجهز\s+(?:لك\s+)?(?:المخطط|مخطط|الرسمة|رسمة)/,
+  /هعمل\s+(?:لك\s+)?(?:المخطط|مخطط|الرسمة|رسمة)/,
+  /سأرسل\s+(?:لك\s+)?(?:المخطط|مخطط|الرسمة|رسمة)/,
+  /سأرفق\s+(?:المخطط|مخطط|الرسمة|رسمة)/,
+];
 // Arabic: "delivery" wording with no board behind it ("إليك المخطط:" over a
 // broken fence, or a past-tense delivery claim "جهزت لك المخطط" that never
 // shipped one — both observed live).
-const DIAGRAM_DELIVERY_AR_RE =
-  /(إليك\s+(?:المخطط|مخطط|الرسمة|رسمة)|هذا\s+هو\s+(?:المخطط|الرسمة)|دي\s+(?:الرسمة|المخطط)|المخطط\s+(?:تحت|اللي\s+فوق|التالي|الآتي)|(?:حضرت|جهزت|عملت|رسمت|أرفقت)\s+(?:لكم\s+|لك\s+)?(?:المخطط|مخطط|الرسمة|رسمة))/;
+const DIAGRAM_DELIVERY_AR_RE: RegExp[] = [
+  /إليك\s+(?:المخطط|مخطط|الرسمة|رسمة)/,
+  /هذا\s+هو\s+(?:المخطط|الرسمة)/,
+  /دي\s+(?:الرسمة|المخطط)/,
+  /المخطط\s+(?:تحت|اللي\s+فوق|التالي|الآتي)/,
+  /(?:حضرت|جهزت|عملت|رسمت|أرفقت)\s+(?:لكم\s+|لك\s+)?(?:المخطط|مخطط|الرسمة|رسمة)/,
+];
 // English: first-person draw commitments ("I'll draw the diagram", "let me
 // sketch the SLD"). The ≤3-word gap skips teaching phrasing like
 // "I'll show you how to draw…" while still catching "I'll happily draw…".
-const DIAGRAM_PROMISE_EN_RE =
-  /\b(?:i'?ll|i will|i can|i'?m|i am|let me|allow me to|i'?m going to|i am going to)\s+(?:\w+\s+){0,3}?(?:draw|sketch|create|generate|make|build|prepare|drawing)\b[^\n]{0,60}?\b(?:diagram|sld|single[- ]line|one[- ]line|schematic|drawing)\b/i;
+// S5843: split into lead + action; the action must sit IMMEDIATELY after the
+// lead (anchored at the slice start), which reproduces the single-regex
+// semantics (same lead, same <=3-word gap, same 60-char window, same target).
+const DIAGRAM_PROMISE_EN_LEAD_RE =
+  /\b(?:i'?ll|i will|i can|i'?m|i am|let me|allow me to|i'?m going to|i am going to)\b/gi;
+const DIAGRAM_PROMISE_EN_ACTION_RE =
+  /^\s+(?:\w+\s+){0,3}?(?:draw|sketch|create|generate|make|build|prepare|drawing)\b[^\n]{0,60}?\b(?:diagram|sld|single[- ]line|one[- ]line|schematic|drawing)\b/i;
 // English: "here's the diagram" / "the following diagram" with no board behind it.
-const DIAGRAM_DELIVERY_EN_RE =
-  /\bhere(?:'s| is)(?:\s+the|\s+your)?\s+(?:diagram|sld|schematic)|\bdiagram\s+(?:below|here)\b|\bthe\s+following\s+(?:diagram|sld|schematic)\b/i;
+const DIAGRAM_DELIVERY_EN_RES: RegExp[] = [
+  /\bhere(?:'s| is)(?:\s+the|\s+your)?\s+(?:diagram|sld|schematic)/i,
+  /\bdiagram\s+(?:below|here)\b/i,
+  /\bthe\s+following\s+(?:diagram|sld|schematic)\b/i,
+];
 
 /**
  * True when this assistant message promised/announced a diagram but the
@@ -244,12 +306,13 @@ const DIAGRAM_DELIVERY_EN_RE =
 export function detectUnfulfilledDiagramPromise(text: string): boolean {
   if (!text || text.length > 20_000) return false;
   if (hasValidSldFence(text)) return false;
-  return (
-    DIAGRAM_PROMISE_AR_RE.test(text) ||
-    DIAGRAM_PROMISE_EN_RE.test(text) ||
-    DIAGRAM_DELIVERY_AR_RE.test(text) ||
-    DIAGRAM_DELIVERY_EN_RE.test(text)
-  );
+  const promisedAr = DIAGRAM_PROMISE_AR_RE.some((re) => re.test(text));
+  // matchAll (not .test) with /g: avoids lastIndex state and gives us each
+  // lead position to test the anchored action window against its own slice.
+  const promisedEn = [...text.matchAll(DIAGRAM_PROMISE_EN_LEAD_RE)].some((m) => DIAGRAM_PROMISE_EN_ACTION_RE.test(text.slice((m.index ?? 0) + m[0].length)));
+  const deliveredAr = DIAGRAM_DELIVERY_AR_RE.some((re) => re.test(text));
+  const deliveredEn = DIAGRAM_DELIVERY_EN_RES.some((re) => re.test(text));
+  return promisedAr || promisedEn || deliveredAr || deliveredEn;
 }
 
 /**
@@ -258,6 +321,19 @@ export function detectUnfulfilledDiagramPromise(text: string): boolean {
  * are escaped verbatim. While streaming, a momentarily unclosed fence is
  * closed so partial code renders as a block instead of leaking backticks.
  */
+/** S3776 helper: render one fenced block, or null to fall back to the code block. */
+function renderFenced(lang: string, raw: string): string | null {
+  if (lang === "sld") {
+    const img = renderSldFence(raw);
+    if (img) return img;
+  }
+  if (lang === "docgen") {
+    const card = renderDocgenFence(raw);
+    if (card) return card;
+  }
+  return null;
+}
+
 export function renderMarkdown(text: string): string {
   let src = text;
   const fenceCount = (src.match(/```/g) || []).length;
@@ -276,19 +352,10 @@ export function renderMarkdown(text: string): string {
     if (segments[i + 2] !== undefined) {
       const lang = segments[i + 1];
       const raw = segments[i + 2].trim();
-      if (lang === "sld") {
-        const img = renderSldFence(raw);
-        if (img) {
-          html += img;
-          continue;
-        }
-      }
-      if (lang === "docgen") {
-        const card = renderDocgenFence(raw);
-        if (card) {
-          html += card;
-          continue;
-        }
+      const fenced = renderFenced(lang, raw);
+      if (fenced) {
+        html += fenced;
+        continue;
       }
       const code = escapeHtml(raw);
       html += `<pre dir="ltr" class="bg-black/40 border border-[#1e2d3d] rounded-lg p-2.5 my-1.5 overflow-x-auto text-[12px] leading-5 text-[#b4c6e0]" style="text-align:left"><code>${code}</code></pre>`;

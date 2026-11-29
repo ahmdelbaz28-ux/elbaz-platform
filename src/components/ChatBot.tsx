@@ -128,6 +128,25 @@ function brainToggleTitle(thinking: boolean, lang: string): string {
     : "Instant mode — click to enable Thinking";
 }
 
+// Glow tone + tooltip for the header BYOK toggle (SonarCloud S3358 — module-level
+// helpers keep nested ternaries out of the component body).
+function byokToggleClass(active: boolean, panelOpen: boolean): string {
+  if (active && !panelOpen) {
+    return "text-cyan-300 drop-shadow-[0_0_7px_rgba(6,182,212,0.75)]";
+  }
+  if (panelOpen) {
+    return "text-cyan-300 bg-cyan-400/10";
+  }
+  return "text-slate-500 hover:text-cyan-300";
+}
+
+function byokToggleTitle(active: boolean, lang: string): string {
+  if (active) {
+    return lang === "ar" ? "النموذج الخاص بك مفعّل — اضغط للإعدادات" : "Your own model is active — click for settings";
+  }
+  return lang === "ar" ? "استخدم نموذجك الخاص ومفتاح API" : "Use your own model and API key";
+}
+
 // ✅ react-best-practices client-* (localStorage versioning): persisted arrays
 // previously had no schema marker — the next shape evolution could not be
 // detected. Write a { v, items } envelope; the reader stays tolerant of BOTH
@@ -161,7 +180,9 @@ function loadMessagesFromStorage(key: string): Message[] | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     // Accept both the versioned envelope and the legacy bare array.
-    const items = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.items) ? parsed.items : null;
+    const legacyItems = Array.isArray(parsed) ? parsed : null;
+    const envelopeItems = legacyItems === null && Array.isArray(parsed?.items) ? parsed.items : null;
+    const items = legacyItems ?? envelopeItems;
     if (!items || items.length === 0) return null;
     return items.map((m: any) => ({ // eslint-disable-line @typescript-eslint/no-explicit-any
         id: m.id || crypto.randomUUID(),
@@ -436,9 +457,12 @@ function AttachmentArea({ attachment, compressing, lang, onRemove }: Readonly<{
     );
   }
   if (!attachment) return null; // narrows the type for the preview below
-  const displayName = attachment.source === "screen_capture"
-    ? (lang === "ar" ? "لقطة مباشرة من شاشتك" : "Live screen capture")
-    : (attachment.name || (lang === "ar" ? "صورة" : "Image"));
+  let displayName: string;
+  if (attachment.source === "screen_capture") {
+    displayName = lang === "ar" ? "لقطة مباشرة من شاشتك" : "Live screen capture";
+  } else {
+    displayName = attachment.name || (lang === "ar" ? "صورة" : "Image");
+  }
   return (
     <div className="mb-2 flex items-center gap-2 rounded-xl border border-[#1e2d3d] bg-[#111827] p-2">
       <img
@@ -465,6 +489,54 @@ function AttachmentArea({ attachment, compressing, lang, onRemove }: Readonly<{
   );
 }
 
+// Localized strings / icon for the composer (SonarCloud S3358 — module-level
+// helpers keep nested ternaries out of the component body).
+function composerPlaceholder(screenActive: boolean, lang: string): string {
+  if (screenActive) {
+    return lang === "ar" ? "اسأل عن أي شيء يظهر على شاشتك..." : "Ask about anything on your screen...";
+  }
+  return lang === "ar" ? "اسأل سؤالك الهندسي..." : "Ask your engineering question...";
+}
+
+function screenShareToggleTitle(active: boolean, lang: string): string {
+  if (active) {
+    return lang === "ar" ? "إيقاف مشاركة الشاشة" : "Stop screen sharing";
+  }
+  return lang === "ar"
+    ? "مشاركة شاشتك — البوت يقرأ برنامجك ويوجهك"
+    : "Share your screen — the bot reads your program and guides you";
+}
+
+function screenShareToggleAriaLabel(active: boolean, lang: string): string {
+  if (active) {
+    return lang === "ar" ? "إيقاف مشاركة الشاشة" : "Stop screen sharing";
+  }
+  return lang === "ar" ? "مشاركة شاشتك" : "Share your screen";
+}
+
+function screenShareToggleIcon(screenStarting: boolean, screenActive: boolean): React.ReactNode {
+  if (screenStarting) return <Loader2 className="h-4 w-4 animate-spin" />;
+  if (screenActive) return <MonitorX className="h-4 w-4" />;
+  return <MonitorUp className="h-4 w-4" />;
+}
+
+/** Localized failure toast for a failed screen-share start (SonarCloud S3358/S3776). */
+function screenShareFailureToast(reason: string | undefined, lang: string): string {
+  if (reason === "denied") {
+    return lang === "ar"
+      ? "تم رفض إذن مشاركة الشاشة — اسمح بالمشاركة من شريط المتصفح وحاول مجدداً"
+      : "Screen share permission was denied — allow it from the browser bar and try again";
+  }
+  if (reason === "unsupported") {
+    return lang === "ar"
+      ? "مشاركة الشاشة غير مدعومة في هذا المتصفح — استخدم كروم أو إيدج على الكمبيوتر"
+      : "Screen sharing isn't supported in this browser — use Chrome or Edge on desktop";
+  }
+  return lang === "ar"
+    ? "تعذر بدء مشاركة الشاشة — حاول مجدداً"
+    : "Couldn't start screen sharing — please try again";
+}
+
 /** Attach + screen-share buttons, textarea, send button (extracted for clarity). */
 function ComposerRow({ value, onValueChange, onKeyDown, taRef, fileInputRef, onPickFile, onFilePicked, canSend, isLoading, compressing, doSend, onStop, lang, screenSupported, screenActive, screenStarting, onToggleScreenShare }: Readonly<{
   value: string;
@@ -485,9 +557,8 @@ function ComposerRow({ value, onValueChange, onKeyDown, taRef, fileInputRef, onP
   screenStarting: boolean;
   onToggleScreenShare: () => void;
 }>) {
-  const placeholder = screenActive
-    ? (lang === "ar" ? "اسأل عن أي شيء يظهر على شاشتك..." : "Ask about anything on your screen...")
-    : (lang === "ar" ? "اسأل سؤالك الهندسي..." : "Ask your engineering question...");
+  const placeholder = composerPlaceholder(screenActive, lang);
+  const shareIcon = screenShareToggleIcon(screenStarting, screenActive);
   return (
     <div className="flex items-end gap-2">
       {/* Attach image (vision) button */}
@@ -517,14 +588,10 @@ function ComposerRow({ value, onValueChange, onKeyDown, taRef, fileInputRef, onP
           className={screenActive
             ? "flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl border border-red-500/40 bg-red-500/10 text-red-300 transition-all hover:border-red-400/60 hover:text-red-300 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
             : "flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl border border-[#1e2d3d] bg-[#111827] text-slate-400 transition-all hover:border-cyan-500/40 hover:text-cyan-300 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"}
-        title={screenActive
-          ? (lang === "ar" ? "إيقاف مشاركة الشاشة" : "Stop screen sharing")
-          : (lang === "ar" ? "مشاركة شاشتك — البوت يقرأ برنامجك ويوجهك" : "Share your screen — the bot reads your program and guides you")}
-        aria-label={screenActive
-          ? (lang === "ar" ? "إيقاف مشاركة الشاشة" : "Stop screen sharing")
-          : (lang === "ar" ? "مشاركة شاشتك" : "Share your screen")}
+        title={screenShareToggleTitle(screenActive, lang)}
+        aria-label={screenShareToggleAriaLabel(screenActive, lang)}
       >
-        {screenStarting ? <Loader2 className="h-4 w-4 animate-spin" /> : screenActive ? <MonitorX className="h-4 w-4" /> : <MonitorUp className="h-4 w-4" />}
+        {shareIcon}
       </button>
       )}
       <div className="relative flex-1">
@@ -633,17 +700,7 @@ const ChatInputArea = memo(forwardRef<ChatInputHandle, ChatInputAreaProps>(funct
       );
       return;
     }
-    const msg = res.reason === "denied"
-      ? (lang === "ar"
-        ? "تم رفض إذن مشاركة الشاشة — اسمح بالمشاركة من شريط المتصفح وحاول مجدداً"
-        : "Screen share permission was denied — allow it from the browser bar and try again")
-      : res.reason === "unsupported"
-        ? (lang === "ar"
-          ? "مشاركة الشاشة غير مدعومة في هذا المتصفح — استخدم كروم أو إيدج على الكمبيوتر"
-          : "Screen sharing isn't supported in this browser — use Chrome or Edge on desktop")
-        : (lang === "ar"
-          ? "تعذر بدء مشاركة الشاشة — حاول مجدداً"
-          : "Couldn't start screen sharing — please try again");
+    const msg = screenShareFailureToast(res.reason, lang);
     toast(msg, { duration: 3200 });
   }, [screenStarting, screenActive, lang]);
 
@@ -666,7 +723,7 @@ const ChatInputArea = memo(forwardRef<ChatInputHandle, ChatInputAreaProps>(funct
     );
   }, [isLoading, capturing, lang, onSend]);
 
-  const doSend = useCallback(async () => {
+  const doSend = useCallback(() => {
     if (isLoading || compressing || capturing) return;
     if (!value.trim() && !attachment) return;
     // LIVE SCREEN: while sharing is active every send carries the CURRENT
@@ -698,7 +755,7 @@ const ChatInputArea = memo(forwardRef<ChatInputHandle, ChatInputAreaProps>(funct
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      void doSend();
+      doSend();
     }
   };
 
@@ -758,7 +815,7 @@ const ChatInputArea = memo(forwardRef<ChatInputHandle, ChatInputAreaProps>(funct
         canSend={canSend}
         isLoading={isLoading}
         compressing={compressing}
-        doSend={() => { void doSend(); }}
+        doSend={() => { doSend(); }}
         onStop={onStop}
         lang={lang}
         screenSupported={screenSupported}
@@ -778,6 +835,105 @@ const ChatInputArea = memo(forwardRef<ChatInputHandle, ChatInputAreaProps>(funct
 // ─── Message bubble (memoized) ───────────────────────────────────────────────
 // Extracted + memoized so streaming chunks / keystrokes never re-run the
 // markdown parser for old messages — only a NEW message re-renders its bubble.
+
+/** Attach one-shot error fallbacks to broken SLD diagram images inside a
+ *  rendered bubble (SonarCloud S3776 — the per-image scan lives here instead
+ *  of inside the component's effect). Returns the cleanup list. */
+function attachDiagramFallbacks(span: HTMLElement, lang: string): Array<() => void> {
+  const imgs = Array.from(span.querySelectorAll("img[src*='/api/diagrams/sld']"));
+  const offs: Array<() => void> = [];
+  const fail = (img: HTMLImageElement) => {
+    const note = document.createElement("div");
+    note.className = "my-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[12px] leading-5 text-amber-300";
+    note.textContent = lang === "ar"
+      ? "تعذر تحميل الرسمة — أعد إرسال رسالتك وستُرسم من جديد."
+      : "The diagram failed to load — resend your message and it will be redrawn.";
+    img.replaceWith(note);
+  };
+  for (const img of imgs) {
+    if (!(img instanceof HTMLImageElement)) continue;
+    if (img.complete && img.naturalWidth > 0) continue; // healthy diagram
+    if (img.complete && img.naturalWidth === 0) { fail(img); continue; } // already failed
+    const onError = () => fail(img);
+    img.addEventListener("error", onError, { once: true });
+    offs.push(() => img.removeEventListener("error", onError));
+  }
+  return offs;
+}
+
+/** Avatar chip for one message bubble (SonarCloud S3358/S3776 — extracted):
+ *  user messages wear the real profile photo when available, the bot wears
+ *  the site logo. */
+function BubbleAvatar({ role, userAvatar }: Readonly<{
+  role: Message["role"];
+  userAvatar?: string | null;
+}>) {
+  if (role !== "user") {
+    return (
+      <img
+        src="/logo-circle.png?v=2"
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        decoding="async"
+        className="mt-0.5 h-7 w-7 flex-shrink-0 rounded-full object-cover border border-cyan-500/30"
+      />
+    );
+  }
+  return userAvatar ? (
+    <img
+      src={userAvatar}
+      alt=""
+      aria-hidden="true"
+      draggable={false}
+      decoding="async"
+      className="mt-0.5 h-7 w-7 flex-shrink-0 rounded-full object-cover border border-blue-500/40"
+    />
+  ) : (
+    <div className="mt-0.5 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-blue-600/20 border border-blue-500/30">
+      <User className="h-3.5 w-3.5 text-blue-400" />
+    </div>
+  );
+}
+
+/** 👍/👎 feedback buttons for assistant replies (SonarCloud S3776 — extracted).
+ *  One-shot vote per message; rendered only for real assistant replies. */
+function FeedbackControls({ msg, lang, onFeedback }: Readonly<{
+  msg: Message;
+  lang: string;
+  onFeedback: (msgId: string, rating: "up" | "down") => void;
+}>) {
+  if (msg.role !== "assistant" || msg.isError || msg.id === "welcome") return null;
+  return (
+    <fieldset className="mt-1.5 ms-1 flex items-center gap-1.5 border-0 p-0 m-0 min-w-0" aria-label={lang === "ar" ? "تقييم الرد" : "Rate reply"}>
+      <button
+        onClick={() => onFeedback(msg.id, "up")}
+        disabled={msg.feedback !== undefined}
+        aria-pressed={msg.feedback === "up"}
+        className={msg.feedback === "up"
+          ? "rounded-md p-1 text-emerald-400 bg-emerald-400/10"
+          : "rounded-md p-1 text-slate-500 transition-colors hover:text-emerald-400 hover:bg-white/5 disabled:hover:bg-transparent"}
+        title={lang === "ar" ? "رد مفيد" : "Helpful reply"}
+      >
+        <ThumbsUp className="h-3 w-3" />
+      </button>
+      <button
+        onClick={() => onFeedback(msg.id, "down")}
+        disabled={msg.feedback !== undefined}
+        aria-pressed={msg.feedback === "down"}
+        className={msg.feedback === "down"
+          ? "rounded-md p-1 text-red-400 bg-red-400/10"
+          : "rounded-md p-1 text-slate-500 transition-colors hover:text-red-400 hover:bg-white/5 disabled:hover:bg-transparent"}
+        title={lang === "ar" ? "الرد مش دقيق" : "Not an accurate reply"}
+      >
+        <ThumbsDown className="h-3 w-3" />
+      </button>
+      {msg.feedback && (
+        <span className="text-[10px] text-slate-500">{lang === "ar" ? "شكراً لتقييمك" : "Thanks for the feedback"}</span>
+      )}
+    </fieldset>
+  );
+}
 
 interface MessageBubbleProps {
   msg: Message;
@@ -815,25 +971,7 @@ const MessageBubble = memo(function MessageBubble({ msg, lang, copied, onCopy, o
   useEffect(() => {
     const span = sldBodyRef.current;
     if (!span || msg.role !== "assistant" || msg.isError) return undefined;
-    const imgs = Array.from(span.querySelectorAll("img[src*='/api/diagrams/sld']"));
-    if (imgs.length === 0) return undefined;
-    const offs: Array<() => void> = [];
-    const fail = (img: HTMLImageElement) => {
-      const note = document.createElement("div");
-      note.className = "my-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[12px] leading-5 text-amber-300";
-      note.textContent = lang === "ar"
-        ? "تعذر تحميل الرسمة — أعد إرسال رسالتك وستُرسم من جديد."
-        : "The diagram failed to load — resend your message and it will be redrawn.";
-      img.replaceWith(note);
-    };
-    for (const img of imgs) {
-      if (!(img instanceof HTMLImageElement)) continue;
-      if (img.complete && img.naturalWidth > 0) continue; // healthy diagram
-      if (img.complete && img.naturalWidth === 0) { fail(img); continue; } // already failed
-      const onError = () => fail(img);
-      img.addEventListener("error", onError, { once: true });
-      offs.push(() => img.removeEventListener("error", onError));
-    }
+    const offs = attachDiagramFallbacks(span, lang);
     return () => offs.forEach((off) => { off(); });
   }, [msg.content, msg.role, msg.isError, lang]);
 
@@ -841,31 +979,7 @@ const MessageBubble = memo(function MessageBubble({ msg, lang, copied, onCopy, o
     <div className={`flex gap-2.5 ${msg.role === "user" ? "flex-row-reverse" : "flex-row"}`}>
       {/* Avatar — user wears their real profile photo (owner request 2026-11-26);
           the icon chip remains only for users without one. Bot wears the site logo. */}
-      {msg.role === "user" ? (
-        userAvatar ? (
-          <img
-            src={userAvatar}
-            alt=""
-            aria-hidden="true"
-            draggable={false}
-            decoding="async"
-            className="mt-0.5 h-7 w-7 flex-shrink-0 rounded-full object-cover border border-blue-500/40"
-          />
-        ) : (
-          <div className="mt-0.5 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-blue-600/20 border border-blue-500/30">
-            <User className="h-3.5 w-3.5 text-blue-400" />
-          </div>
-        )
-      ) : (
-        <img
-          src="/logo-circle.png?v=2"
-          alt=""
-          aria-hidden="true"
-          draggable={false}
-          decoding="async"
-          className="mt-0.5 h-7 w-7 flex-shrink-0 rounded-full object-cover border border-cyan-500/30"
-        />
-      )}
+      <BubbleAvatar role={msg.role} userAvatar={userAvatar} />
 
       {/* Message Bubble */}
       <div className="flex min-w-0 max-w-[85%] flex-col">
@@ -914,35 +1028,7 @@ const MessageBubble = memo(function MessageBubble({ msg, lang, copied, onCopy, o
         {/* (No model label by design — engine identity is private.) */}
 
         {/* 👍/👎 feedback (assistant replies) — fuels the prompt evolution loop */}
-        {msg.role === "assistant" && !msg.isError && msg.id !== "welcome" && (
-          <fieldset className="mt-1.5 ms-1 flex items-center gap-1.5 border-0 p-0 m-0 min-w-0" aria-label={lang === "ar" ? "تقييم الرد" : "Rate reply"}>
-            <button
-              onClick={() => onFeedback(msg.id, "up")}
-              disabled={msg.feedback !== undefined}
-              aria-pressed={msg.feedback === "up"}
-              className={msg.feedback === "up"
-                ? "rounded-md p-1 text-emerald-400 bg-emerald-400/10"
-                : "rounded-md p-1 text-slate-500 transition-colors hover:text-emerald-400 hover:bg-white/5 disabled:hover:bg-transparent"}
-              title={lang === "ar" ? "رد مفيد" : "Helpful reply"}
-            >
-              <ThumbsUp className="h-3 w-3" />
-            </button>
-            <button
-              onClick={() => onFeedback(msg.id, "down")}
-              disabled={msg.feedback !== undefined}
-              aria-pressed={msg.feedback === "down"}
-              className={msg.feedback === "down"
-                ? "rounded-md p-1 text-red-400 bg-red-400/10"
-                : "rounded-md p-1 text-slate-500 transition-colors hover:text-red-400 hover:bg-white/5 disabled:hover:bg-transparent"}
-              title={lang === "ar" ? "الرد مش دقيق" : "Not an accurate reply"}
-            >
-              <ThumbsDown className="h-3 w-3" />
-            </button>
-            {msg.feedback && (
-              <span className="text-[10px] text-slate-500">{lang === "ar" ? "شكراً لتقييمك" : "Thanks for the feedback"}</span>
-            )}
-          </fieldset>
-        )}
+        <FeedbackControls msg={msg} lang={lang} onFeedback={onFeedback} />
 
         {/* 📐 Draw-now chip — the reply promised a diagram but delivered none
             (token-cap cut / broken spec fence / bare offer). One tap sends the
@@ -1054,7 +1140,9 @@ export default function ChatBot() { // NOSONAR — chatbot component with SSE st
   useLayoutEffect(() => {
     locationRef.current = location.pathname;
     pushTrail(location.pathname);
-    authRef.current = user?.role === "admin" ? "admin" : isAuthenticated ? "user" : "guest";
+    if (user?.role === "admin") authRef.current = "admin";
+    else if (isAuthenticated) authRef.current = "user";
+    else authRef.current = "guest";
   }, [location.pathname, user?.role, isAuthenticated]);
 
   // ─── BYOK badge state (fail-open): when the chat opens for an
@@ -1171,7 +1259,7 @@ export default function ChatBot() { // NOSONAR — chatbot component with SSE st
         try {
           const bin = atob(card.dataset.docgen ?? "");
           const bytes = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.codePointAt(i) ?? 0;
           const payload = JSON.parse(new TextDecoder().decode(bytes)) as { spec: unknown; format: string };
           const res = await fetch(`${API_BASE}/api/docs/gen`, {
             method: "POST",
@@ -1183,7 +1271,9 @@ export default function ChatBot() { // NOSONAR — chatbot component with SSE st
           const disposition = res.headers.get("Content-Disposition") ?? "";
           const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
           const asciiMatch = /filename="([^"]+)"/i.exec(disposition);
-          const filename = utf8Match ? decodeURIComponent(utf8Match[1]) : asciiMatch ? asciiMatch[1] : "elbaz-document";
+          let filename = "elbaz-document";
+          if (utf8Match) filename = decodeURIComponent(utf8Match[1]);
+          else if (asciiMatch) filename = asciiMatch[1];
           const url = URL.createObjectURL(blob);
           const a = document.createElement("a");
           a.href = url;
@@ -1508,12 +1598,12 @@ export default function ChatBot() { // NOSONAR — chatbot component with SSE st
     const msgs = messagesRef.current;
     const idx = msgs.findIndex((m) => m.id === msgId);
     const target = idx >= 0 ? msgs[idx] : undefined;
-    if (!target || target.role !== "assistant" || target.feedback === rating) return;
+    if (target?.role !== "assistant" || target.feedback === rating) return;
 
     let question = "";
     for (let i = idx - 1; i >= 0; i--) {
       const m = msgs[i];
-      if (m && m.role === "user") { question = m.content; break; }
+      if (m?.role === "user") { question = m.content; break; }
     }
 
     setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, feedback: rating } : m)));
@@ -1958,7 +2048,7 @@ export default function ChatBot() { // NOSONAR — chatbot component with SSE st
   const drawNowMsgId = (() => {
     if (isLoading || messages.length === 0) return "";
     const last = messages[messages.length - 1];
-    if (!last || last.role !== "assistant" || last.isError || last.id === "welcome") return "";
+    if (last?.role !== "assistant" || last.isError || last.id === "welcome") return "";
     return detectUnfulfilledDiagramPromise(last.content) ? last.id : "";
   })();
 
@@ -2314,15 +2404,9 @@ export default function ChatBot() { // NOSONAR — chatbot component with SSE st
                         aria-pressed={byokPanelOpen}
                         className={
                           "flex h-8 w-8 items-center justify-center rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed " +
-                          (byokActive && !byokPanelOpen
-                            ? "text-cyan-300 drop-shadow-[0_0_7px_rgba(6,182,212,0.75)]"
-                            : byokPanelOpen
-                              ? "text-cyan-300 bg-cyan-400/10"
-                              : "text-slate-500 hover:text-cyan-300")
+                          byokToggleClass(byokActive, byokPanelOpen)
                         }
-                        title={byokActive
-                          ? (lang === "ar" ? "النموذج الخاص بك مفعّل — اضغط للإعدادات" : "Your own model is active — click for settings")
-                          : (lang === "ar" ? "استخدم نموذجك الخاص ومفتاح API" : "Use your own model and API key")}
+                        title={byokToggleTitle(byokActive, lang)}
                       >
                         <KeyRound className="h-4 w-4" />
                       </button>

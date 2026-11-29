@@ -18,7 +18,7 @@ import { type ChatbotErrorCode, chatbotError, logSafeError, scrubCredentials } f
 import { courseIntentFromMessages } from "./lib/chatbot-intent.js";
 // ✅ Extracted (2026-11): input normalization lives in api/lib/chatbot-normalize.js —
 // pure + unit-testable without the router's import graph (no Hono, no DB).
-import { ARABIC_CHAR_RE, MAX_MESSAGE_CHARS, MAX_TOTAL_CHARS, normalizeChatInput } from "./lib/chatbot-normalize.js";
+import { type NormalizeFailure, ARABIC_CHAR_RE, MAX_MESSAGE_CHARS, MAX_TOTAL_CHARS, normalizeChatInput } from "./lib/chatbot-normalize.js";
 import { containsPromptLeak, promptLeakRefusal } from "./lib/chatbot-prompts.js";
 import { enforceRefsCitations } from "./lib/chatbot-refs.js";
 // ✅ v1.1.2: deterministic citation compliance — the stream terminator seam
@@ -28,7 +28,7 @@ import { parseScreenContext } from "./lib/chatbot-screen.js";
 import { extractRoutingSignal } from "./lib/chatbot-skillnet.js";
 import { getClientIpFromHono as getChatbotIp } from "./lib/client-ip";
 import { getCourseCatalogLiteText, getCourseCatalogText } from "./lib/course-catalog.js";
-import { finalizeReply, opaqueModelKey } from "./lib/finalize-reply.js";
+import { type FinalizedReply, finalizeReply, opaqueModelKey } from "./lib/finalize-reply.js";
 import {
   DAILY_IMAGE_LIMIT,
   DAILY_SCREEN_FRAME_LIMIT,
@@ -146,20 +146,26 @@ function chatbotDayUtc(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+/** Evict stale (previous-day) entries — and, if the map is still full, the
+ * oldest inserted key — before a new day-bucket is created (S3776: extracted
+ * from bumpAndCheckChatbotDaily; identical eviction order and conditions). */
+function evictChatbotDailyUsage(day: string): void {
+  if (chatbotDailyUsage.size < CHATBOT_DAILY_MAP_MAX) return;
+  for (const [k, v] of chatbotDailyUsage) {
+    if (v.day !== day) chatbotDailyUsage.delete(k);
+  }
+  // Absolute fallback: evict the oldest inserted key (Map order = insertion).
+  if (chatbotDailyUsage.size >= CHATBOT_DAILY_MAP_MAX) {
+    const oldest = chatbotDailyUsage.keys().next().value;
+    if (oldest !== undefined) chatbotDailyUsage.delete(oldest);
+  }
+}
+
 function bumpAndCheckChatbotDaily(key: string, limit: number): boolean {
   const day = chatbotDayUtc();
   const entry = chatbotDailyUsage.get(key);
-  if (!entry || entry.day !== day) {
-    if (chatbotDailyUsage.size >= CHATBOT_DAILY_MAP_MAX) {
-      for (const [k, v] of chatbotDailyUsage) {
-        if (v.day !== day) chatbotDailyUsage.delete(k);
-      }
-      // Absolute fallback: evict the oldest inserted key (Map order = insertion).
-      if (chatbotDailyUsage.size >= CHATBOT_DAILY_MAP_MAX) {
-        const oldest = chatbotDailyUsage.keys().next().value;
-        if (oldest !== undefined) chatbotDailyUsage.delete(oldest);
-      }
-    }
+  if (entry?.day !== day) {
+    evictChatbotDailyUsage(day);
     chatbotDailyUsage.set(key, { day, count: 1 });
     return true;
   }
@@ -203,9 +209,9 @@ function resolveChatLanguage(
 ): string | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
-    if (!m || m.role !== "user") continue;
+    if (m?.role !== "user") continue;
     const text = messageText(m);
-    if (!text || !text.trim()) continue;
+    if (!text.trim()) continue;
     return ARABIC_CHAR_RE.test(text) ? "ar" : "en";
   }
   return requested;
@@ -269,6 +275,48 @@ type ChatPreflight =
       historySummary: string | null;
     };
 
+/** Bilingual failure envelope for a rejected normalizeChatInput payload (S3776:
+ * extracted from chatRequestPreflight — identical lang/message selection). */
+function normalizeFailureResponse(c: Context, body: ChatPreflightBody, f: NormalizeFailure): Response {
+  const isAr = resolveChatLanguage(body.language, []) === "ar";
+  return errorResponse(c, f.code, { lang: isAr ? "ar" : "en", chatId: body.chatId, message: isAr ? f.ar : f.en });
+}
+
+/** Bilingual TOO_LARGE envelope — the conversation itself is over the cap. */
+function tooLargeResponse(c: Context, body: ChatPreflightBody, messages: ChatApiMessage[]): Response {
+  const tooLongAr = resolveChatLanguage(body.language, messages) === "ar";
+  return errorResponse(c, "TOO_LARGE", {
+    chatId: body.chatId,
+    lang: tooLongAr ? "ar" : "en",
+    message: tooLongAr
+      ? "المحادثة أصبحت طويلة جداً — ابدأ محادثة جديدة من فضلك."
+      : "Conversation too long. Please start a new chat.",
+  });
+}
+
+/** Resolved chat language collapsed to the two-letter lane ("ar"/"en"). */
+function chatLangOrEn(requested: string | undefined, messages: ChatApiMessage[]): "ar" | "en" {
+  return resolveChatLanguage(requested, messages) === "ar" ? "ar" : "en";
+}
+
+/** Atomic vision-quota reservation (S3776: extracted from chatRequestPreflight);
+ * a denial becomes the bilingual quota error, success carries the reservation. */
+async function reserveVisionQuota(
+  c: Context,
+  body: ChatPreflightBody,
+  messages: ChatApiMessage[],
+  quotaLane: ReturnType<typeof visionQuotaLane>,
+  imageCount: number,
+): Promise<{ error: Response } | { reserved: boolean }> {
+  const reservation = await tryConsumeImageQuota(quotaLane.key, imageCount, quotaLane.limit);
+  if (!reservation.admitted) {
+    const msg = quotaLane.screen ? screenQuotaExceededResponse(reservation.used) : imageQuotaExceededResponse(reservation.used);
+    const lang = resolveChatLanguage(body.language, messages);
+    return { error: errorResponse(c, "QUOTA_EXCEEDED", { lang: lang === "en" ? "en" : "ar", chatId: body.chatId, message: lang === "ar" ? msg.ar : msg.en }) };
+  }
+  return { reserved: true };
+}
+
 async function chatRequestPreflight(c: Context): Promise<ChatPreflight> {
   const ip = getChatbotIp(c);
   const lane = chatbotLaneFor(c, ip);
@@ -287,27 +335,18 @@ async function chatRequestPreflight(c: Context): Promise<ChatPreflight> {
 
   const normalized = normalizeChatInput(body.messages);
   if (!normalized.ok) {
-    const isAr = resolveChatLanguage(body.language, []) === "ar";
-    const f = normalized.failure;
-    return { error: errorResponse(c, f.code, { lang: isAr ? "ar" : "en", chatId: body.chatId, message: isAr ? f.ar : f.en }) };
+    return { error: normalizeFailureResponse(c, body, normalized.failure) };
   }
   const { messages, vision, imageCount, totalTextChars, screenCapture } = normalized.data;
 
   if (totalTextChars > MAX_TOTAL_CHARS) {
-    const tooLongAr = resolveChatLanguage(body.language, messages) === "ar";
-    return { error: errorResponse(c, "TOO_LARGE", {
-      chatId: body.chatId,
-      lang: tooLongAr ? "ar" : "en",
-      message: tooLongAr
-        ? "المحادثة أصبحت طويلة جداً — ابدأ محادثة جديدة من فضلك."
-        : "Conversation too long. Please start a new chat.",
-    }) };
+    return { error: tooLargeResponse(c, body, messages) };
   }
 
   // ✅ SECURITY FIX (pre-launch audit run-2): daily per-IP message quota —
   // the abuse brake for anonymous direct-API callers. Authenticated
   // bot-worker traffic rides its own lane (no IP sharing).
-  const dailyLang = resolveChatLanguage(body.language, messages) === "ar" ? "ar" : "en";
+  const dailyLang = chatLangOrEn(body.language, messages);
   if (!bumpAndCheckChatbotDaily(lane.key, lane.dailyLimit)) {
     return { error: errorResponse(c, "RATE_LIMITED", { lang: dailyLang, chatId: body.chatId, message: chatbotDailyQuotaMessage(lane.dailyLimit, dailyLang) }) };
   }
@@ -345,16 +384,17 @@ async function chatRequestPreflight(c: Context): Promise<ChatPreflight> {
   // non-spoofable dimension). The per-IP message caps upstream remain the
   // outer abuse brake.
   const quotaLane = visionQuotaLane(screenCapture, `u${chatUser.id}`);
-  let visionReserved = false;
-  if (vision) {
-    const reservation = await tryConsumeImageQuota(quotaLane.key, imageCount, quotaLane.limit);
-    if (!reservation.admitted) {
-      const msg = quotaLane.screen ? screenQuotaExceededResponse(reservation.used) : imageQuotaExceededResponse(reservation.used);
-      const lang = resolveChatLanguage(body.language, messages);
-      return { error: errorResponse(c, "QUOTA_EXCEEDED", { lang: lang === "en" ? "en" : "ar", chatId: body.chatId, message: lang === "ar" ? msg.ar : msg.en }) };
-    }
-    visionReserved = true;
-  }
+  const visionAdmission = vision
+    ? await reserveVisionQuota(c, body, messages, quotaLane, imageCount)
+    : { reserved: false };
+  if ("error" in visionAdmission) return visionAdmission;
+  const visionReserved = visionAdmission.reserved;
+  // ✅ SECURITY FIX (audit run-1): every failure path below REFUNDS the
+  // reservation exactly once — the reservation is intentionally held across
+  // post-preflight awaits, so both refund sites share one guarded helper.
+  const refundIfHeld = async (): Promise<void> => {
+    if (visionReserved) await refundImageQuota(quotaLane.key, imageCount).catch(() => {});
+  };
 
   try {
     // Real course catalog (SWR-cached 10 min, fail-open to "") — lets the bot
@@ -381,9 +421,7 @@ async function chatRequestPreflight(c: Context): Promise<ChatPreflight> {
     // (the catch below only covers throws). REFUND before returning so the
     // codebase invariant "every failure path refunds exactly once" holds.
     if (chatUser && !bumpAndCheckChatbotDaily(`user:${chatUser.id}`, CHATBOT_DAILY_USER_LIMIT)) {
-      if (visionReserved) {
-        await refundImageQuota(quotaLane.key, imageCount).catch(() => {});
-      }
+      await refundIfHeld();
       return { error: errorResponse(c, "RATE_LIMITED", { lang: dailyLang, chatId: body.chatId, message: chatbotDailyQuotaMessage(CHATBOT_DAILY_USER_LIMIT, dailyLang) }) };
     }
 
@@ -405,9 +443,7 @@ async function chatRequestPreflight(c: Context): Promise<ChatPreflight> {
   } catch (err) {
     // ✅ SECURITY FIX (audit run-1): a reservation must never leak when the
     // preflight itself dies after admission — refund before the throw escapes.
-    if (visionReserved) {
-      await refundImageQuota(quotaLane.key, imageCount).catch(() => {});
-    }
+    await refundIfHeld();
     throw err;
   }
 }
@@ -431,10 +467,11 @@ function parseScreenContextBoundToSession(raw: unknown, role: string | undefined
 function lastUserRoundText(messages: ChatApiMessage[], vision: boolean): string {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
-    if (!m || m.role !== "user") continue;
+    if (m?.role !== "user") continue;
     const text = messageText(m).trim();
     if (!text && !vision) continue;
-    const note = vision ? (text ? " [صورة مرفقة]" : "[صورة مرفقة]") : "";
+    const marker = text ? " [صورة مرفقة]" : "[صورة مرفقة]";
+    const note = vision ? marker : "";
     return (text + note).slice(0, MAX_MESSAGE_CHARS);
   }
   return "";
@@ -447,6 +484,19 @@ function persistRoundSafe(userId: number, messages: ChatApiMessage[], vision: bo
   void persistChatRound(userId, { userText, assistantText, model, vision, mode }).catch(() => {
     // persistChatRound already fails open internally — belt and braces.
   });
+}
+
+/** Post-finalize diagnostics for a successful reply (leak tripwire + truncation). */
+function logFinalizeNotes(final: FinalizedReply): void {
+  if (final.leaked) logger.warn("[Chatbot] prompt-leak tripwire fired on non-stream reply — replaced with refusal");
+  if (final.truncated) logger.info("[Chatbot] truncation policy trimmed a mid-sentence cutoff");
+}
+
+/** Non-stream persistence deadline (ms) — env-overridable for tests. */
+function nonStreamPersistDeadlineMs(): number {
+  const override = Number(process.env.CHATBOT_NONSTREAM_PERSIST_MS || 0);
+  if (Number.isFinite(override) && override > 0) return override;
+  return 30_000;
 }
 
 // ── GET /api/chatbot/history — last 50 rounds + rolling summary (auth required) ──
@@ -495,10 +545,7 @@ chatbotRouter.post("/", async (c) => {
     if ("error" in pre) return pre.error;
     const { body, messages, vision, imageCount, screenCapture, quotaLane, visionReserved, dailyLang, language, courseIntent, catalog, chatUser, historySummary } = pre;
     if (visionReserved) heldReservation = { key: quotaLane.key, n: imageCount };
-    const nonStreamPersistDeadline = Date.now()
-      + (Number.isFinite(Number(process.env.CHATBOT_NONSTREAM_PERSIST_MS)) && Number(process.env.CHATBOT_NONSTREAM_PERSIST_MS) > 0
-        ? Number(process.env.CHATBOT_NONSTREAM_PERSIST_MS)
-        : 30_000);
+    const nonStreamPersistDeadline = Date.now() + nonStreamPersistDeadlineMs();
     const chatRequest = {
       messages,
       language,
@@ -534,12 +581,12 @@ chatbotRouter.post("/", async (c) => {
     // loop and answer the configuration notice immediately.
     while (!result.success && !(result as { permanent?: boolean }).permanent && Date.now() < nonStreamPersistDeadline && !c.req.raw.signal?.aborted) {
       persistRound += 1;
-      await new Promise((r) => setTimeout(r, 4_000));
+      await new Promise((r) => setTimeout(r, 4_000)); // NOSONAR: intentional sequential/throttled processing
       // Persistence escalation: the FIRST retry round already skips the
       // dynamic router and goes straight to the legacy backbone (same
       // contract as /stream) — a storming dynamic pool must not re-burn
       // the retry budget before Groq/NVIDIA are tried.
-      result = await getChatResponse({ ...chatRequest, preferLegacy: persistRound >= 1 });
+      result = await getChatResponse({ ...chatRequest, preferLegacy: persistRound >= 1 }); // NOSONAR: intentional sequential/throttled processing
     }
 
     if (result.success) {
@@ -553,8 +600,7 @@ chatbotRouter.post("/", async (c) => {
       // the stream forwarder and the Telegram brain use, so no egress can
       // serve an answer the others would have blocked or reshaped.
       const final = finalizeReply(result.reply ?? "", dailyLang);
-      if (final.leaked) logger.warn("[Chatbot] prompt-leak tripwire fired on non-stream reply — replaced with refusal");
-      if (final.truncated) logger.info("[Chatbot] truncation policy trimmed a mid-sentence cutoff");
+      logFinalizeNotes(final);
       // Persist the round for logged-in users (fails open internally).
       // ✅ AUDIT RUN-2 FIX: persist the OPAQUE model key — the raw provider
       // tag must not round-trip to the client via GET /history.
@@ -589,7 +635,6 @@ chatbotRouter.post("/", async (c) => {
     // exception path too — a reservation must never leak on a failure.
     if (heldReservation) {
       await refundImageQuota(heldReservation.key, heldReservation.n).catch(() => {});
-      heldReservation = null;
     }
     return errorResponse(c, "INTERNAL");
   }
@@ -722,6 +767,31 @@ chatbotRouter.post("/stream", async (c) => {
    * zero-content re-walk was still working for it.)
    * Returns null when the chunk produced nothing client-facing.
    */
+  /**
+   * One winner-stream text event: accumulate it, run the leak gate, and
+   * return the CLIENT-facing SSE bytes ("" when nothing may be emitted yet —
+   * text still inside the hold-back window stays unemitted). (S3776:
+   * extracted from forwardFromStream; identical gate order and state moves.)
+   */
+  const handleWinnerTextEvent = (text: string): string => {
+    if (leakDetected) return ""; // swallow everything after a leak hit
+    leakTail += text;
+    if (containsPromptLeak(leakTail)) {
+      leakDetected = true;
+      const refusal = promptLeakRefusal(language);
+      accumulatedReply = refusal;
+      leakTail = "";
+      logger.warn("[Chatbot] prompt-leak tripwire fired on stream — reply replaced with refusal (no fragment had been emitted)");
+      return `data: ${JSON.stringify({ text: refusal })}\n\n`;
+    }
+    // Emit only what has left the hold-back window.
+    const emitLen = leakTail.length - LEAK_TAIL_CHARS;
+    if (emitLen <= 0) return "";
+    const part = leakTail.slice(0, emitLen);
+    leakTail = leakTail.slice(emitLen);
+    accumulatedReply += part;
+    return `data: ${JSON.stringify({ text: part })}\n\n`;
+  };
   const forwardFromStream = (chunk: Uint8Array): Uint8Array | null => {
     try {
       sseCarry += decoder.decode(chunk, { stream: true });
@@ -733,27 +803,7 @@ chatbotRouter.post("/stream", async (c) => {
         if (!trimmed.startsWith("data: ") || trimmed === "data: [DONE]") continue;
         try {
           const parsed = JSON.parse(trimmed.slice(6)) as { text?: string; error?: string };
-          if (typeof parsed.text === "string") {
-            if (leakDetected) continue; // swallow everything after a leak hit
-            leakTail += parsed.text;
-            if (containsPromptLeak(leakTail)) {
-              leakDetected = true;
-              const refusal = promptLeakRefusal(language);
-              accumulatedReply = refusal;
-              leakTail = "";
-              out += `data: ${JSON.stringify({ text: refusal })}\n\n`;
-              logger.warn("[Chatbot] prompt-leak tripwire fired on stream — reply replaced with refusal (no fragment had been emitted)");
-              continue;
-            }
-            // Emit only what has left the hold-back window.
-            const emitLen = leakTail.length - LEAK_TAIL_CHARS;
-            if (emitLen > 0) {
-              const part = leakTail.slice(0, emitLen);
-              leakTail = leakTail.slice(emitLen);
-              accumulatedReply += part;
-              out += `data: ${JSON.stringify({ text: part })}\n\n`;
-            }
-          }
+          if (typeof parsed.text === "string") out += handleWinnerTextEvent(parsed.text);
           // parsed.error events are NOT forwarded: the endpoint decides when
           // (and whether) to surface a soft-busy note after its own retries.
         } catch { /* malformed line — skip */ }
@@ -838,6 +888,20 @@ chatbotRouter.post("/stream", async (c) => {
         safeEnqueue(encoder.encode(": ping\n\n"));
       }, SSE_PING_INTERVAL_MS);
 
+      /** Refund the held vision reservation (if any) and emit the calm busy
+       * terminator + [DONE] — shared by the hard-cap, exhausted and error
+       * paths (S3776: extracted; identical refund → busy → [DONE] order). */
+      const emitSoftBusyAndFinish = async (): Promise<void> => {
+        if (visionReserved) await refundImageQuota(quotaLane.key, imageCount).catch(() => {});
+        safeEnqueue(encoder.encode(`data: ${JSON.stringify({ error: softBusyText(language) })}\n\n`));
+        safeEnqueue(encoder.encode("data: [DONE]\n\n"));
+        finalize();
+      };
+
+      const logStreamError = (err: unknown): void => {
+        logger.warn("[Chatbot] stream handler error", { error: err instanceof Error ? err.message : String(err) });
+      };
+
       try {
         // ── Persistent walk — full cascade rounds until the deadline ──
         // A "round" = one getStreamResponse call + pumping its winner stream.
@@ -858,17 +922,19 @@ chatbotRouter.post("/stream", async (c) => {
         const deadline = startedAt + (vision ? Math.min(streamPersistDeadlineMs(mode), 80_000) : streamPersistDeadlineMs(mode));
         let served = false;
         let rounds = 0;
+        const deadlineReached = (): boolean => timeoutController.signal.aborted || Date.now() >= deadline;
+        // A fresh round starts only while the stream is alive, nothing was
+        // served yet and the mode deadline has not expired.
+        const keepWalking = (): boolean => !timeoutController.signal.aborted && !served && Date.now() < deadline;
 
-        while (!timeoutController.signal.aborted && !served) {
-          const remaining = deadline - Date.now();
-          if (remaining <= 0) break;
-          rounds++;
+        /** One persistence round: race the walk against the remaining-time
+         * timer; the losing branch (timer + abort listener) is cleaned up. */
+        const raceWalkRound = async (round: number, remaining: number): Promise<StreamResult | null> => {
           let timerId: ReturnType<typeof setTimeout> | null = null;
           let onAbort: (() => void) | null = null;
-          let result: StreamResult | null = null;
           try {
-            result = await Promise.race<StreamResult | null>([
-              runWalk(rounds),
+            return await Promise.race<StreamResult | null>([
+              runWalk(round),
               new Promise<null>((resolve) => {
                 timerId = setTimeout(() => resolve(null), remaining);
                 onAbort = () => resolve(null);
@@ -881,27 +947,16 @@ chatbotRouter.post("/stream", async (c) => {
             if (timerId) clearTimeout(timerId);
             if (onAbort) timeoutController.signal.removeEventListener("abort", onAbort);
           }
+        };
 
-          if (!result || "error" in result) {
-            result = null;
-            if (timeoutController.signal.aborted || Date.now() >= deadline) break;
-            logger.warn("[Chatbot] stream walk failed — persisting silently", { mode, round: rounds, elapsedMs: Date.now() - startedAt });
-            await new Promise((r) => setTimeout(r, Math.min(streamRoundGapMs(mode), Math.max(0, deadline - Date.now()))));
-            continue;
-          }
-
-          // ── Winner — model event first, then pump the content stream ──
-          // ✅ ARCH-AUDIT FIX: the wire model field is an opaque key — the
-          // never-name-providers contract is enforced in code, not just in
-          // the prompt.
-          safeEnqueue(encoder.encode(`data: ${JSON.stringify({ model: opaqueModelKey(result.model) })}\n\n`));
-          leakTail = ""; // per-round hold-back state (defensive reset)
-
-          const reader = result.stream.getReader();
+        /** Pump the winner's content stream through the leak-gated forwarder
+         * (S3776: extracted from start — identical read loop and teardown). */
+        const pumpWinnerStream = async (winnerStream: ReadableStream<Uint8Array>): Promise<void> => {
+          const reader = winnerStream.getReader();
           try {
             while (true) {
               if (closed || timeoutController.signal.aborted) break;
-              const { done, value } = await reader.read();
+              const { done, value } = await reader.read(); // NOSONAR: intentional sequential/throttled processing
               if (done || closed) break;
               if (value) {
                 // Re-emit ONLY text events; swallow the winner's internal
@@ -916,72 +971,109 @@ chatbotRouter.post("/stream", async (c) => {
           } finally {
             try { await reader.cancel(); } catch { /* already dead */ }
           }
+        };
 
+        /** Release the winner's hold-back tail + the trailing SSE event. */
+        const flushAndEmitWinnerTail = (): void => {
           // ✅ ARCH-AUDIT FIX: release the hold-back tail — it passed the
           // leak gate and belongs to the client-visible + persisted reply.
           const tailBytes = flushLeakTail();
           if (tailBytes) safeEnqueue(tailBytes);
-
           const trailingBytes = flushAccumulator();
           if (trailingBytes && !leakDetected) safeEnqueue(trailingBytes);
-          // ✅ v1.1.2 DETERMINISTIC CITATION COMPLIANCE (stream seam): the model
-          // may omit the [Saadat, ...] tag even with the prefilled line (live
-          // E2E: 3 of 4 thinking-lane answers lacked it). The endpoint owns the
-          // client-facing terminator, so appendOnly enforcement runs HERE —
-          // the appended citation streams as a final text event AND lands in
-          // the persisted copy. Refusals / concept queries are never cited
-          // (anti-attribution guard inside enforcePinnedCitation).
-          if (!leakDetected) {
-            const seamSignal = extractRoutingSignal(messages);
-            const seamCablesIntent = hasCablesIntent(seamSignal);
-            const enforced = enforceRefsCitations(
-              enforceCablesCitations(
-                enforcePinnedCitation(accumulatedReply, seamSignal, language === "ar" ? "ar" : "en", mode, { appendOnly: true }),
-                seamSignal,
-                language === "ar" ? "ar" : "en",
-                mode,
-              ),
+        };
+
+        // ✅ v1.1.2 DETERMINISTIC CITATION COMPLIANCE (stream seam): the model
+        // may omit the [Saadat, ...] tag even with the prefilled line (live
+        // E2E: 3 of 4 thinking-lane answers lacked it). The endpoint owns the
+        // client-facing terminator, so appendOnly enforcement runs HERE —
+        // the appended citation streams as a final text event AND lands in
+        // the persisted copy. Refusals / concept queries are never cited
+        // (anti-attribution guard inside enforcePinnedCitation).
+        const emitEnforcedCitations = (): void => {
+          if (leakDetected) return;
+          const seamSignal = extractRoutingSignal(messages);
+          const seamCablesIntent = hasCablesIntent(seamSignal);
+          const enforced = enforceRefsCitations(
+            enforceCablesCitations(
+              enforcePinnedCitation(accumulatedReply, seamSignal, language === "ar" ? "ar" : "en", mode, { appendOnly: true }),
               seamSignal,
               language === "ar" ? "ar" : "en",
               mode,
-              { cablesIntentActive: seamCablesIntent },
-            );
-            if (enforced !== accumulatedReply) {
-              const extra = enforced.slice(accumulatedReply.length);
-              accumulatedReply = enforced;
-              if (extra) safeEnqueue(forwardEncoder.encode(`data: ${JSON.stringify({ text: extra })}\n\n`));
-            }
+            ),
+            seamSignal,
+            language === "ar" ? "ar" : "en",
+            mode,
+            { cablesIntentActive: seamCablesIntent },
+          );
+          if (enforced !== accumulatedReply) {
+            const extra = enforced.slice(accumulatedReply.length);
+            accumulatedReply = enforced;
+            if (extra) safeEnqueue(forwardEncoder.encode(`data: ${JSON.stringify({ text: extra })}\n\n`));
           }
+        };
+
+        /** Persist the winner round for logged-in users (fails open internally). */
+        const persistWinnerRound = (model: string): void => {
+          if (chatUser) persistRoundSafe(chatUser.id, messages, vision, accumulatedReply.trim(), opaqueModelKey(model), mode);
+        };
+
+        /** ── Winner — model event first, then pump the content stream ──
+         * ✅ ARCH-AUDIT FIX: the wire model field is an opaque key — the
+         * never-name-providers contract is enforced in code, not just in the
+         * prompt. Returns true when the round produced a visible reply. */
+        const serveWinner = async (winner: Extract<StreamResult, { stream: ReadableStream<Uint8Array> }>): Promise<boolean> => {
+          safeEnqueue(encoder.encode(`data: ${JSON.stringify({ model: opaqueModelKey(winner.model) })}\n\n`));
+          leakTail = ""; // per-round hold-back state (defensive reset)
+
+          await pumpWinnerStream(winner.stream);
+          flushAndEmitWinnerTail();
+          emitEnforcedCitations();
+
           const reply = accumulatedReply.trim();
           if (reply) {
-            served = true;
             // ✅ SECURITY FIX (audit run-1): the vision quota was consumed
             // ATOMICALLY in the preflight (reserve-then-refund) — no
             // post-success increment remains to race (was: incrementImageQuota).
             // ✅ AUDIT RUN-2 FIX: persist the OPAQUE model key (same contract
             // as the non-stream persist — the raw provider tag never lands
             // in chatMessages.metadata).
-            if (chatUser) persistRoundSafe(chatUser.id, messages, vision, reply, opaqueModelKey(result.model ?? "unknown"), mode);
-            break;
+            persistWinnerRound(winner.model);
+            return true;
           }
 
           // ZERO-CONTENT winner — passed the liveness peek, delivered nothing.
           // Treated exactly like a failed walk: loop re-enters silently and
           // the next round serves the user (circuit breakers already armed
           // against the dud by the resilient-stream layer).
-          logger.warn("[Chatbot] stream winner delivered zero content — re-walking silently", { mode, round: rounds, model: result.model, elapsedMs: Date.now() - startedAt });
-          if (timeoutController.signal.aborted || Date.now() >= deadline) break;
-          await new Promise((r) => setTimeout(r, Math.min(streamRoundGapMs(mode), Math.max(0, deadline - Date.now()))));
+          logger.warn("[Chatbot] stream winner delivered zero content — re-walking silently", { mode, round: rounds, model: winner.model, elapsedMs: Date.now() - startedAt });
+          return false;
+        };
+
+        while (keepWalking()) {
+          rounds++;
+          const result = await raceWalkRound(rounds, deadline - Date.now()); // NOSONAR: intentional sequential/throttled processing
+
+          if (!result || "error" in result) {
+            if (deadlineReached()) break;
+            logger.warn("[Chatbot] stream walk failed — persisting silently", { mode, round: rounds, elapsedMs: Date.now() - startedAt });
+            await new Promise((r) => setTimeout(r, Math.min(streamRoundGapMs(mode), Math.max(0, deadline - Date.now())))); // NOSONAR: intentional sequential/throttled processing
+            continue;
+          }
+
+          if (await serveWinner(result)) { // NOSONAR: intentional sequential/throttled processing
+            served = true;
+            break;
+          }
+          if (deadlineReached()) break;
+          await new Promise((r) => setTimeout(r, Math.min(streamRoundGapMs(mode), Math.max(0, deadline - Date.now())))); // NOSONAR: intentional sequential/throttled processing
         }
 
         if (timeoutController.signal.aborted) {
           // Hard cap (or client disconnect — enqueue is a no-op then).
           // ✅ SECURITY FIX (audit run-1): refund the held vision reservation —
           // the aborted walk never served a reply.
-          if (visionReserved) await refundImageQuota(quotaLane.key, imageCount).catch(() => {});
-          safeEnqueue(encoder.encode(`data: ${JSON.stringify({ error: softBusyText(language) })}\n\n`));
-          safeEnqueue(encoder.encode("data: [DONE]\n\n"));
-          finalize();
+          await emitSoftBusyAndFinish();
           return;
         }
 
@@ -991,10 +1083,7 @@ chatbotRouter.post("/stream", async (c) => {
           logger.error("[Chatbot] stream persistence exhausted", { mode, rounds, elapsedMs: Date.now() - startedAt });
           // ✅ SECURITY FIX (audit run-1): refund the held vision reservation —
           // nothing was served, the dispatch must not consume the lane.
-          if (visionReserved) await refundImageQuota(quotaLane.key, imageCount).catch(() => {});
-          safeEnqueue(encoder.encode(`data: ${JSON.stringify({ error: softBusyText(language) })}\n\n`));
-          safeEnqueue(encoder.encode("data: [DONE]\n\n"));
-          finalize();
+          await emitSoftBusyAndFinish();
           return;
         }
 
@@ -1003,13 +1092,10 @@ chatbotRouter.post("/stream", async (c) => {
         safeEnqueue(encoder.encode("data: [DONE]\n\n"));
         finalize();
       } catch (err) {
-        logger.warn("[Chatbot] stream handler error", { error: err instanceof Error ? err.message : String(err) });
+        logStreamError(err);
         // ✅ SECURITY FIX (audit run-1): refund any held vision reservation on
         // the stream-handler exception path too.
-        if (visionReserved) await refundImageQuota(quotaLane.key, imageCount).catch(() => {});
-        safeEnqueue(encoder.encode(`data: ${JSON.stringify({ error: softBusyText(language) })}\n\n`));
-        safeEnqueue(encoder.encode("data: [DONE]\n\n"));
-        finalize();
+        await emitSoftBusyAndFinish();
       }
     },
     cancel() {

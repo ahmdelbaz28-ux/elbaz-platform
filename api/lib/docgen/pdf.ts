@@ -105,6 +105,15 @@ function toUnicodeFor(cp: number): string {
 const n2 = (x: number) => (Math.round(x * 100) / 100).toString();
 const hex4 = (cp: number) => cp.toString(16).toUpperCase().padStart(4, "0");
 
+/** UTF-16BE hex for one code point — astral values expand to surrogate pairs
+ * so bfchar targets and the /Title hex string stay valid UTF-16BE for any
+ * input (S7758: codePointAt-based; byte-identical to the previous charCodeAt
+ * output for every BMP codepoint). */
+function utf16beHex(cp: number, upperCase: boolean): string {
+  const units = cp <= 0xffff ? [cp] : [0xd800 + ((cp - 0x10000) >> 10), 0xdc00 + ((cp - 0x10000) & 0x3ff)];
+  return units.map((u) => (upperCase ? u.toString(16).toUpperCase() : u.toString(16)).padStart(4, "0")).join("");
+}
+
 interface DrawFont {
   data: FontData;
   /** PDF resource name (F1 / F2). */
@@ -119,6 +128,11 @@ function gidFor(font: FontData, cp: number): number {
 
 function runWidth(font: FontData, cps: readonly number[], size: number): number {
   return (textWidthUnits(font, cps) / font.unitsPerEm) * size;
+}
+
+/** Numeric-only cell content (dates, prices, percentages) centers in its column. */
+function isNumericCellText(cellText: string): boolean {
+  return /^[\d.,%\s+\-×/:]+$/u.test(cellText) && /\d/.test(cellText);
 }
 
 /** Escape-free CID text op: `x y F# size <hex> Tj` with cursor-based Tm. */
@@ -153,6 +167,42 @@ function tokenizeWords(text: string, font: FontData, size: number): WrapWord[] {
   }).flatMap((w, i) => (i < words.length - 1 ? [w, { cps: spaceCps, width: spaceW, space: true }] : [w]));
 }
 
+/** True when the token is a bare separator space. */
+function isSpaceToken(tok: WrapWord): boolean {
+  return tok.cps.length === 1 && tok.cps[0] === 0x20;
+}
+
+/** Drop trailing separator spaces in place; true when any cps remain
+ * (S7755: uses .at(-1) — same 0x20 comparison, no arithmetic change). */
+function trimTrailingSpaces(cps: number[]): boolean {
+  while (cps.length && cps.at(-1) === 0x20) cps.pop();
+  return cps.length > 0;
+}
+
+/** Hard-chunk an overlong token (no separators to break on) into
+ * maxWidth-sized pieces, pushing completed pieces into `lines`. */
+function chunkOverlongToken(
+  cps: readonly number[],
+  font: FontData,
+  size: number,
+  maxWidth: number,
+  lines: number[][],
+): { chunk: number[]; width: number } {
+  let chunk: number[] = [];
+  let cw = 0;
+  for (const cp of cps) {
+    const cpW = runWidth(font, [cp], size);
+    if (cw + cpW > maxWidth && chunk.length) {
+      lines.push(chunk);
+      chunk = [];
+      cw = 0;
+    }
+    chunk.push(cp);
+    cw += cpW;
+  }
+  return { chunk, width: cw };
+}
+
 function wrapLine(text: string, font: FontData, size: number, maxWidth: number): number[][] {
   // Returns arrays of SHAPED cps per line (logical order — bidi runs per line at draw time).
   const tokens = tokenizeWords(text, font, size);
@@ -160,7 +210,7 @@ function wrapLine(text: string, font: FontData, size: number, maxWidth: number):
   let line: number[] = [];
   let w = 0;
   for (const tok of tokens) {
-    if (tok.cps.length === 1 && tok.cps[0] === 0x20) {
+    if (isSpaceToken(tok)) {
       if (line.length) {
         line.push(0x20);
         w += tok.width;
@@ -169,36 +219,22 @@ function wrapLine(text: string, font: FontData, size: number, maxWidth: number):
     }
     if (line.length && w + tok.width > maxWidth) {
       // flush (drop trailing space)
-      while (line.length && line[line.length - 1] === 0x20) line.pop();
+      trimTrailingSpaces(line);
       lines.push(line);
       line = [];
       w = 0;
     }
     // Overlong single token → hard-chunk it.
     if (tok.width > maxWidth && line.length === 0) {
-      let chunk: number[] = [];
-      let cw = 0;
-      for (const cp of tok.cps) {
-        const cpW = runWidth(font, [cp], size);
-        if (cw + cpW > maxWidth && chunk.length) {
-          lines.push(chunk);
-          chunk = [];
-          cw = 0;
-        }
-        chunk.push(cp);
-        cw += cpW;
-      }
-      line = chunk;
-      w = cw;
+      const chunked = chunkOverlongToken(tok.cps, font, size, maxWidth, lines);
+      line = chunked.chunk;
+      w = chunked.width;
       continue;
     }
     line.push(...tok.cps);
     w += tok.width;
   }
-  if (line.length) {
-    while (line.length && line[line.length - 1] === 0x20) line.pop();
-    if (line.length) lines.push(line);
-  }
+  if (trimTrailingSpaces(line)) lines.push(line);
   return lines;
 }
 
@@ -220,7 +256,11 @@ export function renderPdf(spec: NormalizedDocSpec): Uint8Array {
   const ensure = (h: number) => {
     if (y + h > BOTTOM_LIMIT) newPage();
   };
-  const cur = () => pages[pages.length - 1];
+  const cur = (): PageOps => {
+    const page = pages.at(-1);
+    if (!page) throw new Error("docgen: page stack underflow");
+    return page;
+  };
   const pdfY = (topY: number, size: number) => PAGE_H - topY - size * 0.92; // baseline ≈ 0.92×size below the top edge of the line box
 
   const drawLineOfRuns = (cps: number[], xStart: number, size: number, font: DrawFont, alignRight: boolean, boxWidth: number) => {
@@ -240,7 +280,8 @@ export function renderPdf(spec: NormalizedDocSpec): Uint8Array {
   const paragraph = (text: string, size: number, font: DrawFont, opts: { alignRight?: boolean; color?: number[]; gapAfter?: number } = {}) => {
     const alignRight = opts.alignRight ?? isArabicText(text);
     const lines = wrapLine(text, font.data, size, CONTENT_W);
-    cur().ops.push(`${opts.color ? `${opts.color.map(n2).join(" ")} rg` : `${INK.map(n2).join(" ")} rg`}`);
+    const rgb = opts.color ?? INK;
+    cur().ops.push(`${rgb.map(n2).join(" ")} rg`);
     for (const line of lines) drawLineOfRuns(line, MARGIN, size, font, alignRight, CONTENT_W);
     y += opts.gapAfter ?? size * 0.55;
   };
@@ -291,22 +332,27 @@ export function renderPdf(spec: NormalizedDocSpec): Uint8Array {
       const rowH = lineCount * cellSize * LINE_FACTOR + pad;
       ensure(rowH + 4);
       const rowTop = y;
+      const fillColor = isHeader ? ACCENT : INK;
+      const cellDrawFont = isHeader ? F2 : cellFont;
       let x = MARGIN + CONTENT_W; // right edge
-      for (let vi = 0; vi < order.length; vi++) {
-        const li = order[vi];
+      for (const li of order) {
         const w = widthsList[li];
         x -= w;
         const cellText = cells[li] ?? "";
         const cellLines = wrapLine(cellText, cellFont.data, cellSize, Math.max(w - pad * 2, 30));
         const isAr = isArabicText(cellText);
         // Numeric-only cells center; Arabic cells right-align; Latin left.
-        const isNumeric = /^[\d.,%\s+\-×/:]+$/u.test(cellText) && /\d/.test(cellText);
-        cur().ops.push(`${(isHeader ? ACCENT : INK).map(n2).join(" ")} rg`);
+        const isNumeric = isNumericCellText(cellText);
+        const alignX = (lineW: number): number => {
+          if (isNumeric) return x + (w - lineW) / 2;
+          if (isAr) return x + (w - lineW) - pad;
+          return x + pad;
+        };
+        cur().ops.push(`${fillColor.map(n2).join(" ")} rg`);
         let cy = rowTop + pad * 0.4;
         for (const line of cellLines) {
           const lineW = runWidth(cellFont.data, line, cellSize);
-          const xStart = isNumeric ? x + (w - lineW) / 2 : isAr ? x + (w - lineW) - pad : x + pad;
-          cur().ops.push(textOp(isHeader ? F2 : cellFont, line, xStart, PAGE_H - cy - cellSize * 0.95, cellSize));
+          cur().ops.push(textOp(cellDrawFont, line, alignX(lineW), PAGE_H - cy - cellSize * 0.95, cellSize));
           cy += cellSize * LINE_FACTOR;
         }
       }
@@ -332,37 +378,46 @@ export function renderPdf(spec: NormalizedDocSpec): Uint8Array {
   };
 
   // ── Content assembly ──
-  // Title block
-  cur().ops.push(`${INK.map(n2).join(" ")} rg`);
-  {
-    const lines = wrapLine(spec.title, bold, 20, CONTENT_W);
-    for (const line of lines) drawLineOfRuns(line, MARGIN, 20, F2, isArabicText(spec.title), CONTENT_W);
-  }
-  y += 4;
-  if (spec.subtitle) {
+  // Title block (S3776: extracted block builders — identical op order).
+  const drawTitleBlock = (): void => {
+    cur().ops.push(`${INK.map(n2).join(" ")} rg`);
+    {
+      const lines = wrapLine(spec.title, bold, 20, CONTENT_W);
+      for (const line of lines) drawLineOfRuns(line, MARGIN, 20, F2, isArabicText(spec.title), CONTENT_W);
+    }
+    y += 4;
+    if (spec.subtitle) {
+      cur().ops.push(`${INK_SOFT.map(n2).join(" ")} rg`);
+      for (const line of wrapLine(spec.subtitle, regular, 11.5, CONTENT_W)) drawLineOfRuns(line, MARGIN, 11.5, F1, isArabicText(spec.subtitle), CONTENT_W);
+    }
+    const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
     cur().ops.push(`${INK_SOFT.map(n2).join(" ")} rg`);
-    for (const line of wrapLine(spec.subtitle, regular, 11.5, CONTENT_W)) drawLineOfRuns(line, MARGIN, 11.5, F1, isArabicText(spec.subtitle), CONTENT_W);
-  }
-  const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
-  cur().ops.push(`${INK_SOFT.map(n2).join(" ")} rg`);
-  paragraph(`ELBAZ Platform — تم إنشاء هذا الملف آلياً في ${stamp} UTC`, 8.5, F1, { alignRight: true, color: INK_SOFT, gapAfter: 6 });
-  cur().ops.push(`${ACCENT.map(n2).join(" ")} RG 1.2 w`);
-  cur().ops.push(`${n2(MARGIN)} ${n2(PAGE_H - y)} m ${n2(MARGIN + CONTENT_W)} ${n2(PAGE_H - y)} l S`);
-  y += 16;
+    paragraph(`ELBAZ Platform — تم إنشاء هذا الملف آلياً في ${stamp} UTC`, 8.5, F1, { alignRight: true, color: INK_SOFT, gapAfter: 6 });
+    cur().ops.push(`${ACCENT.map(n2).join(" ")} RG 1.2 w`);
+    cur().ops.push(`${n2(MARGIN)} ${n2(PAGE_H - y)} m ${n2(MARGIN + CONTENT_W)} ${n2(PAGE_H - y)} l S`);
+    y += 16;
+  };
 
-  for (const s of spec.sections) {
+  const drawSection = (s: (typeof spec.sections)[number]): void => {
     if (s.heading) heading(s.heading);
     for (const p of s.paragraphs ?? []) paragraph(p, 11, F1, { gapAfter: 7 });
     for (const b of s.bullets ?? []) bullet(b);
     if (s.bullets?.length) y += 5;
     if (s.table) table(s.table);
-  }
+  };
 
-  if (spec.citations?.length) {
+  const drawCitations = (): void => {
+    if (!spec.citations?.length) return;
     ensure(60);
     heading("المصادر والمراجع");
     for (const [i, c] of spec.citations.entries()) bullet(`[${i + 1}] ${c}`);
-  }
+  };
+
+  drawTitleBlock();
+
+  for (const s of spec.sections) drawSection(s);
+
+  drawCitations();
 
   // ── Footers (all pages, after the count is known) ──
   const totalPages = pages.length;
@@ -388,15 +443,18 @@ export function renderPdf(spec: NormalizedDocSpec): Uint8Array {
   // Content streams first (each page needs its object number).
   const pageObjNums: number[] = [];
   const contentObjNums: number[] = [];
-  for (const p of pages) {
-    const stream = p.ops.join("\n");
-    const compressed = deflateSync(Buffer.from(stream, "latin1"), { level: 6 });
-    const b64 = Buffer.from(compressed).toString("binary");
-    const num = pushObj(
-      `<< /Length ${Buffer.byteLength(b64, "binary")} /Filter /FlateDecode >>\nstream\n${b64}\nendstream`,
-    );
-    contentObjNums.push(num);
-  }
+  const pushContentObjects = (): void => {
+    for (const p of pages) {
+      const stream = p.ops.join("\n");
+      const compressed = deflateSync(Buffer.from(stream, "latin1"), { level: 6 });
+      const b64 = Buffer.from(compressed).toString("binary");
+      const num = pushObj(
+        `<< /Length ${Buffer.byteLength(b64, "binary")} /Filter /FlateDecode >>\nstream\n${b64}\nendstream`,
+      );
+      contentObjNums.push(num);
+    }
+  };
+  pushContentObjects();
 
   // Font objects: Type0 → descendant CIDFontType2 → descriptor → file.
   const buildFontChain = (f: DrawFont, fileBytes: Uint8Array, baseName: string) => {
@@ -408,10 +466,12 @@ export function renderPdf(spec: NormalizedDocSpec): Uint8Array {
     const toUnicodeChars = widths
       .map(([gid, cps]) => {
         const dst = cps.map((cp) => toUnicodeFor(cp)).join("");
-        const utf16 = [...dst].map((ch) => ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")).join("");
+        const utf16 = [...dst].map((ch) => utf16beHex(ch.codePointAt(0) ?? 0, true)).join("");
         return `<${gid.toString(16).padStart(4, "0")}> <${utf16}>`;
       })
       .join("\n");
+    // (S4624: the bfchar block is hoisted so the CMap template stays flat.)
+    const bfcharBlock = widths.length ? `1 beginbfchar\n${toUnicodeChars}\nendbfchar` : "";
     const toUnicodeCmap = `/CIDInit /ProcSet findresource begin
 12 dict begin
 begincmap
@@ -420,7 +480,7 @@ begincmap
 1 begincodespacerange
 <0000> <FFFF>
 endcodespacerange
-${widths.length ? `1 beginbfchar\n${toUnicodeChars}\nendbfchar` : ""}
+${bfcharBlock}
 endcmap
 CMapName currentdict /CMap defineresource pop
 end
@@ -455,20 +515,26 @@ end`;
   // Page objects — /Pages comes AFTER all page objects, so its number must
   // reserve slots for every page: content+fonts already pushed.
   const pagesNum = objects.length + pages.length + 1;
-  for (let i = 0; i < pages.length; i++) {
-    pageObjNums.push(
-      pushObj(
-        `<< /Type /Page /Parent ${pagesNum} 0 R /MediaBox [0 0 ${n2(PAGE_W)} ${n2(PAGE_H)}] /Resources << /Font << /F1 ${f1Num} 0 R /F2 ${f2Num} 0 R >> >> /Contents ${contentObjNums[i]} 0 R >>`,
-      ),
-    );
-  }
+  const pushPageObjects = (): void => {
+    for (let i = 0; i < pages.length; i++) {
+      pageObjNums.push(
+        pushObj(
+          `<< /Type /Page /Parent ${pagesNum} 0 R /MediaBox [0 0 ${n2(PAGE_W)} ${n2(PAGE_H)}] /Resources << /Font << /F1 ${f1Num} 0 R /F2 ${f2Num} 0 R >> >> /Contents ${contentObjNums[i]} 0 R >>`,
+        ),
+      );
+    }
+  };
+  pushPageObjects();
+  const kids = pageObjNums.map((n) => `${n} 0 R`).join(" ");
   const pagesObjNum = pushObj(
-    `<< /Type /Pages /Kids [ ${pageObjNums.map((n) => `${n} 0 R`).join(" ")} ] /Count ${pages.length} >>`,
+    `<< /Type /Pages /Kids [ ${kids} ] /Count ${pages.length} >>`,
   );
   if (pagesObjNum !== pagesNum) throw new Error("docgen: object numbering desync");
 
   // UTF-16BE hex string — Arabic titles must not rely on PDFDocEncoding.
-  const titleHex = [...spec.title.slice(0, 120)].map((ch) => ch.charCodeAt(0).toString(16).padStart(4, "0")).join("");
+  // (S7747: iterate code points directly; S7758: codePointAt over charCodeAt.)
+  let titleHex = "";
+  for (const ch of spec.title.slice(0, 120)) titleHex += utf16beHex(ch.codePointAt(0) ?? 0, false);
   const infoNum = pushObj(
     `<< /Title <FEFF${titleHex}> /Producer (ELBAZ docgen v1) /Creator (ELBAZ Platform) /CreationDate (D:20260101000000Z) >>`,
   );
