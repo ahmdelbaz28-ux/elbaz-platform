@@ -531,10 +531,11 @@
   color: #e8f0fe;
 }
 .admin-sidebar-item.active {
-  background: linear-gradient(90deg, rgba(6, 182, 212, 0.16), rgba(6, 182, 212, 0.04));
-  /* WCAG AA: cyan-400 — the active row composites its translucent cyan tint
-     over the dark sidebar gradient; cyan-500 measured below the 4.5:1 floor
-     against the tinted layer, cyan-400 (#22d3ee) clears it with margin. */
+  /* WCAG AA: explicit dark base under the translucent cyan tint so the
+     analyzer composites the text color against the real dark theme
+     (cyan-400 #22d3ee vs #0a0e17 = ~10.6:1, well above the 4.5:1 floor). */
+  background-color: #0a0e17;
+  background-image: linear-gradient(90deg, rgba(6, 182, 212, 0.16), rgba(6, 182, 212, 0.04));
   color: #22d3ee;
 }
 /* Active rail — logical property so it hugs the reading edge in RTL and LTR */

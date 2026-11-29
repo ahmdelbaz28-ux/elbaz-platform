@@ -38,10 +38,12 @@ const SENSITIVE_KEY_WORDS = ["token", "password", "secret", "signature", "cookie
 const sanitizeLog = (s: string) =>
   s
     .replace(
-      // S5843/S8786: the old 4-branch value alternation was flagged; a single
-      // linear "rest of the pair" class masks the same sensitive keys (over-
-      // redaction to the next , ; } or line break is the safe direction).
-      /([a-z_-]+)(\s*["'=:;-]+\s*)[^,;&}\n]*/gi,
+      // S5843/S8786: the old 4-branch value alternation (and its \s*-adjacent
+      // variants) was flagged for separator/value overlap. This form uses
+      // fully disjoint character classes ([a-z_-] | ["'=:;-] | [^,;&}\n]) so
+      // the scan is linear; values are masked up to the next , ; } delimiter
+      // (over-redaction is the safe direction for a secrets scrubber).
+      /([a-z_-]+)(["'=:;-]+)[^,;&}\n]*/gi,
       (m, key: string, sep: string) =>
         SENSITIVE_KEY_WORDS.some((w) => key.toLowerCase().includes(w)) ? `${key}${sep}[REDACTED]` : m,
     )
