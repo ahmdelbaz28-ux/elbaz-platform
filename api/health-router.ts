@@ -270,20 +270,14 @@ function checkMigrations(): HealthCheckSnapshot {
   };
 }
 
-healthRouter.get("/health", async (c) => {
-  const cache = getCache();
-  const cached = await cache.get<{ checks: Record<string, HealthCheckSnapshot> }>(cacheKeys.healthCheck());
-
-  if (cached) {
-    const isHealthy = Object.values(cached.checks).every((check) => check.status === "healthy" || check.status === "degraded");
-    return c.json(
-      healthPayload(isHealthy, isHealthOperator(c), cached.checks, { cached: true }),
-      isHealthy ? 200 : 503
-    );
-  }
-
-  const startTime = Date.now();
+/**
+ * Run every dependency check into one snapshot map. Extracted from the
+ * /health route handler (SonarCloud S3776) — the handler now only decides
+ * cache vs fresh, overall status, and the response payload.
+ */
+async function gatherChecks(cache: ReturnType<typeof getCache>): Promise<Record<string, HealthCheckSnapshot>> {
   const checks: Record<string, HealthCheckSnapshot> = {};
+  const startTime = Date.now();
 
   // 1. Database Check
   try {
@@ -327,9 +321,6 @@ healthRouter.get("/health", async (c) => {
   }
 
   // 5. AI Check — provider cascade readiness (configured keys only, no network).
-  // ROOT-CURE (Proposal ③): the old check looked at OPENROUTER only and the
-  // cascade could silently be standing on kilo alone. All four tiers are now
-  // visible — missing tiers tell the owner exactly which free key to add.
   checks.ai = checkAi();
 
   // 6. Payments Check — Paymob gateway (env + dashboard settings) or manual transfer fallback
@@ -365,6 +356,23 @@ healthRouter.get("/health", async (c) => {
   } catch {
     checks.migrations = { status: "degraded", latency_ms: 0, detail: "migration status unavailable" };
   }
+
+  return checks;
+}
+
+healthRouter.get("/health", async (c) => {
+  const cache = getCache();
+  const cached = await cache.get<{ checks: Record<string, HealthCheckSnapshot> }>(cacheKeys.healthCheck());
+
+  if (cached) {
+    const isHealthy = Object.values(cached.checks).every((check) => check.status === "healthy" || check.status === "degraded");
+    return c.json(
+      healthPayload(isHealthy, isHealthOperator(c), cached.checks, { cached: true }),
+      isHealthy ? 200 : 503
+    );
+  }
+
+  const checks = await gatherChecks(cache);
 
   await cache.set(cacheKeys.healthCheck(), { checks }, CACHE_TTL.HEALTH_CHECK);
 

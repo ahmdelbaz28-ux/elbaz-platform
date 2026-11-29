@@ -336,19 +336,29 @@ try {
 }
 }
 
+/**
+ * ✅ PRODUCTION-READINESS (audit 2026-11-30, S3776): read a tRPC POST body
+ * outside the router so handleTrpcStub stays under the cognitive-complexity
+ * bar. GET requests answer with a null body (input arrives via ?input=).
+ */
+async function readTrpcPostBody(req) {
+  if ((req.method || "GET") !== "POST") return null;
+  let rawBody = "";
+  await new Promise((resolve) => {
+    req.on("data", (c) => { rawBody += c; });
+    req.on("end", resolve);
+    req.on("error", resolve);
+  });
+  return rawBody;
+}
+
 async function handleTrpcStub(req, res, pathName, url) {
 // Procedure path after /api/trpc/ (httpLink ⇒ one procedure per request).
 const proc = pathName.slice("/api/trpc/".length).split("/").pop() || "";
-const method = req.method || "GET";
-let rawBody = null;
-if (method === "POST") {
-    rawBody = "";
-    await new Promise((resolve) => {
-      req.on("data", (c) => { rawBody += c; });
-      req.on("end", resolve);
-      req.on("error", resolve);
-    });
-}
+// ✅ PRODUCTION-READINESS (audit 2026-11-30, S3776): the POST-body read with
+// its nested stream callbacks was extracted above — same behavior, flat
+// complexity so this router stays under the cognitive-complexity bar.
+const rawBody = await readTrpcPostBody(req);
 const input = readTrpcInput(url, rawBody);
 
 if (stubGateProc(proc, req, res, input)) return true;

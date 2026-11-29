@@ -19,7 +19,7 @@ echo "=== Configuring git user ==="
 git config user.email "ahmdelbaz28@users.noreply.github.com"
 git config user.name "ahmdelbaz28-ux"
 
-echo "=== Staging changes (explicit paths — no blind `git add -A`) ==="
+echo "=== Staging changes (explicit paths, never a blind add of everything) ==="
 # ✅ PRODUCTION-READINESS (audit 2026-11-30, deploy-sh-blind-add): `git add -A`
 # shipped ANY untracked file in the worktree — a misnamed .env or a stray
 # credentials dump would go straight to the repo. Stage the known source

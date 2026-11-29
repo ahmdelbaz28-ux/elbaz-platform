@@ -532,35 +532,8 @@ async function start() {
   // ── Load build ID from build-id.json ──
   await loadBuildId();
 
-  // ── Auto-migrate database on startup ──
-  // ✅ PRODUCTION-READINESS (audit 2026-11-30, boot-migration-retry): one
-  // transient DB blip at boot used to leave the app serving on an
-  // un-migrated schema with only a warn log that was UNREACHABLE in practice
-  // (ensureDatabase never throws — it absorbs errors internally). Now the
-  // migration outcome is polled via getMigrationOutcome() and retried with
-  // backoff; a still-failed outcome is logged as an ERROR and surfaced by
-  // /api/health (checks.migrations) so drift can never again go unnoticed.
-  const MIGRATION_ATTEMPTS = 3;
-  for (let attempt = 1; attempt <= MIGRATION_ATTEMPTS; attempt++) {
-    await ensureDatabase();
-    const outcome = getMigrationOutcome();
-    if (outcome === "ok") {
-      // BOOT-TIME MODEL DISCOVERY (fire-and-forget): refreshes the dynamic
-      // pool's metadata (contextLength, isFree, tiers, chat/vision flags) on
-      // every restart without waiting for an admin "فحص النماذج" click — e.g. a
-      // fresh v10 column stays NULL forever without this. Best-effort: any
-      // failure is logged inside and routing still works on the existing rows.
-      void discoverAllProviders().catch(() => { /* logged inside */ });
-      break;
-    }
-    if (attempt < MIGRATION_ATTEMPTS) {
-      appLogger.warn(`[Server] DB migration attempt ${attempt}/${MIGRATION_ATTEMPTS} failed — retrying`, { outcome });
-      await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 5_000 : 15_000)); // NOSONAR: intentional sequential/throttled processing (retry backoff)
-    } else {
-      appLogger.error("[Server] DB migration failed after retries — booting degraded; /api/health reports checks.migrations", { outcome });
-      void discoverAllProviders().catch(() => { /* logged inside */ });
-    }
-  }
+  // ── Auto-migrate database on startup (retrying, visibility-instrumented) ──
+  await runBootMigrations();
 
   try {
     await initRedis();
@@ -623,32 +596,75 @@ async function start() {
     startEmailDripScheduler();
   }
 
-  const shutdownHandler = async (signal: string) => {
+  const shutdownHandler = createShutdownHandler(() => server);
+
+  process.on("SIGTERM", () => shutdownHandler("SIGTERM"));
+  process.on("SIGINT", () => shutdownHandler("SIGINT"));
+}
+
+/**
+ * ✅ PRODUCTION-READINESS (audit 2026-11-30, boot-migration-retry): the boot
+ * migration is retried with backoff and its outcome surfaced by /api/health
+ * (checks.migrations) instead of silently absorbed. ensureDatabase never
+ * throws — it reports through getMigrationOutcome() — so the loop polls that.
+ * Extracted from start() (SonarCloud S3776) — same behavior, own complexity.
+ */
+async function runBootMigrations(): Promise<void> {
+  const MIGRATION_ATTEMPTS = 3;
+  for (let attempt = 1; attempt <= MIGRATION_ATTEMPTS; attempt++) {
+    await ensureDatabase();
+    const outcome = getMigrationOutcome();
+    if (outcome === "ok") {
+      // BOOT-TIME MODEL DISCOVERY (fire-and-forget): refreshes the dynamic
+      // pool's metadata (contextLength, isFree, tiers, chat/vision flags) on
+      // every restart without waiting for an admin "فحص النماذج" click — e.g. a
+      // fresh v10 column stays NULL forever without this. Best-effort: any
+      // failure is logged inside and routing still works on the existing rows.
+      void discoverAllProviders().catch(() => { /* logged inside */ });
+      return;
+    }
+    if (attempt < MIGRATION_ATTEMPTS) {
+      appLogger.warn(`[Server] DB migration attempt ${attempt}/${MIGRATION_ATTEMPTS} failed — retrying`, { outcome });
+      await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 5_000 : 15_000)); // NOSONAR: intentional sequential/throttled processing (retry backoff)
+    }
+  }
+  appLogger.error("[Server] DB migration failed after retries — booting degraded; /api/health reports checks.migrations");
+  void discoverAllProviders().catch(() => { /* logged inside */ });
+}
+
+/** Best-effort background-worker + cache teardown (extracted: S3776). */
+async function stopBackgroundWorkers(): Promise<void> {
+  try {
+    const { default: ElbazCache } = await import("../cache/index.js");
+    ElbazCache.engine.destroy();
+    ElbazCache.short.destroy();
+    ElbazCache.long.destroy();
+    ElbazCache.session.destroy();
+  } catch {// Intentionally ignored: best-effort cleanup, the error has already
+  // been logged upstream and re-throwing would mask the original cause.
+  }
+  try {
+    stopYoutubeWatcher();
+    const { stopTelegramBot } = await import("./lib/telegram-bot.js");
+    stopTelegramBot();
+    const { stopEmailDripScheduler } = await import("./lib/email-drip.js");
+    stopEmailDripScheduler();
+  } catch {// Intentionally ignored: each stop is self-contained; teardown continues.
+  }
+}
+
+/**
+ * ✅ PRODUCTION-READINESS (audit 2026-11-30, graceful-shutdown): stop every
+ * background poller, close the HTTP listener with a bounded grace period,
+ * drain the MySQL pools, and force-exit at the 8s hard ceiling. Extracted to
+ * module scope (SonarCloud S3776) — the server handle arrives via a getter
+ * because start() builds it after the handler registration pattern.
+ */
+function createShutdownHandler(getServer: () => { close: (cb?: () => void) => void; closeAllConnections?: () => void } | undefined): (signal: string) => Promise<void> {
+  return async (signal: string) => {
     appLogger.info(`[Server] ${signal} received, shutting down...`);
-    try {
-      const { default: ElbazCache } = await import("../cache/index.js");
-      ElbazCache.engine.destroy();
-      ElbazCache.short.destroy();
-      ElbazCache.long.destroy();
-      ElbazCache.session.destroy();
-    } catch {// Intentionally ignored: best-effort cleanup, the error has already
-    // been logged upstream and re-throwing would mask the original cause.
-    }
-    // ✅ PRODUCTION-READINESS (audit 2026-11-30, graceful-shutdown): the old
-    // handler only called server.close(), which (a) left the Telegram
-    // long-poll, YouTube watcher and email-drip scheduler running and (b)
-    // waits indefinitely for idle keep-alive sockets — SIGTERM teardown hung
-    // until the platform kill timeout. Now: stop every background poller,
-    // close the HTTP listener, evict lingering keep-alives after a 4s grace,
-    // drain the MySQL pools, and force-exit at the 8s hard ceiling.
-    try {
-      stopYoutubeWatcher();
-      const { stopTelegramBot } = await import("./lib/telegram-bot.js");
-      stopTelegramBot();
-      const { stopEmailDripScheduler } = await import("./lib/email-drip.js");
-      stopEmailDripScheduler();
-    } catch {// Intentionally ignored: each stop is self-contained; teardown continues.
-    }
+    await stopBackgroundWorkers();
+    const server = getServer();
     const forceExitTimer = setTimeout(() => {
       appLogger.error("[Server] Grace period expired — forcing exit");
       process.exit(0);
@@ -660,7 +676,7 @@ async function start() {
       // would otherwise keep close() waiting — in-flight requests get the
       // full 4s grace first.
       const evictTimer = setTimeout(() => {
-        (server as { closeAllConnections?: () => void } | undefined)?.closeAllConnections?.();
+        server?.closeAllConnections?.();
       }, 4_000);
       evictTimer.unref?.();
     } catch {// Intentionally ignored: server may already be closed.
@@ -671,9 +687,6 @@ async function start() {
     } catch {// Intentionally ignored: pools may already be draining.
     }
   };
-
-  process.on("SIGTERM", () => shutdownHandler("SIGTERM"));
-  process.on("SIGINT", () => shutdownHandler("SIGINT"));
 }
 
 // ── Last-resort process guards (availability-first) ──
