@@ -111,7 +111,7 @@ test("signed-in user: paid course checkout → hosted gateway → return → ver
 
   // 6. Wire contract of the checkout the client actually SENT.
   const state = await trpcState(context.request);
-  expect(state.checkoutCalls.length).toBe(1);
+  expect(state.checkoutCalls).toHaveLength(1);
   const sent = state.checkoutCalls[0];
   expect(sent.courseId).toBe(3);
   expect(sent.paymentMethod).toBe("visa");

@@ -110,9 +110,19 @@ function trackLoads(page: Page): void {
 }
 
 async function loadCount(page: Page): Promise<number> {
-  return page.evaluate(() =>
-    Number(sessionStorage.getItem("__e2e_doc_loads") || "0"),
-  );
+  // ✅ FLAKE FIX (audit 2026-11-30, desktop-recovery poll race): the recovery
+  // flow under test RELOADS the document — an evaluate racing that navigation
+  // destroyed the execution context and failed the whole expect.poll cycle
+  // ("Execution context was destroyed"), ~1-in-3 repeats. A destroyed context
+  // reads as 0 for one poll iteration and the next poll re-reads the real
+  // counter; the surrounding expect.poll assertions decide correctness, so
+  // swallowing only the context-destruction error is safe.
+  return page
+    .evaluate(() => Number(sessionStorage.getItem("__e2e_doc_loads") || "0"))
+    .catch((err: Error) => {
+      if (err.message.includes("Execution context was destroyed")) return 0;
+      throw err;
+    });
 }
 
 /**
