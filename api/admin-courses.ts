@@ -254,7 +254,7 @@ export const adminCoursesProcedures = {
       const { id, videoUrl, ...updates } = input;
       // Explicit type: videoUrl can legitimately be set to null (clears the lesson video).
       const cleanUpdates: Record<string, string | number | boolean | null> = Object.fromEntries(Object.entries(updates).filter(([, v]) => v !== undefined));
-      if (videoUrl !== undefined) cleanUpdates.videoUrl = videoUrl && videoUrl.trim() ? videoUrl.trim() : null;
+      if (videoUrl !== undefined) cleanUpdates.videoUrl = videoUrl?.trim() ? videoUrl.trim() : null;
       if (Object.keys(cleanUpdates).length === 0) return { success: true };
       await db.update(lessons).set(cleanUpdates).where(eq(lessons.id, id));
       return { success: true };
@@ -306,12 +306,18 @@ export const adminCoursesProcedures = {
       const a = normalized[idx];
       const b = normalized[swapIdx];
       const before = new Map(siblings.map((s) => [s.id, s.sortOrder]));
-      for (const row of normalized) {
-        const target = row.id === a.id ? b.sortOrder : row.id === b.id ? a.sortOrder : row.sortOrder;
-        if (target !== before.get(row.id)) {
-          await db.update(lessons).set({ sortOrder: target }).where(eq(lessons.id, row.id));
-        }
-      }
+      // S3358: the per-row target is computed with if/else instead of a nested
+      // ternary. S9382: each renormalization UPDATE touches a different lesson
+      // id, so the independent writes are issued as one parallel batch (final
+      // DB state is identical; no shared accumulators).
+      const pendingSwaps = normalized.map((row) => {
+        let target: number;
+        if (row.id === a.id) target = b.sortOrder;
+        else if (row.id === b.id) target = a.sortOrder;
+        else target = row.sortOrder;
+        return { id: row.id, target };
+      }).filter((u) => u.target !== before.get(u.id));
+      await Promise.all(pendingSwaps.map((u) => db.update(lessons).set({ sortOrder: u.target }).where(eq(lessons.id, u.id))));
       return { success: true, moved: true };
     }),
 

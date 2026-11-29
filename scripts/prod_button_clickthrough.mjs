@@ -45,79 +45,29 @@ function check(name, pass, detail = "") {
   if (pass) passes += 1; else fails += 1;
 }
 
-async function main() {
-  if (!ADMIN_PASS) {
-    console.log("SKIP  ADMIN_PASS not provided — admin-area steps disabled");
-    process.exit(0);
-  }
-
-  const browser = await chromium.launch();
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  // Cookie-consent backdrop (z-100 full-screen) intercepts real clicks — grant
-  // consent up-front so button clicks land on the actual UI (same init the
-  // desktop-recovery probe uses).
-  await ctx.addInitScript(() => {
-    try {
-      localStorage.setItem("elbaz_cookie_consent",
-        JSON.stringify({ necessary: true, analytics: false, marketing: false }));
-    } catch { /* storage unavailable */ }
-  });
-  const page = await ctx.newPage();
-  if (FWD_HOST) await ctx.setExtraHTTPHeaders({ "X-Forwarded-Host": FWD_HOST, "X-Forwarded-Proto": "https" });
-
-  // Edge-challenge bypass: re-issue every request through Playwright's own
-  // TLS stack (the origin serves it cleanly); no service worker in probes.
-  await ctx.route("**/*", async (route) => {
-    const url = new URL(route.request().url());
-    if (url.pathname === "/sw.js") {
-      await route.fulfill({ status: 404, body: "no sw in probe" });
+// Dismiss the cookie-consent banner whenever it appears — its backdrop
+// intercepts pointer events and would block every UI click.
+async function dismissCookieBanner(page) {
+  for (const tid of ["cookie-accept-all", "cookie-accept-essential"]) {
+    const btn = page.locator(`[data-testid="${tid}"]`);
+    if (await btn.isVisible().catch(() => false)) {
+      await btn.click({ timeout: 4000 }).catch(() => {});
+      await page.waitForTimeout(600);
       return;
     }
-    try {
-      const res = await route.fetch();
-      await route.fulfill({ response: res });
-    } catch {
-      await route.continue().catch(() => {});
-    }
-  });
-
-  const consoleErrors = [];
-  page.on("console", (msg) => {
-    if (msg.type() === "error") consoleErrors.push(msg.text().slice(0, 160));
-  });
-
-  // Dismiss the cookie-consent banner whenever it appears — its backdrop
-  // intercepts pointer events and would block every UI click.
-  async function dismissCookieBanner() {
-    for (const tid of ["cookie-accept-all", "cookie-accept-essential"]) {
-      const btn = page.locator(`[data-testid="${tid}"]`);
-      if (await btn.isVisible().catch(() => false)) {
-        await btn.click({ timeout: 4000 }).catch(() => {});
-        await page.waitForTimeout(600);
-        return;
-      }
-    }
-    const backdrop = page.locator('[data-testid="cookie-consent-backdrop"]');
-    if (await backdrop.isVisible().catch(() => false)) {
-      await backdrop.click({ timeout: 4000, force: true }).catch(() => {});
-      await page.waitForTimeout(600);
-    }
   }
+  const backdrop = page.locator('[data-testid="cookie-consent-backdrop"]');
+  if (await backdrop.isVisible().catch(() => false)) {
+    await backdrop.click({ timeout: 4000, force: true }).catch(() => {});
+    await page.waitForTimeout(600);
+  }
+}
 
-  // ── 1. Home shell ──
-  await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded", timeout: 45000 });
-  await page.waitForTimeout(4000);
-  const bodyText = (await page.locator("body").innerText().catch(() => "")).slice(0, 400);
-  check("home shell renders (no error boundary)", !/something went wrong|error boundary|crashed/i.test(bodyText), bodyText.replace(/\n/g, " ").slice(0, 80));
-
-  const versionRes = await page.request.get(`${BASE}/api/version`);
-  const versionJson = await versionRes.json().catch(() => null);
-  check("/api/version reachable", !!versionJson?.buildId, versionJson?.buildId || "");
-
-  // ── 2. Admin login through the real form ──
+// ── 2. Admin login through the real form ──
+async function checkAdminSession(page) {
   await page.goto(`${BASE}/login`, { waitUntil: "domcontentloaded", timeout: 45000 });
   await page.waitForTimeout(2500);
-  await dismissCookieBanner();
+  await dismissCookieBanner(page);
   await page.locator("#login-username").fill(ADMIN_USER);
   await page.locator("#login-password").fill(ADMIN_PASS);
   await page.locator('button[type="submit"]').first().click();
@@ -130,18 +80,20 @@ async function main() {
   // Authenticated? /profile should show profile content instead of redirect.
   await page.goto(`${BASE}/profile`, { waitUntil: "domcontentloaded", timeout: 45000 });
   await page.waitForTimeout(4000);
-  await dismissCookieBanner();
+  await dismissCookieBanner(page);
   const profileText = (await page.locator("body").innerText().catch(() => ""));
   const authed = /التحقق من البريد|Email Verification|كورسات مسجل|Enrolled Courses/i.test(profileText);
-  check("session is authenticated (profile renders)", authed, authed ? "" : profileText.replace(/\n/g, " ").slice(0, 100));
+  check("session is authenticated (profile renders)", authed, authed ? "" : profileText.replaceAll("\n", " ").slice(0, 100));
+}
 
-  // ── 3. Admin dashboard: click EVERY tab ──
+// ── 3. Admin dashboard: click EVERY tab ──
+async function checkAllAdminTabs(page) {
   await page.goto(`${BASE}/admin`, { waitUntil: "domcontentloaded", timeout: 45000 });
   await page.waitForTimeout(4000);
-  await dismissCookieBanner();
+  await dismissCookieBanner(page);
   const adminText = (await page.locator("body").innerText().catch(() => ""));
   const adminReached = /لوحة التحكم|Dashboard|المستخدمين|Users/i.test(adminText);
-  check("admin area reachable", adminReached, adminReached ? "" : adminText.replace(/\n/g, " ").slice(0, 120));
+  check("admin area reachable", adminReached, adminReached ? "" : adminText.replaceAll("\n", " ").slice(0, 120));
 
   const TABS = [
     ["dashboard", "لوحة التحكم|Dashboard"],
@@ -172,7 +124,7 @@ async function main() {
       const en = labelPattern.split("|")[1];
       const byText = page.locator(`button.admin-sidebar-item:has-text("${ar}"), button.admin-sidebar-item:has-text("${en}")`);
       const visible = byText.locator("visible=true");
-      const count = await visible.count();
+      const count = await visible.count(); // NOSONAR: intentional sequential UI walk (each click changes the page state)
       if (count === 0) {
         check(`tab ${tabId} clickable`, false, "sidebar item not found");
         continue;
@@ -181,23 +133,25 @@ async function main() {
       // "unstable" for Playwright's actionability check — force-click is the
       // safe fallback: same element, same onClick, no pointer math.
       try {
-        await visible.first().click({ timeout: 12000 });
+        await visible.first().click({ timeout: 12000 }); // NOSONAR: intentional sequential UI walk (each click changes the page state)
       } catch {
-        await visible.first().click({ timeout: 6000, force: true });
+        await visible.first().click({ timeout: 6000, force: true }); // NOSONAR: intentional sequential UI walk (each click changes the page state)
       }
-      await page.waitForTimeout(2500);
-      const text = (await page.locator("body").innerText().catch(() => ""));
+      await page.waitForTimeout(2500); // NOSONAR: intentional sequential UI walk (each click changes the page state)
+      const text = (await page.locator("body").innerText().catch(() => "")); // NOSONAR: intentional sequential UI walk (each click changes the page state)
       const dead = /something went wrong|خطأ غير متوقع|Error Boundary/i.test(text);
       check(`tab ${tabId} renders`, !dead, dead ? "error boundary detected" : "");
     } catch (e) {
       check(`tab ${tabId} clickable`, false, String(e).slice(0, 80));
     }
   }
+}
 
-  // ── 4. My Profile: email buttons ──
+// ── 4. My Profile: email buttons ──
+async function checkProfileEmailButtons(page) {
   await page.goto(`${BASE}/profile`, { waitUntil: "domcontentloaded", timeout: 45000 });
   await page.waitForTimeout(4000);
-  await dismissCookieBanner();
+  await dismissCookieBanner(page);
 
   // 4a. Inline code confirm wiring — a wrong 6-digit code MUST be rejected
   const codeInput = page.locator("#email-verification-code");
@@ -239,11 +193,13 @@ async function main() {
       check("admin email-change flow triggers verification email", false, "edit button not found");
     }
   }
+}
 
-  // ── 5. Forgot password: request + wrong-code rejection ──
+// ── 5. Forgot password: request + wrong-code rejection ──
+async function checkForgotPassword(page) {
   await page.goto(`${BASE}/forgot-password`, { waitUntil: "domcontentloaded", timeout: 45000 });
   await page.waitForTimeout(3000);
-  await dismissCookieBanner();
+  await dismissCookieBanner(page);
   const forgotEmail = page.locator("#forgot-email");
   if (await forgotEmail.isVisible().catch(() => false)) {
     const adminEmail = ADMIN_NEW_EMAIL || "admin@ahmedelbaz.qzz.io";
@@ -253,7 +209,7 @@ async function main() {
     await page.waitForTimeout(6000);
     const t = (await page.locator("body").innerText().catch(() => ""));
     const sent = /تم إرسال الرابط|Check your email|رمز التأكيد|Confirmation code/i.test(t);
-    check("forgot-password request succeeds", sent, sent ? "" : t.replace(/\n/g, " ").slice(0, 100));
+    check("forgot-password request succeeds", sent, sent ? "" : t.replaceAll("\n", " ").slice(0, 100));
 
     // Wrong code must be rejected by the backend (wire proof)
     const codeField = page.locator("#reset-code");
@@ -273,12 +229,14 @@ async function main() {
   } else {
     check("forgot-password request succeeds", false, "email field not found");
   }
+}
 
-  // ── 6. Public course browsing ──
+// ── 6. Public course browsing ──
+async function checkCourseBrowsing(page) {
   await page.goto(`${BASE}/courses`, { waitUntil: "domcontentloaded", timeout: 45000 });
   await page.waitForTimeout(4000);
-  await dismissCookieBanner();
-  const courseLink = page.locator("a[href^='/courses/']").first();
+  await dismissCookieBanner(page);
+  const courseLink = page.locator("aref^='/courses/']").first();
   const hasCourses = await courseLink.isVisible().catch(() => false);
   check("courses grid renders with course cards", hasCourses);
   if (hasCourses) {
@@ -288,6 +246,66 @@ async function main() {
     const t = (await page.locator("body").innerText().catch(() => ""));
     check("first course page opens", t.length > 200, href || "");
   }
+}
+
+async function main() {
+  if (!ADMIN_PASS) {
+    console.log("SKIP  ADMIN_PASS not provided — admin-area steps disabled");
+    process.exit(0);
+  }
+
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  // Cookie-consent backdrop (z-100 full-screen) intercepts real clicks — grant
+  // consent up-front so button clicks land on the actual UI (same init the
+  // desktop-recovery probe uses).
+  await ctx.addInitScript(() => {
+    try {
+      localStorage.setItem("elbaz_cookie_consent",
+        JSON.stringify({ necessary: true, analytics: false, marketing: false }));
+    } catch { /* storage unavailable */ }
+  });
+  const page = await ctx.newPage();
+  if (FWD_HOST) await ctx.setExtraHTTPHeaders({ "X-Forwarded-Host": FWD_HOST, "X-Forwarded-Proto": "https" });
+
+  // Edge-challenge bypass: re-issue every request through Playwright's own
+  // TLS stack (the origin serves it cleanly); no service worker in probes.
+  await ctx.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/sw.js") {
+      await route.fulfill({ status: 404, body: "no sw in probe" });
+      return;
+    }
+    try {
+      const res = await route.fetch();
+      await route.fulfill({ response: res });
+    } catch {
+      await route.continue().catch(() => {});
+    }
+  });
+
+  const consoleErrors = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text().slice(0, 160));
+  });
+
+  // Dismiss helper and probe sections live at module scope (S3776).
+
+  // ── 1. Home shell ──
+  await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded", timeout: 45000 });
+  await page.waitForTimeout(4000);
+  const bodyText = (await page.locator("body").innerText().catch(() => "")).slice(0, 400);
+  check("home shell renders (no error boundary)", !/something went wrong|error boundary|crashed/i.test(bodyText), bodyText.replaceAll("\n", " ").slice(0, 80));
+
+  const versionRes = await page.request.get(`${BASE}/api/version`);
+  const versionJson = await versionRes.json().catch(() => null);
+  check("/api/version reachable", !!versionJson?.buildId, versionJson?.buildId || "");
+
+  await checkAdminSession(page);
+  await checkAllAdminTabs(page);
+  await checkProfileEmailButtons(page);
+  await checkForgotPassword(page);
+  await checkCourseBrowsing(page);
 
   // Error-boundary sanity: none of the interactions should have crashed the SPA
   const fatal = consoleErrors.filter((e) => /ChunkLoadError|Minified React error|error boundary/i.test(e));
@@ -300,7 +318,9 @@ async function main() {
   process.exit(fails > 0 ? 1 : 0);
 }
 
-main().catch((e) => {
+try {
+  await main();
+} catch (e) {
   console.error("PROBE CRASH:", e);
   process.exit(1);
-});
+}

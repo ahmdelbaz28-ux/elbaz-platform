@@ -118,7 +118,7 @@ def t3(_persist_ms):
     check("T3 Groq answers after the OpenRouter breaker trips", any(k == "text" for k, _ in events) and "موثق" in reply, f"reply={reply[:60]!r} total={total}ms")
     check("T3 no error event", not any(k == "error" for k, _ in events))
     check("T3 fast hand-off (< 15s total)", total < 15_000, f"total={total}ms")
-    ttfb, ctype, events, total = post_stream(msg)
+    _, _, events, total = post_stream(msg)
     check("T3 follow-up request also answers (breaker only skips OpenRouter)", any(k == "text" for k, _ in events) and not any(k == "error" for k, _ in events))
 
 
@@ -188,7 +188,7 @@ def t6(_persist_ms):
     check("T6 terminated with [DONE]", kinds[-1] == "done" if kinds else False)
     check("T6 full kilo exhaustion + groq answer < 15s", total < 15_000, f"total={total}ms")
     # Follow-up: cooling breakers must make the walk skip kilocode instantly.
-    ttfb, ctype, events, total = post_stream(msg)
+    _, _, events, total = post_stream(msg)
     reply = text_of(events)
     models = [p for k, p in events if k == "model"]
     check("T6 follow-up still answered (bot never stops)", "موثق" in reply and MARKER_STREAMED in reply, f"total={total}ms")

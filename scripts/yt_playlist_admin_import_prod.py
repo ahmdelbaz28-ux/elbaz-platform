@@ -28,6 +28,7 @@ STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 PROD = "https://ahmedelbaz.qzz.io"
 OUT = "/home/z/my-project/download"
+DIALOG_SEL = "[role=dialog]"
 subprocess.run(["mkdir", "-p", OUT], check=True)
 
 ADMIN_PW = open("/home/z/my-project/.admin_pw").read().strip()
@@ -211,7 +212,7 @@ with sync_playwright() as p:
     card = pg.locator("div.rounded-xl", has_text="ETAP").first
     card.get_by_role("button", name=re.compile("Lessons|الدروس")).click()
     pg.wait_for_timeout(2500)
-    lessons_dialog = pg.locator("[role=dialog]").filter(has_text=re.compile("Lessons|دروس")).last
+    lessons_dialog = pg.locator(DIALOG_SEL).filter(has_text=re.compile("Lessons|دروس")).last
     check("P4 lessons dialog open", lessons_dialog.is_visible(), "")
 
     n_needed = len(PLAYLIST)
@@ -228,7 +229,7 @@ with sync_playwright() as p:
             lessons_dialog.get_by_role("button", name=re.compile("Add Lesson|إضافة درس")).click()
         pg.wait_for_timeout(2000)
 
-        lesson_form = pg.locator("[role=dialog]").filter(
+        lesson_form = pg.locator(DIALOG_SEL).filter(
             has_text=re.compile("Edit Lesson|New Lesson|تعديل الدرس|درس جديد")).last
         check(f"P4 lesson form open #{i+1}", lesson_form.is_visible(), "")
 
@@ -239,7 +240,7 @@ with sync_playwright() as p:
             lesson_form.get_by_role("button", name=re.compile(
                 "Import from YouTube playlist|استيراد من بلايليست اليوتيوب")).click(timeout=6000)
             pg.wait_for_timeout(4500)
-            playlist_dialog = pg.locator("[role=dialog]").filter(
+            playlist_dialog = pg.locator(DIALOG_SEL).filter(
                 has_text=re.compile("Channel playlist videos|فيديوهات بلايليست القناة")).last
             if playlist_dialog.is_visible():
                 if i == 0:
@@ -252,7 +253,7 @@ with sync_playwright() as p:
         except Exception as e:
             print(f"    ! dialog flow unavailable ({str(e)[:60]}) — direct form fill #{i+1}")
         # clear ONLY the stacked playlist dialog if it's still on top
-        playlist_still = pg.locator("[role=dialog]").filter(
+        playlist_still = pg.locator(DIALOG_SEL).filter(
             has_text=re.compile("Channel playlist videos|فيديوهات بلايليست القناة")).last
         if playlist_still.is_visible():
             pg.keyboard.press("Escape")
@@ -260,7 +261,7 @@ with sync_playwright() as p:
 
         # reopen the lesson form if the escape took it down too
         for attempt in range(3):
-            lesson_form = pg.locator("[role=dialog]").filter(
+            lesson_form = pg.locator(DIALOG_SEL).filter(
                 has_text=re.compile("Edit Lesson|New Lesson|تعديل الدرس|درس جديد")).last
             if lesson_form.is_visible():
                 break

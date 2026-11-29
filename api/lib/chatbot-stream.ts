@@ -129,8 +129,9 @@ type StreamRequest = {
 
 /**
  * Try to pick the NVIDIA provider if available (strongest free model).
+ * S7503: synchronous probe — no await, returns the pick directly.
  */
-async function tryPickNvidiaProvider(systemPrompt: string, tuning: ModeTuning): Promise<PickedProvider | null> {
+function tryPickNvidiaProvider(systemPrompt: string, tuning: ModeTuning): PickedProvider | null {
   if (!nvidiaIsAvailable()) return null;
   if (chatHealth.nvidiaKeyValid === null) {
     validateNvidiaKey();
@@ -142,8 +143,9 @@ async function tryPickNvidiaProvider(systemPrompt: string, tuning: ModeTuning): 
 
 /**
  * Try to pick the Groq provider if available.
+ * S7503: synchronous probe — no await, returns the pick directly.
  */
-async function tryPickGroqProvider(systemPrompt: string, tuning: ModeTuning): Promise<PickedProvider | null> {
+function tryPickGroqProvider(systemPrompt: string, tuning: ModeTuning): PickedProvider | null {
   if (!groqIsAvailable()) return null;
   if (chatHealth.groqKeyValid === null) {
     validateGroqKey();
@@ -262,28 +264,28 @@ export async function pickWorkingModel({
 
   if (mode === "instant") {
     // ─── INSTANT: fastest first — Groq → OpenRouter (fast model) → NVIDIA ───
-    const groqPick = await tryPickGroqProvider(systemPrompt, tuning);
+    const groqPick = tryPickGroqProvider(systemPrompt, tuning);
     if (groqPick) return groqPick;
 
     const openRouterPick = await tryPickOpenRouterProvider(systemPrompt, tuning, webSearch);
     if (openRouterPick) return openRouterPick;
 
     logger.warn("[Chatbot] Groq + OpenRouter unavailable — using NVIDIA for instant mode");
-    const nvidiaPick = await tryPickNvidiaProvider(systemPrompt, tuning);
+    const nvidiaPick = tryPickNvidiaProvider(systemPrompt, tuning);
     if (nvidiaPick) return nvidiaPick;
 
     return null;
   }
 
   // ─── THINKING: strongest first — NVIDIA → OpenRouter → Groq ───
-  const nvidiaPick = await tryPickNvidiaProvider(systemPrompt, tuning);
+  const nvidiaPick = tryPickNvidiaProvider(systemPrompt, tuning);
   if (nvidiaPick) return nvidiaPick;
 
   const openRouterPick = await tryPickOpenRouterProvider(systemPrompt, tuning, webSearch);
   if (openRouterPick) return openRouterPick;
 
   logger.warn("[Chatbot] NVIDIA + OpenRouter unavailable — using Groq for thinking mode");
-  const groqPick = await tryPickGroqProvider(systemPrompt, tuning);
+  const groqPick = tryPickGroqProvider(systemPrompt, tuning);
   if (groqPick) return groqPick;
 
   return null;
@@ -726,6 +728,13 @@ async function streamGroqProvider(
 // OPENROUTER STREAMING (TIER 2)
 // ════════════════════════════════════════════════════════════════════════
 
+/** Append a chat-lane model that is not already in the sweep and still under
+ *  the hard fail threshold (S3776 helper shared by both sweep passes). */
+function addEligibleOpenRouterModel(candidates: string[], modelId: string): void {
+  if (!isChatLaneModel(modelId)) return; // gate: specialists never write chat answers
+  if (!candidates.includes(modelId) && (modelFailCount[modelId] || 0) < 3) candidates.push(modelId);
+}
+
 /**
  * Candidate sweep order for the OpenRouter stream lane: the picked model,
  * then (instant mode) its fast-model lane, then every chat-lane tier model
@@ -734,17 +743,12 @@ async function streamGroqProvider(
 function buildOpenRouterCandidates(picked: PickedProvider): string[] {
   const candidates: string[] = [picked.modelId];
   // Instant mode: fast MoE lane comes right after the preferred model —
-  // the thinking tier-1 model is tried only after every fast option.
+  // the thinking tier-1 model is tried only after every fast option
+  // (specialists are gated out of the instant lane).
   if (picked.tuning.openRouterPreferredModel) {
-    for (const fastModel of INSTANT_FAST_MODELS) {
-      if (!isChatLaneModel(fastModel)) continue; // gate: specialists out of the instant lane
-      if (!candidates.includes(fastModel) && (modelFailCount[fastModel] || 0) < 3) candidates.push(fastModel);
-    }
+    for (const fastModel of INSTANT_FAST_MODELS) addEligibleOpenRouterModel(candidates, fastModel);
   }
-  for (const m of AI_MODELS) {
-    if (!isChatLaneModel(m.id)) continue; // gate: specialists never write chat answers
-    if (!candidates.includes(m.id) && (modelFailCount[m.id] || 0) < 3) candidates.push(m.id);
-  }
+  for (const m of AI_MODELS) addEligibleOpenRouterModel(candidates, m.id);
   return candidates;
 }
 
@@ -815,6 +819,59 @@ async function fetchOpenRouterStreamResponse(
   return response;
 }
 
+/** Handle a failed (non-OK or body-less) OpenRouter stream candidate:
+ *  hard-skip dead model ids (404 — no sweep budget), sniff the account-level
+ *  429 daily-quota breaker, otherwise release the body. Returns whether the
+ *  attempt consumed the sweep budget (false only for 404). */
+async function recordFailedStreamCandidate(modelId: string, response: Response): Promise<boolean> {
+  if (response.status === 404) {
+    // Dead model id — mark skipped (fail threshold) and keep sweeping.
+    modelFailCount[modelId] = 3;
+    logger.warn(`[Chatbot/Stream/OpenRouter] ${modelId} unavailable (HTTP 404) — hard-skipped (no budget cost)`);
+    return false;
+  }
+  // Daily-quota sniff — an account-level 429 arms the shared breaker
+  // so the next request skips OpenRouter instantly (Groq answers).
+  if (response.status === 429) {
+    try {
+      const body = (await response.text()).slice(0, 2_000);
+      if (/free-models-per-(day|month)/i.test(body)) noteOpenRouterDailyLimit();
+    } catch { /* body unreadable — normal 429 handling */ }
+  } else {
+    discardStreamBody(response);
+  }
+  modelFailCount[modelId] = (modelFailCount[modelId] || 0) + 1;
+  logger.warn(`[Chatbot/Stream/OpenRouter] ${modelId} failed (HTTP ${response.status}) — trying next model...`);
+  return true;
+}
+
+/** One OpenRouter stream candidate attempt (S3776 helper — the per-candidate
+ *  fetch/verify/fail accounting leaves the sweep loop). Returns the stream to
+ *  pipe, or the number of real network attempts the failed candidate cost
+ *  (0 = 404 hard-skip; 1 = any other failure) — null never happens. */
+async function attemptOpenRouterStream(
+  request: { messages: ChatApiMessage[]; language?: string; abortSignal?: AbortSignal },
+  picked: PickedProvider,
+  modelId: string,
+  encoder: TextEncoder,
+): Promise<{ stream: ReadableStream<Uint8Array>; model: string } | number> {
+  // Web plugin (thinking accuracy lane): OpenRouter-only, honoring the
+  // shared breaker. On 402/400 → disable + retry THIS model without it.
+  const wantsWeb = picked.webSearch === true && !isWebPluginDisabled();
+  try {
+    const response = await fetchOpenRouterStreamResponse(request, picked, modelId, wantsWeb);
+    if (!response.ok || !response.body) {
+      return await recordFailedStreamCandidate(modelId, response) ? 1 : 0;
+    }
+    const transformStream = buildSSEContentTransformStream(encoder, (usage) => reportTokenUsage("openrouter-stream", modelId, usage));
+    return { stream: response.body.pipeThrough(transformStream), model: modelId };
+  } catch (e) {
+    modelFailCount[modelId] = (modelFailCount[modelId] || 0) + 1;
+    logger.warn(`[Chatbot/Stream/OpenRouter] ${modelId} threw — trying next model...`, { error: String(e) });
+    return 1;
+  }
+}
+
 /**
  * OpenRouter stream — direct fetch + transform that extracts `delta.content`.
  * If the picked model fails, sweeps tier-1 then tier-2 models before giving up.
@@ -834,42 +891,12 @@ async function streamOpenRouterProvider(
   for (const modelId of candidates) {
     if (realAttempts >= 8) break;
     if (request.abortSignal?.aborted) return { error: "aborted" }; // ✅ AUDIT RUN-2 FIX
-    // Web plugin (thinking accuracy lane): OpenRouter-only, honoring the
-    // shared breaker. On 402/400 → disable + retry THIS model without it.
-    const wantsWeb = picked.webSearch === true && !isWebPluginDisabled();
-    try {
-      const response = await fetchOpenRouterStreamResponse(request, picked, modelId, wantsWeb);
-
-      if (!response.ok || !response.body) {
-        if (response.status === 404) {
-          // Dead model id — mark skipped (fail threshold) and keep sweeping.
-          modelFailCount[modelId] = 3;
-          logger.warn(`[Chatbot/Stream/OpenRouter] ${modelId} unavailable (HTTP 404) — hard-skipped (no budget cost)`);
-          continue;
-        }
-        // Daily-quota sniff — an account-level 429 arms the shared breaker
-        // so the next request skips OpenRouter instantly (Groq answers).
-        if (response.status === 429) {
-          try {
-            const body = (await response.text()).slice(0, 2_000);
-            if (/free-models-per-(day|month)/i.test(body)) noteOpenRouterDailyLimit();
-          } catch { /* body unreadable — normal 429 handling */ }
-        } else {
-          discardStreamBody(response);
-        }
-        modelFailCount[modelId] = (modelFailCount[modelId] || 0) + 1;
-        realAttempts++;
-        logger.warn(`[Chatbot/Stream/OpenRouter] ${modelId} failed (HTTP ${response.status}) — trying next model...`);
-        continue;
-      }
-
-      const transformStream = buildSSEContentTransformStream(encoder, (usage) => reportTokenUsage("openrouter-stream", modelId, usage));
-      return { stream: response.body.pipeThrough(transformStream), model: modelId };
-    } catch (e) {
-      modelFailCount[modelId] = (modelFailCount[modelId] || 0) + 1;
-      realAttempts++;
-      logger.warn(`[Chatbot/Stream/OpenRouter] ${modelId} threw — trying next model...`, { error: String(e) });
+    const attempt = await attemptOpenRouterStream(request, picked, modelId, encoder);
+    if (typeof attempt === "number") {
+      realAttempts += attempt;
+      continue;
     }
+    return attempt;
   }
 
   // Safety net: same depth as the non-streaming path — full OpenRouter

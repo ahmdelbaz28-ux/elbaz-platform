@@ -19,8 +19,8 @@ const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 /** Hosts that can carry a video id in their path or query. */
 const YT_HOST_RE = /(^|\.)(youtube\.com|youtube-nocookie\.com|youtu\.be)$/i;
 
-/** Path prefixes that carry a video id in the URL path. */
-const PATH_PREFIXES = ["shorts", "embed", "live", "v"];
+/** Path prefixes that carry a video id in the URL path (S7776: Set membership). */
+const PATH_PREFIXES: ReadonlySet<string> = new Set(["shorts", "embed", "live", "v"]);
 
 /** Path forms: /shorts/ID, /embed/ID, /live/ID, /v/ID, youtu.be/ID, /watch/ID. */
 function extractYouTubeIdFromPath(url: URL): string | null {
@@ -33,7 +33,7 @@ function extractYouTubeIdFromPath(url: URL): string | null {
   }
 
   const [head, tail] = parts;
-  if (head && tail && PATH_PREFIXES.includes(head) && VIDEO_ID_RE.test(tail)) {
+  if (head && tail && PATH_PREFIXES.has(head) && VIDEO_ID_RE.test(tail)) {
     return tail;
   }
 

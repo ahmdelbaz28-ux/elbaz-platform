@@ -8,6 +8,11 @@ import { z } from "zod";
 import { createRouter, publicQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 
+// S4624: the LIKE-escape literals are hoisted out of the term template so the
+// interpolation no longer nests template literals inside a template literal.
+const ESCAPED_PERCENT = String.raw`\%`;
+const ESCAPED_UNDERSCORE = String.raw`\_`;
+
 export const searchRouter = createRouter({
   global: publicQuery
     .input(z.object({
@@ -19,7 +24,7 @@ export const searchRouter = createRouter({
       // ✅ AUDIT RUN-2 (hunter-2g): escape LIKE wildcards so a user query
       // cannot broaden matching with % or _ (same normalization as
       // course-browse.list).
-      const term = `%${input.query.replaceAll("%", String.raw`\%`).replaceAll("_", String.raw`\_`)}%`;
+      const term = `%${input.query.replaceAll("%", ESCAPED_PERCENT).replaceAll("_", ESCAPED_UNDERSCORE)}%`;
       const limit = input.limit;
 
       // PERF: the three searches share only term/limit and are mutually

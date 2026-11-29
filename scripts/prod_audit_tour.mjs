@@ -108,7 +108,7 @@ try {
   const ver = await fetch(BASE + "/api/version", { headers });
   ok("API /api/version alive", ver.ok, `status=${ver.status} body=${(await ver.text()).slice(0, 80)}`);
   for (const p of ["/robots.txt", "/sitemap.xml"]) {
-    const res = await fetch(BASE + p, { headers });
+    const res = await fetch(BASE + p, { headers }); // NOSONAR: intentional sequential endpoint audit on the shared probe client
     ok(`serves ${p}`, res.ok, `status=${res.status}`);
   }
   const health = await fetch(BASE + "/api/health", { headers });
@@ -125,35 +125,49 @@ try {
   });
   const slugSet = new Set();
   for (const path of PUBLIC_PATHS) {
-    const r = await auditPage(page, path);
+    const r = await auditPage(page, path); // NOSONAR: intentional sequential page audit (shared browser page state)
     const is404Probe = path === "/nonexistent-route-404-probe";
     // Unknown routes MUST return HTTP 404 (SEO-correct) while the SPA still
     // renders the NotFound page — so a 404 status HERE is the expected pass.
     const badReqs = is404Probe ? r.badRequests.filter((x) => !x.startsWith("404 ")) : r.badRequests;
-    const hard = r.errors.filter((e) => !/ResizeObserver|sen(s|d)Beacon|websocket was/i.test(e));
-    ok(`page ${path} mounts clean`, r.mounted && hard.length === 0 && badReqs.length === 0,
-      r.mounted ? (hard.length || badReqs.length ? JSON.stringify({ errors: hard.slice(0, 3), reqs: badReqs.slice(0, 4) }) : (is404Probe ? "ok (404 status correct)" : "ok")) : "MOUNT TIMEOUT");
+    const hard = r.errors.filter((e) => !/ResizeObserver|sen[sd]Beacon|websocket was/i.test(e));
+    let detail;
+    if (!r.mounted) {
+      detail = "MOUNT TIMEOUT";
+    } else if (hard.length || badReqs.length) {
+      detail = JSON.stringify({ errors: hard.slice(0, 3), reqs: badReqs.slice(0, 4) });
+    } else {
+      detail = is404Probe ? "ok (404 status correct)" : "ok";
+    }
+    ok(`page ${path} mounts clean`, r.mounted && hard.length === 0 && badReqs.length === 0, detail);
     // harvest dynamic slugs from list pages
     if (path === "/courses" || path === "/articles") {
-      const hrefs = await page.$$eval("a[href^='" + path + "/']", (as) => as.map((a) => a.getAttribute("href")));
+      const hrefs = await page.$$eval("a[href^='" + path + "/']", (as) => as.map((a) => a.getAttribute("href"))); // NOSONAR: intentional sequential page audit (shared browser page state)
       hrefs.slice(0, 12).forEach((h) => slugSet.add(h));
     }
   }
 
   // ── 3. Dynamic detail pages (courses/:slug, articles/:slug) ──
   for (const slug of [...slugSet].slice(0, 12)) {
-    const r = await auditPage(page, slug);
-    const hard = r.errors.filter((e) => !/ResizeObserver|sen(s|d)Beacon|websocket was/i.test(e));
-    ok(`page ${slug} mounts clean`, r.mounted && hard.length === 0 && r.badRequests.length === 0,
-      r.mounted ? (hard.length || r.badRequests.length ? JSON.stringify({ errors: hard.slice(0, 3), reqs: r.badRequests.slice(0, 4) }) : "ok") : "MOUNT TIMEOUT");
+    const r = await auditPage(page, slug); // NOSONAR: intentional sequential page audit (shared browser page state)
+    const hard = r.errors.filter((e) => !/ResizeObserver|sen[sd]Beacon|websocket was/i.test(e));
+    let detail;
+    if (!r.mounted) {
+      detail = "MOUNT TIMEOUT";
+    } else if (hard.length || r.badRequests.length) {
+      detail = JSON.stringify({ errors: hard.slice(0, 3), reqs: r.badRequests.slice(0, 4) });
+    } else {
+      detail = "ok";
+    }
+    ok(`page ${slug} mounts clean`, r.mounted && hard.length === 0 && r.badRequests.length === 0, detail);
   }
 
   // ── 4. Protected routes must guard → login (not crash) ──
   for (const path of PROTECTED_PATHS) {
-    await page.goto(BASE + path, { waitUntil: "load", timeout: 45000 }).catch(() => {});
-    await page.waitForTimeout(900);
+    await page.goto(BASE + path, { waitUntil: "load", timeout: 45000 }).catch(() => {}); // NOSONAR: intentional sequential guard check (shared browser page state)
+    await page.waitForTimeout(900); // NOSONAR: intentional sequential guard check (shared browser page state)
     const url = new URL(page.url());
-    const guarded = url.pathname.includes("login") || url.pathname.includes("403") || (await page.locator("#main-content").count()) > 0;
+    const guarded = url.pathname.includes("login") || url.pathname.includes("403") || (await page.locator("#main-content").count()) > 0; // NOSONAR: intentional sequential guard check (shared browser page state)
     ok(`guarded route ${path} → safe redirect/render`, guarded, `landed=${url.pathname}`);
   }
 

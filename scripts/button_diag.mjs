@@ -91,4 +91,9 @@ async function main() {
 
   await browser.close();
 }
-main().catch((e) => { console.error("DIAG-CRASH", e?.message ?? e); process.exit(2); });
+try {
+  await main();
+} catch (e) {
+  console.error("DIAG-CRASH", e?.message ?? e);
+  process.exit(2);
+}

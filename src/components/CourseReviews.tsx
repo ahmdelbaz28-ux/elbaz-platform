@@ -77,6 +77,27 @@ function reviewCountLabel(lang: "ar" | "en", averageRating: number, total: numbe
   return lang === "ar" ? "لا تقييمات بعد" : "No reviews yet";
 }
 
+/** Toast copy for a rejected review submit (S3776 helper — keeps the
+ *  component's onError branch out of its complexity budget). */
+function reviewSubmitErrorToast(lang: "ar" | "en", err: unknown): void {
+  const code = (err as { data?: { code?: string } } | undefined)?.data?.code;
+  if (code === "FORBIDDEN") {
+    toast.error(lang === "ar" ? "يجب التسجيل في الكورس أولاً قبل إضافة التقييم" : "Enroll in the course before leaving a review");
+  } else {
+    toast.error(lang === "ar" ? "تعذر إرسال التقييم، حاول مرة أخرى" : "Could not submit your review, please try again");
+  }
+}
+
+/** Reviewer display name with the anonymous fallback (S3776 helper). */
+function reviewerNameOrUnknown(r: ReviewItem): string {
+  return r.userName || r.userUsername || "?";
+}
+
+/** Reviewer display name — falls back to a generic "Student" label (S3776). */
+function reviewerDisplayName(r: ReviewItem, lang: "ar" | "en"): string {
+  return r.userName || r.userUsername || (lang === "ar" ? "طالب" : "Student");
+}
+
 /** Write-review button label — "edit" variant once the user has a review. */
 function writeReviewLabel(lang: "ar" | "en", editing: boolean): string {
   if (lang === "ar") return editing ? "تعديل تقييمك" : "اكتب تقييماً";
@@ -111,14 +132,7 @@ export default function CourseReviews({ courseId, averageRating }: { readonly co
       utils.review.myReview.invalidate({ courseId });
       setShowForm(false);
     },
-    onError: (err) => {
-      const code = (err.data as { code?: string } | undefined)?.code;
-      if (code === "FORBIDDEN") {
-        toast.error(lang === "ar" ? "يجب التسجيل في الكورس أولاً قبل إضافة التقييم" : "Enroll in the course before leaving a review");
-      } else {
-        toast.error(lang === "ar" ? "تعذر إرسال التقييم، حاول مرة أخرى" : "Could not submit your review, please try again");
-      }
-    },
+    onError: (err) => reviewSubmitErrorToast(lang, err),
   });
 
   // Prefill the form from the user's existing review.
@@ -262,7 +276,7 @@ export default function CourseReviews({ courseId, averageRating }: { readonly co
                     {r.userAvatar ? (
                       <img
                         src={r.userAvatar}
-                        alt={r.userName || r.userUsername || "?"}
+                        alt={reviewerNameOrUnknown(r)}
                         loading="lazy"
                         decoding="async"
                         draggable={false}
@@ -270,12 +284,12 @@ export default function CourseReviews({ courseId, averageRating }: { readonly co
                       />
                     ) : (
                       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#06b6d4]/15 text-sm font-bold text-[#06b6d4]">
-                        {(r.userName || r.userUsername || "?").charAt(0).toUpperCase()}
+                        {reviewerNameOrUnknown(r).charAt(0).toUpperCase()}
                       </span>
                     )}
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <p className="truncate text-sm font-medium text-[#f0f4f8]">{r.userName || r.userUsername || (lang === "ar" ? "طالب" : "Student")}</p>
+                        <p className="truncate text-sm font-medium text-[#f0f4f8]">{reviewerDisplayName(r, lang)}</p>
                         {/* Brand Kit §7 proof system — ONE green check badge.
                             Truthful by construction: the server enforces that
                             reviews come only from enrolled students, so every

@@ -39,7 +39,7 @@ echo "== run e2e assertions (phase: main = T1-T3) =="
 python3 scripts/web_grounding_e2e.py main
 E2E_EXIT=$?
 
-if [ $E2E_EXIT -eq 0 ]; then
+if [[ $E2E_EXIT -eq 0 ]]; then
   echo "== enable mock/charged (tier1) =="
   DATABASE_URL="$MYSQL_URL" node scripts/seed_mock_provider.mjs enable-charged
 

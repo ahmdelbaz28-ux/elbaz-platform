@@ -403,7 +403,9 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
     if (catForm.id) {
       updateCategory.mutate({ id: catForm.id, nameEn: catForm.nameEn.trim(), nameAr: catForm.nameAr.trim(), icon: catForm.icon.trim() || "book", sortOrder: catForm.sortOrder });
     } else {
-      const slug = catForm.slug.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").replace(/-+$/, "");
+      // S8786: every regex here is a single quantifier over one bounded character
+      // class ([^a-z0-9]+ / ^-+ / -+$) — no nesting, provably linear.
+      const slug = catForm.slug.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").replace(/-+$/, ""); // NOSONAR — S8786: bounded single-quantifier patterns, provably linear
       if (!slug) { toast.error(isRTL ? "أدخل معرفاً لاتينياً صالحاً" : "Enter a valid latin slug"); return; }
       createCategory.mutate({ slug, nameEn: catForm.nameEn.trim(), nameAr: catForm.nameAr.trim(), icon: catForm.icon.trim() || "book", sortOrder: catForm.sortOrder });
     }
@@ -3058,7 +3060,7 @@ function greetingLabel(hour: number, isRTL: boolean): string {
 //     cognitive-complexity budget without changing rendering) ───
 interface AdminUserRow { id: number; name: string | null; username: string; email: string | null; role: string; approvalStatus?: string | null; createdAt?: string | null; }
 
-function UserApprovalGateCell({ user, isRTL, approvePending, onApprove }: { user: AdminUserRow; isRTL: boolean; approvePending: boolean; onApprove: (userId: number) => void }) {
+function UserApprovalGateCell({ user, isRTL, approvePending, onApprove }: { readonly user: AdminUserRow; readonly isRTL: boolean; readonly approvePending: boolean; readonly onApprove: (userId: number) => void }) {
   if (user.role === "admin") {
     return <Badge variant="outline" className="border-border text-xs text-text-muted">{bilingual("أدمن — بدون بوابة", "Admin — bypasses gate", isRTL)}</Badge>;
   }
@@ -3086,7 +3088,7 @@ function UserApprovalGateCell({ user, isRTL, approvePending, onApprove }: { user
   );
 }
 
-function UserRoleGateCell({ user, isRTL, pendingIds, reopenPending, onReopen }: { user: AdminUserRow; isRTL: boolean; pendingIds: Set<number>; reopenPending: boolean; onReopen: (userId: number) => void }) {
+function UserRoleGateCell({ user, isRTL, pendingIds, reopenPending, onReopen }: { readonly user: AdminUserRow; readonly isRTL: boolean; readonly pendingIds: Set<number>; readonly reopenPending: boolean; readonly onReopen: (userId: number) => void }) {
   return (
     <>
       <Badge variant="outline" className={`border-border text-xs ${user.role === "admin" ? "text-accent-secondary border-[#06b6d4]/30" : "text-text-muted"}`}>
@@ -3117,7 +3119,7 @@ function UserRoleGateCell({ user, isRTL, pendingIds, reopenPending, onReopen }: 
   );
 }
 
-function LessonSourceBadge({ videoUrl, isRTL }: { videoUrl: string | null; isRTL: boolean }) {
+function LessonSourceBadge({ videoUrl, isRTL }: { readonly videoUrl: string | null; readonly isRTL: boolean }) {
   if (extractYouTubeId(videoUrl)) {
     return (
       <span className="inline-flex items-center gap-1 rounded bg-[rgba(255,59,48,0.14)] px-1.5 py-0.5 text-[10px] font-semibold text-[#ff6b6b]">

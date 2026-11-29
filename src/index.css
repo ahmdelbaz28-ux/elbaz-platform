@@ -77,8 +77,10 @@
   justify-content: center;
   background: linear-gradient(135deg, rgba(6, 182, 212, 0.22), rgba(37, 99, 235, 0.3));
   border: 1px solid rgba(6, 182, 212, 0.35);
-  /* WCAG AA: darkened cyan — #67e8f9 measured only 1.45:1 on light backgrounds */
-  color: #0e7490;
+  /* WCAG AA: cyan-500 — the badge's translucent cyan tint composites over the
+     dark page background, so the text must stay on the bright side
+     (cyan-700 #0e7490 measured only ~2.7:1 here). */
+  color: #06b6d4;
   font-size: 10.5px;
   font-weight: 700;
   line-height: 1;

@@ -76,7 +76,7 @@ const WEB_INTENT_KEYWORDS: string[] = [
 function intentMatcher(keyword: string): (s: string) => boolean {
   const kw = keyword.trim();
   if (/^[a-z0-9*+#.]{1,4}$/.test(kw)) {
-    const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
     const re = new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`);
     return (s) => re.test(s);
   }
@@ -114,7 +114,7 @@ export interface IntentScanMessage {
 }
 
 function messageText(m: IntentScanMessage | null | undefined): string {
-  if (!m || m.role !== "user") return "";
+  if (m?.role !== "user") return "";
   const content = m.content;
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
@@ -167,7 +167,7 @@ export function webIntentFromMessages(messages: IntentScanMessage[] | null | und
  * block text.
  */
 export function sliceCatalogLite(fullCatalog: string, maxCourses = 8): string {
-  if (!fullCatalog || !fullCatalog.trim()) return "";
+  if (!fullCatalog?.trim()) return "";
   const lines = fullCatalog.split("\n").filter((l) => l.trim().length > 0);
   if (lines.length <= maxCourses) return fullCatalog;
   return lines.slice(0, maxCourses).join("\n");

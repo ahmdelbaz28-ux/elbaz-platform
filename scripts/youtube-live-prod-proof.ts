@@ -30,12 +30,13 @@ function check(label: string, ok: boolean, detail = ""): void {
   // ✅ S5145 (root cure): detail may carry server-provided text — control
   // characters are stripped so a hostile response can never forge log lines.
   const safeDetail = detail.replace(/\p{Cc}+/gu, " ");
+  const suffix = safeDetail ? ` — ${safeDetail}` : "";
   if (ok) {
     pass++;
-    console.log(`  ✓ ${label}${safeDetail ? ` — ${safeDetail}` : ""}`);
+    console.log(`  ✓ ${label}${suffix}`);
   } else {
     fail++;
-    console.log(`  ✗ ${label}${safeDetail ? ` — ${safeDetail}` : ""}`);
+    console.log(`  ✗ ${label}${suffix}`);
   }
 }
 
@@ -53,6 +54,11 @@ function cookieFrom(res: Response, jar: string[]): void {
 // after they pass their strict shape check — anything else aborts the proof.
 // (Same accepted pattern as the oEmbed id check below.)
 function assertShape(value: unknown, pattern: RegExp, label: string): string {
+  // S6551: only scalars may ride this path — String() of an object would
+  // silently produce "[object Object]", so reject non-scalars up front.
+  if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
+    throw new Error(`${label} is not a scalar value`);
+  }
   const s = String(value);
   if (!pattern.test(s)) throw new Error(`${label} failed its shape check`);
   return s;
@@ -112,6 +118,57 @@ interface LessonVideoResult {
   expiresAt?: string;
 }
 
+// S3776 helpers: section 5 (oEmbed verdict) and section 6 (premium gate) are
+// self-contained proof steps and live outside main() to keep it readable.
+async function checkOEmbedVerdict(video: LessonVideoResult | undefined): Promise<void> {
+  if (!video?.youtubeId) return;
+  // ✅ S8476 (root cure): youtubeId comes from the API response — it must
+  // match the YouTube id shape before it is ever embedded into a fetch URL.
+  const oembedId = video.youtubeId;
+  if (!/^[A-Za-z0-9_-]{8,16}$/.test(oembedId)) {
+    check("served video oEmbed verdict = ok (200)", false, "id failed the YouTube shape check");
+    return;
+  }
+  try {
+    const watchUrl = `https://www.youtube.com/watch?v=${oembedId}`;
+    const res = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(watchUrl)}&format=json`, {
+      signal: AbortSignal.timeout(15_000),
+    });
+    check("served video oEmbed verdict = ok (200)", res.ok, `HTTP ${res.status}`);
+    if (res.ok) {
+      const meta = (await res.json()) as { title?: string; author_name?: string };
+      // ✅ S5145 (root cure): provider-supplied strings are sanitized
+      // before they reach the log.
+      const title = (meta.title ?? "").replace(/\p{Cc}+/gu, " ").slice(0, 120);
+      const author = (meta.author_name ?? "").replace(/\p{Cc}+/gu, " ").slice(0, 80);
+      console.log(`  └─ oEmbed: "${title}" — ${author}`);
+    }
+  } catch (err) {
+    check("served video oEmbed verdict = ok (200)", false, String(err));
+  }
+}
+
+async function checkPremiumGate(courses: Array<{ id: number; slug: string; titleAr?: string; isPremium?: boolean }>, jar: string[]): Promise<void> {
+  const premium = courses.find((c) => c.isPremium === true);
+  if (!premium) {
+    console.log("  · no premium course in the feed — gate check skipped");
+    return;
+  }
+  const premiumSlug = assertShape(premium?.slug, /^[a-z0-9][a-z0-9-]{0,80}$/, "premium course slug");
+  const pDetailRes = await trpcCall("course.bySlug", { slug: premiumSlug }, jar);
+  const pDetail = unwrap(pDetailRes.json) as { lessons?: Array<{ id: number; isFree?: boolean }> } | undefined;
+  const paidLesson = pDetail?.lessons?.find((l) => !l.isFree) ?? pDetail?.lessons?.[0];
+  if (!paidLesson) {
+    console.log("  · premium course has no resolvable lesson — gate check skipped");
+    return;
+  }
+  const paidLessonId = assertShape(paidLesson?.id, /^[A-Za-z0-9-]{1,64}$/, "paid lesson id");
+  const pv = await trpcCall("course.lessonVideo", { lessonId: paidLessonId }, jar);
+  const pvBody = unwrap(pv.json) as { __error?: { code?: string } } | undefined;
+  const gated = pv.status !== 200 || (pvBody as { __error?: { code?: string } } | undefined)?.__error !== undefined;
+  check("premium lessonVideo is gated for a non-enrolled user", gated, `HTTP ${pv.status}`);
+}
+
 async function main(): Promise<void> {
   console.log(`\n═══ LIVE YouTube integration proof @ ${BASE} ═══\n`);
 
@@ -161,58 +218,18 @@ async function main(): Promise<void> {
   check("returned id survives extractYouTubeId round-trip", isYouTubeVideoRef(ref) && extractYouTubeId(ref) === video?.youtubeId);
 
   // ── 5) oEmbed verdict for the served id
-  if (video?.youtubeId) {
-    // ✅ S8476 (root cure): youtubeId comes from the API response — it must
-    // match the YouTube id shape before it is ever embedded into a fetch URL.
-    const oembedId = video.youtubeId;
-    if (!/^[A-Za-z0-9_-]{8,16}$/.test(oembedId)) {
-      check("served video oEmbed verdict = ok (200)", false, "id failed the YouTube shape check");
-    } else {
-      try {
-        const res = await fetch(
-          `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${oembedId}`)}&format=json`,
-          { signal: AbortSignal.timeout(15_000) },
-        );
-        check("served video oEmbed verdict = ok (200)", res.ok, `HTTP ${res.status}`);
-        if (res.ok) {
-          const meta = (await res.json()) as { title?: string; author_name?: string };
-          // ✅ S5145 (root cure): provider-supplied strings are sanitized
-          // before they reach the log.
-          const title = (meta.title ?? "").replace(/\p{Cc}+/gu, " ").slice(0, 120);
-          const author = (meta.author_name ?? "").replace(/\p{Cc}+/gu, " ").slice(0, 80);
-          console.log(`  └─ oEmbed: "${title}" — ${author}`);
-        }
-      } catch (err) {
-        check("served video oEmbed verdict = ok (200)", false, String(err));
-      }
-    }
-  }
+  await checkOEmbedVerdict(video);
 
   // ── 6) Premium gate still holds on the YouTube path
-  const premium = courses.find((c) => c.isPremium === true);
-  if (premium) {
-    const premiumSlug = assertShape(premium?.slug, /^[a-z0-9][a-z0-9-]{0,80}$/, "premium course slug");
-    const pDetailRes = await trpcCall("course.bySlug", { slug: premiumSlug }, jar);
-    const pDetail = unwrap(pDetailRes.json) as { lessons?: Array<{ id: number; isFree?: boolean }> } | undefined;
-    const paidLesson = pDetail?.lessons?.find((l) => !l.isFree) ?? pDetail?.lessons?.[0];
-    if (paidLesson) {
-      const paidLessonId = assertShape(paidLesson?.id, /^[A-Za-z0-9-]{1,64}$/, "paid lesson id");
-      const pv = await trpcCall("course.lessonVideo", { lessonId: paidLessonId }, jar);
-      const pvBody = unwrap(pv.json) as { __error?: { code?: string } } | undefined;
-      const gated = pv.status !== 200 || (pvBody as { __error?: { code?: string } } | undefined)?.__error !== undefined;
-      check("premium lessonVideo is gated for a non-enrolled user", gated, `HTTP ${pv.status}`);
-    } else {
-      console.log("  · premium course has no resolvable lesson — gate check skipped");
-    }
-  } else {
-    console.log("  · no premium course in the feed — gate check skipped");
-  }
+  await checkPremiumGate(courses, jar);
 
   console.log(`\nRESULT: ${fail === 0 ? "PASS" : "FAIL"} — ${pass} passed, ${fail} failed\n`);
   process.exit(fail === 0 ? 0 : 1);
 }
 
-main().catch((err) => {
+try {
+  await main();
+} catch (err) {
   console.error("FATAL:", err);
   process.exit(1);
-});
+}

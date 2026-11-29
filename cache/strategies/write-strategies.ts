@@ -106,7 +106,7 @@ class WriteBackStrategy<K extends string, V> {
     }, this.writeDelay);
 
     this.pendingWrites.set(cacheKey, { key, value, timestamp: scheduledAt, timeoutId });
-    return Promise.resolve();
+    return;
   }
 
   delete(key: K): Promise<void> {

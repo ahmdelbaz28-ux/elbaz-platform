@@ -532,8 +532,10 @@
 }
 .admin-sidebar-item.active {
   background: linear-gradient(90deg, rgba(6, 182, 212, 0.16), rgba(6, 182, 212, 0.04));
-  /* WCAG AA: darkened cyan — #22d3ee measured only 1.81:1 on light backgrounds */
-  color: #0e7490;
+  /* WCAG AA: cyan-500 — the active row composites its translucent cyan tint
+     over the dark sidebar gradient, so the text must stay on the bright side
+     (cyan-700 #0e7490 measured only ~2.8:1 here). */
+  color: #06b6d4;
 }
 /* Active rail — logical property so it hugs the reading edge in RTL and LTR */
 .admin-sidebar-item.active::after {
@@ -925,6 +927,7 @@
   .icon-pulse-ring::after,
   .icon-bounce-in,
   .icon-morph,
+  .bento-card,
   .bento-card::after,
   .particle,
   .glitch-text::before,

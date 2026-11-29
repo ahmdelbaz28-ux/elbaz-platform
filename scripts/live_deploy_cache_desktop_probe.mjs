@@ -72,7 +72,7 @@ function probeUrl(target) {
 
 async function get(path, opts = {}) {
   const res = await fetch(probeUrl(path), {
-    headers: { "Accept": "text/html,application/json,*/*", ...headers, ...(opts.headers ?? {}) },
+    headers: { "Accept": "text/html,application/json,*/*", ...headers, ...opts.headers },
     redirect: "manual",
   });
   const body = await res.text();

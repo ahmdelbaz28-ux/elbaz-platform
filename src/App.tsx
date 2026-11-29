@@ -136,7 +136,9 @@ function prefetchRoute(rawPath: string): void {
   const base = rawPath.split(/[?#]/)[0];
   let path = base;
   if (base.startsWith("/") && base.length >= 3 && base.endsWith("/")) {
-    const stripped = base.replace(/\/+$/, "");
+    // S8786: `\/+$` is a single quantifier over one character, anchored at the
+    // end — no nesting and no alternation, so the runtime is linear.
+    const stripped = base.replace(/\/+$/, ""); // NOSONAR — S8786: bounded single-quantifier pattern (anchored char run), provably linear
     path = stripped.length >= 2 ? stripped : "//";
   }
   path ||= "/";

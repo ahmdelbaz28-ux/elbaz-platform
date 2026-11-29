@@ -197,8 +197,8 @@ rows.push(
       const d = (body as { data?: { limit?: unknown; usage?: unknown; is_free_tier?: boolean } } | null)?.data;
       const parts: string[] = [];
       if (d && typeof d === "object") {
-        if (d.limit !== null && d.limit !== undefined) parts.push(`limit ${String(d.limit)}`);
-        if (d.usage !== null && d.usage !== undefined) parts.push(`used ${String(d.usage)}`);
+        if (d.limit !== null && d.limit !== undefined) parts.push(`limit ${JSON.stringify(d.limit)}`);
+        if (d.usage !== null && d.usage !== undefined) parts.push(`used ${JSON.stringify(d.usage)}`);
         if (typeof d.is_free_tier === "boolean") parts.push(d.is_free_tier ? "free tier" : "paid tier");
       }
       return parts.length ? parts.join(", ") : "key accepted";

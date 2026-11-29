@@ -1268,6 +1268,44 @@ async function runThinkingCascade(
   return buildAllTiersFailedResponse(request.language);
 }
 
+/** Per-mode dynamic-router budget: instant gets a tight 10s attempt window,
+ *  thinking a full 20s generation window (S3776 helper — the mode ternary
+ *  leaves the cascade body). */
+function cascadeGenParams(mode: ChatbotMode, tuning: ModeTuning) {
+  return mode === "instant"
+    ? { temperature: tuning.temperature, maxTokens: tuning.maxTokens, attemptTimeoutMs: 10_000, globalBudgetMs: 12_000 }
+    : { temperature: tuning.temperature, maxTokens: tuning.maxTokens, attemptTimeoutMs: 20_000, globalBudgetMs: 22_000 };
+}
+
+/** BYOK lane (bring-your-own-key) — the user's own provider first. Product
+ *  contract: platform models remain the baseline the owner manages; a user
+ *  who registered their own endpoint (chatbot key menu) gets that model
+ *  FIRST, with the same system prompt — Saadat identity, methodology,
+ *  citations and the deterministic citation enforcement all apply verbatim.
+ *  Vision runs the platform two-pass pipeline (see getChatResponse) — not
+ *  here. Persistence escalation (preferLegacy) skips this lane too: it
+ *  already had its shot this request. Any failure (bad key, dead endpoint,
+ *  empty reply) falls through to the platform cascade, so availability can
+ *  only increase. Returns the finished reply, "aborted", or null. */
+async function tryByokLane(
+  request: TextCascadeRequest,
+  systemPrompt: string,
+  tuning: ModeTuning,
+  finish: (reply: string, model: string) => { success: boolean; reply: string; model: string },
+): Promise<{ success: boolean; reply: string; model: string } | "aborted" | null> {
+  if (!request.byok || request.vision || request.preferLegacy) return null;
+  const byokResult = await tryByokChat({
+    config: request.byok,
+    messages: request.messages,
+    systemPrompt,
+    tuning,
+    abortSignal: request.abortSignal,
+  });
+  if (byokResult) return finish(byokResult.reply, byokResult.model);
+  if (request.abortSignal?.aborted) return "aborted";
+  return null;
+}
+
 async function runTextCascade(request: TextCascadeRequest): Promise<{ success: boolean; reply?: string; error?: string; model?: string }> {
   const mode: ChatbotMode = request.mode === "instant" ? "instant" : "thinking";
   const tuning = MODE_TUNING[mode];
@@ -1297,27 +1335,9 @@ async function runTextCascade(request: TextCascadeRequest): Promise<{ success: b
   const webSearch = mode === "thinking" && webIntentFromMessages(request.messages);
 
   // ─── BYOK LANE (bring-your-own-key) — the user's own provider first ──────
-  // Product contract: platform models remain the baseline the owner manages;
-  // a user who registered their own endpoint (chatbot key menu) gets that
-  // model FIRST, with the same system prompt — Saadat identity, methodology,
-  // citations and the deterministic citation enforcement all apply verbatim.
-  // Any failure (bad key, dead endpoint, empty reply) falls straight into the
-  // platform cascade below, so availability can only increase. Vision runs
-  // the platform two-pass pipeline (see getChatResponse) — not here.
-  // Persistence escalation (preferLegacy) skips this lane too: it already
-  // had its shot this request — retry rounds go straight to the resilient
-  // platform backbone instead of re-burning every round on a dead endpoint.
-  if (request.byok && !request.vision && !request.preferLegacy) {
-    const byokResult = await tryByokChat({
-      config: request.byok,
-      messages: request.messages,
-      systemPrompt,
-      tuning,
-      abortSignal: request.abortSignal,
-    });
-    if (byokResult) return finish(byokResult.reply, byokResult.model);
-    if (request.abortSignal?.aborted) return buildAllTiersFailedResponse(request.language);
-  }
+  const byokReply = await tryByokLane(request, systemPrompt, tuning, finish);
+  if (byokReply === "aborted") return buildAllTiersFailedResponse(request.language);
+  if (byokReply) return byokReply;
 
   // ─── DYNAMIC ROUTER (v9) — admin-managed providers first ──────────────
   // Any provider the admin configured in the dashboard (with a valid key and
@@ -1337,9 +1357,7 @@ async function runTextCascade(request: TextCascadeRequest): Promise<{ success: b
       webSearch,
       // ✅ AUDIT RUN-2 FIX: the caller's abort signal reaches the walk.
       abortSignal: request.abortSignal,
-      gen: mode === "instant"
-        ? { temperature: tuning.temperature, maxTokens: tuning.maxTokens, attemptTimeoutMs: 10_000, globalBudgetMs: 12_000 }
-        : { temperature: tuning.temperature, maxTokens: tuning.maxTokens, attemptTimeoutMs: 20_000, globalBudgetMs: 22_000 },
+      gen: cascadeGenParams(mode, tuning),
     });
     if (routed.ok) return finish(routed.result.reply, routed.result.model);
   }

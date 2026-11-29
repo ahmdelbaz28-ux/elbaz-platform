@@ -223,22 +223,19 @@ function subscribeOutcomeToast(
   res: PushOutcome,
   isRTL: boolean,
 ): { type: "success" | "info"; title: string; message: string } {
+  const bi = (ar: string, en: string) => (isRTL ? ar : en);
   if (res.ok) {
     return {
       type: "success",
-      title: isRTL ? "تم تفعيل إشعارات المتصفح ✓" : "Browser notifications enabled ✓",
-      message: isRTL
-        ? "هيوصلك كل جديد حتى والموقع مقفول"
-        : "You'll hear from us even with the site closed",
+      title: bi("تم تفعيل إشعارات المتصفح ✓", "Browser notifications enabled ✓"),
+      message: bi("هيوصلك كل جديد حتى والموقع مقفول", "You'll hear from us even with the site closed"),
     };
   }
   if (res.outcome === "denied") {
     return {
       type: "info",
-      title: isRTL ? "المتصفح محتاج إذنك" : "Browser needs your permission",
-      message: isRTL
-        ? "من أيقونة القفل جنب رابط الموقع اسمح بالإشعارات ثم جرّب تاني"
-        : "Tap the lock icon next to the address bar, allow Notifications, then try again",
+      title: bi("المتصفح محتاج إذنك", "Browser needs your permission"),
+      message: bi("من أيقونة القفل جنب رابط الموقع اسمح بالإشعارات ثم جرّب تاني", "Tap the lock icon next to the address bar, allow Notifications, then try again"),
     };
   }
   if (res.error === PUSH_ERROR_CODES.PUSH_SERVICE_UNAVAILABLE) {
@@ -246,20 +243,14 @@ function subscribeOutcomeToast(
     // the working alternative, never a generic "couldn't enable".
     return {
       type: "info",
-      title: isRTL
-        ? "الإشعارات الخلفية مش متاحة على الجهاز/الشبكة دي"
-        : "Background push isn't available on this device/network",
-      message: isRTL
-        ? "التفاصيل والبدائل جوه مركز الإشعارات — وإشعارات الموقع شغالة زي ما هي"
-        : "Details and alternatives are in the notification center — in-app notifications keep working",
+      title: bi("الإشعارات الخلفية مش متاحة على الجهاز/الشبكة دي", "Background push isn't available on this device/network"),
+      message: bi("التفاصيل والبدائل جوه مركز الإشعارات — وإشعارات الموقع شغالة زي ما هي", "Details and alternatives are in the notification center — in-app notifications keep working"),
     };
   }
   return {
     type: "info",
-    title: isRTL ? "تعذّر تفعيل الإشعارات" : "Couldn't enable notifications",
-    message: isRTL
-      ? "السبب والحل ظاهرين في صف إشعارات المتصفح داخل مركز الإشعارات"
-      : "The reason and the fix are shown in the Browser notifications row inside the notification center",
+    title: bi("تعذّر تفعيل الإشعارات", "Couldn't enable notifications"),
+    message: bi("السبب والحل ظاهرين في صف إشعارات المتصفح داخل مركز الإشعارات", "The reason and the fix are shown in the Browser notifications row inside the notification center"),
   };
 }
 
@@ -530,6 +521,151 @@ function apiBaseUrl(): string {
     : "";
 }
 
+/** Minimal shape of the push subscription JSON payload stored server-side. */
+type PushSubscriptionPayload = {
+  endpoint?: string;
+  keys?: { p256dh?: string; auth?: string };
+};
+
+/** Attempt (or re-attempt) a push subscription against a service-worker registration. */
+type PushSubscribeAttempt = (key: string) => Promise<PushSubscription>;
+
+/** Terminal-outcome sink shared by the subscribe recovery paths — it flips the
+ *  hook's row state, so subscribe() passes its own closure in. */
+type PushFail = (code: string, detail?: string) => PushOutcome;
+
+/**
+ * Resolve the VAPID public key (server is the source of truth) and validate
+ * its structure BEFORE the browser ever sees it. Throws coded Errors.
+ */
+async function fetchPushPublicKey(): Promise<string> {
+  const res = await fetch(`${apiBaseUrl()}/api/notifications/push/public-key`);
+  if (!res.ok) throw new Error(PUSH_ERROR_CODES.KEY_UNAVAILABLE);
+  const data = (await res.json()) as PushPublicKeyResponse;
+  if (!data.enabled || !data.publicKey) throw new Error(PUSH_ERROR_CODES.DISABLED_SERVER);
+  return data.publicKey;
+}
+
+/**
+ * The served key MAY have rotated (or a CDN cached a stale one) — one bounded
+ * retry with a freshly fetched key before giving up. Returns the recovered
+ * subscription, or a terminal device-level PushOutcome once exhausted.
+ */
+async function retrySubscribeWithFreshKey(
+  key: string,
+  attempt: PushSubscribeAttempt,
+  code: string,
+  detail: string,
+  failWithPersistent: PushFail,
+): Promise<PushSubscription | PushOutcome> {
+  try {
+    const fresh = await fetchPushPublicKey();
+    if (fresh && fresh !== key && validateVapidPublicKey(fresh)) {
+      return await attempt(fresh);
+    }
+  } catch (retryErr) {
+    const r = formatPushError(retryErr);
+    const rc = classifyPushException(r.name, r.detail.replace(/^\w+:\s*/, ""));
+    // A transient abort after the fresh-key retry is still device-level
+    // in practice (the key was already correct) — normalize so the row
+    // never renders a device block with the "press again" copy.
+    return failWithPersistent(
+      rc === PUSH_ERROR_CODES.SUBSCRIBE_ABORTED
+        ? PUSH_ERROR_CODES.PUSH_SERVICE_UNAVAILABLE
+        : rc,
+      r.detail,
+    );
+  }
+  return failWithPersistent(code, detail);
+}
+
+/**
+ * SELF-HEAL: retry quietly with backoff inside this same call — the
+ * user never has to re-press for a transient abort (measured
+ * production loop). If EVERY attempt aborts, escalate: the push
+ * backend is refusing on this device/network, and the honest answer
+ * is the unavailable card, not "press again".
+ */
+async function retryAbortedSubscribe(
+  key: string,
+  attempt: PushSubscribeAttempt,
+  detail: string,
+  failWithPersistent: PushFail,
+): Promise<PushSubscription | PushOutcome> {
+  let lastDetail = detail;
+  let lastCode: string = PUSH_ERROR_CODES.SUBSCRIBE_ABORTED;
+  for (const delay of ABORT_RETRY_DELAYS_MS) {
+    await sleep(delay);
+    try {
+      return await attempt(key);
+    } catch (retryErr) {
+      const r = formatPushError(retryErr);
+      lastDetail = r.detail;
+      lastCode = classifyPushException(r.name, r.detail.replace(/^\w+:\s*/, ""));
+      console.error("[Push] subscribe retry refused:", lastDetail);
+      if (lastCode !== PUSH_ERROR_CODES.SUBSCRIBE_ABORTED) {
+        return failWithPersistent(lastCode, lastDetail);
+      }
+    }
+  }
+  return failWithPersistent(
+    lastCode === PUSH_ERROR_CODES.SUBSCRIBE_ABORTED
+      ? PUSH_ERROR_CODES.PUSH_SERVICE_UNAVAILABLE
+      : lastCode,
+    lastDetail,
+  );
+}
+
+/**
+ * Classify a refused subscribe() attempt and run its documented recovery path
+ * (fresh-key retry / transient-abort backoff / terminal escalation). Returns
+ * the recovered subscription, or a terminal PushOutcome when nothing can fix
+ * the refusal inside this call.
+ */
+async function handleSubscribeRefusal(
+  err: unknown,
+  key: string,
+  attempt: PushSubscribeAttempt,
+  failWith: PushFail,
+  failWithPersistent: PushFail,
+): Promise<PushSubscription | PushOutcome> {
+  // NEVER swallow the DOMException: classify it so the UI names the real
+  // cause, and keep the raw exception as the diagnostics detail line.
+  const { detail } = formatPushError(err);
+  console.error("[Push] subscribe() refused:", detail);
+  const code = classifyPushException(err instanceof DOMException ? err.name : (err as Error)?.name ?? "", err instanceof Error ? err.message : String(err));
+  if (code === PUSH_ERROR_CODES.SUBSCRIBE_BAD_KEY) {
+    return retrySubscribeWithFreshKey(key, attempt, code, detail, failWithPersistent);
+  }
+  if (code === PUSH_ERROR_CODES.SUBSCRIBE_ABORTED) {
+    return retryAbortedSubscribe(key, attempt, detail, failWithPersistent);
+  }
+  if (code === PUSH_ERROR_CODES.PUSH_SERVICE_UNAVAILABLE) {
+    // The browser's push backend refused explicitly ("Registration
+    // failed - push service error"). No retry can fix it here.
+    return failWithPersistent(code, detail);
+  }
+  return failWith(code, detail);
+}
+
+/**
+ * Validate the subscription JSON and store the endpoint server-side so
+ * broadcasts fan out to it. Throws coded Errors on failure.
+ */
+async function savePushEndpoint(subJson: PushSubscriptionPayload): Promise<PushSubscriptionPayload> {
+  if (!subJson.endpoint || !subJson.keys?.p256dh || !subJson.keys?.auth) {
+    throw new Error(PUSH_ERROR_CODES.INCOMPLETE);
+  }
+  const saveRes = await fetch(`${apiBaseUrl()}/api/notifications/push/subscribe`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(subJson),
+  });
+  if (saveRes.status === 401) throw new Error(PUSH_ERROR_CODES.AUTH_REQUIRED);
+  if (!saveRes.ok) throw new Error(PUSH_ERROR_CODES.SAVE_FAILED);
+  return subJson;
+}
+
 export function usePushNotification(
   config: PushNotificationConfig = {},
 ): PushNotificationState {
@@ -686,14 +822,7 @@ export function usePushNotification(
 
       // 1. Resolve the VAPID public key (server is the source of truth) and
       //    validate its structure BEFORE the browser ever sees it.
-      const fetchKey = async (): Promise<string | null> => {
-        const res = await fetch(`${apiBaseUrl()}/api/notifications/push/public-key`);
-        if (!res.ok) throw new Error(PUSH_ERROR_CODES.KEY_UNAVAILABLE);
-        const data = (await res.json()) as PushPublicKeyResponse;
-        if (!data.enabled || !data.publicKey) throw new Error(PUSH_ERROR_CODES.DISABLED_SERVER);
-        return data.publicKey;
-      };
-      const appServerKey = vapidPublicKey ?? (await fetchKey());
+      const appServerKey = vapidPublicKey ?? (await fetchPushPublicKey());
       if (!appServerKey || !validateVapidPublicKey(appServerKey)) {
         // Chrome would throw a cryptic InvalidAccessError — name it for real:
         // the SERVER is serving a broken key, the user cannot fix this.
@@ -721,12 +850,7 @@ export function usePushNotification(
       //      then store the endpoint server-side so broadcasts fan out to it.
       //      Returns the verified subscription JSON on success, or a terminal
       //      PushOutcome once every retry path is exhausted.
-      const subscribeAndRegister = async (
-        key: string,
-      ): Promise<
-        | { endpoint?: string; keys?: { p256dh?: string; auth?: string } }
-        | PushOutcome
-      > => {
+      const subscribeAndRegister = async (key: string): Promise<PushSubscriptionPayload | PushOutcome> => {
         const registration = await withTimeout(
           navigator.serviceWorker.ready,
           SW_SUBSCRIBE_READY_TIMEOUT_MS,
@@ -737,91 +861,20 @@ export function usePushNotification(
             userVisibleOnly: true,
             applicationServerKey: urlBase64ToUint8Array(k) as BufferSource,
           });
-        let subscription: PushSubscription | undefined;
+        let subscription: PushSubscription;
         try {
           subscription = await attempt(key);
         } catch (err) {
-          // NEVER swallow the DOMException: classify it so the UI names the real
-          // cause, and keep the raw exception as the diagnostics detail line.
-          const { detail } = formatPushError(err);
-          console.error("[Push] subscribe() refused:", detail);
-          const code = classifyPushException(err instanceof DOMException ? err.name : (err as Error)?.name ?? "", err instanceof Error ? err.message : String(err));
-          if (code === PUSH_ERROR_CODES.SUBSCRIBE_BAD_KEY) {
-            // The served key MAY have rotated (or a CDN cached a stale one) —
-            // one bounded retry with a freshly fetched key before giving up.
-            try {
-              const fresh = await fetchKey();
-              if (fresh && fresh !== key && validateVapidPublicKey(fresh)) {
-                subscription = await attempt(fresh);
-              }
-            } catch (retryErr) {
-              const r = formatPushError(retryErr);
-              const rc = classifyPushException(r.name, r.detail.replace(/^\w+:\s*/, ""));
-              // A transient abort after the fresh-key retry is still device-level
-              // in practice (the key was already correct) — normalize so the row
-              // never renders a device block with the "press again" copy.
-              return failWithPersistent(
-                rc === PUSH_ERROR_CODES.SUBSCRIBE_ABORTED
-                  ? PUSH_ERROR_CODES.PUSH_SERVICE_UNAVAILABLE
-                  : rc,
-                r.detail,
-              );
-            }
-            if (!subscription) return failWithPersistent(code, detail);
-          } else if (code === PUSH_ERROR_CODES.SUBSCRIBE_ABORTED) {
-            // SELF-HEAL: retry quietly with backoff inside this same call — the
-            // user never has to re-press for a transient abort (measured
-            // production loop). If EVERY attempt aborts, escalate: the push
-            // backend is refusing on this device/network, and the honest answer
-            // is the unavailable card, not "press again".
-            let lastDetail = detail;
-            let lastCode: string = PUSH_ERROR_CODES.SUBSCRIBE_ABORTED;
-            for (const delay of ABORT_RETRY_DELAYS_MS) {
-              await sleep(delay);
-              try {
-                subscription = await attempt(key);
-                break;
-              } catch (retryErr) {
-                const r = formatPushError(retryErr);
-                lastDetail = r.detail;
-                lastCode = classifyPushException(r.name, r.detail.replace(/^\w+:\s*/, ""));
-                console.error("[Push] subscribe retry refused:", lastDetail);
-                if (lastCode !== PUSH_ERROR_CODES.SUBSCRIBE_ABORTED) break;
-              }
-            }
-            if (!subscription) {
-              return failWithPersistent(
-                lastCode === PUSH_ERROR_CODES.SUBSCRIBE_ABORTED
-                  ? PUSH_ERROR_CODES.PUSH_SERVICE_UNAVAILABLE
-                  : lastCode,
-                lastDetail,
-              );
-            }
-          } else if (code === PUSH_ERROR_CODES.PUSH_SERVICE_UNAVAILABLE) {
-            // The browser's push backend refused explicitly ("Registration
-            // failed - push service error"). No retry can fix it here.
-            return failWithPersistent(code, detail);
-          } else {
-            return failWith(code, detail);
-          }
+          // NEVER swallow the DOMException: classify it and run the documented
+          // recovery paths (fresh-key retry, transient-abort backoff) or
+          // escalate to a terminal outcome — see handleSubscribeRefusal.
+          const recovered = await handleSubscribeRefusal(err, key, attempt, failWith, failWithPersistent);
+          if ("ok" in recovered) return recovered;
+          subscription = recovered;
         }
 
         // Store the endpoint server-side so broadcasts fan out to it.
-        const subJson = subscription.toJSON() as {
-          endpoint?: string;
-          keys?: { p256dh?: string; auth?: string };
-        };
-        if (!subJson.endpoint || !subJson.keys?.p256dh || !subJson.keys?.auth) {
-          throw new Error(PUSH_ERROR_CODES.INCOMPLETE);
-        }
-        const saveRes = await fetch(`${apiBaseUrl()}/api/notifications/push/subscribe`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(subJson),
-        });
-        if (saveRes.status === 401) throw new Error(PUSH_ERROR_CODES.AUTH_REQUIRED);
-        if (!saveRes.ok) throw new Error(PUSH_ERROR_CODES.SAVE_FAILED);
-        return subJson;
+        return savePushEndpoint(subscription.toJSON() as PushSubscriptionPayload);
       };
       const subOrOutcome = await subscribeAndRegister(appServerKey);
       if ("ok" in subOrOutcome) return subOrOutcome;

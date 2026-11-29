@@ -81,7 +81,7 @@ export class CourseDetailPage {
             )
           )
             .map((lessonText) => lessonText?.trim() ?? "")
-            .filter((lessonText) => lessonText);
+            .filter(Boolean);
 
           return title ? { title, lessons } : null;
         }),

@@ -320,7 +320,7 @@ function groupSegments(cps: number[], resolved: Array<"R" | "L">): Seg[] {
   for (let i = 0; i < cps.length; i++) {
     const rtl = resolved[i] === "R";
     const last = segs.at(-1);
-    if (!last || last.rtl !== rtl) segs.push({ rtl, cps: [cps[i]] });
+    if (last?.rtl !== rtl) segs.push({ rtl, cps: [cps[i]] });
     else last.cps.push(cps[i]);
   }
   return segs;
