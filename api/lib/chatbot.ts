@@ -317,7 +317,7 @@ export async function tryGroq(
     if (data.error) {
       chatHealth.groqConsecFails++;
       chatHealth.groqLastFailTime = Date.now();
-      logger.warn("[Chatbot/Groq] provider error envelope", { model: modelId, error: String(data.error).slice(0, 180) });
+      logger.warn("[Chatbot/Groq] provider error envelope", { model: modelId, error: JSON.stringify(data.error).slice(0, 180) });
       return null;
     }
 
@@ -458,7 +458,7 @@ async function tryNvidiaModel(
     if (data.error) {
       chatHealth.nvidiaConsecFails++;
       chatHealth.nvidiaLastFailTime = Date.now();
-      logger.warn("[Chatbot/NVIDIA] provider error envelope", { model: modelId, error: String(data.error).slice(0, 180) });
+      logger.warn("[Chatbot/NVIDIA] provider error envelope", { model: modelId, error: JSON.stringify(data.error).slice(0, 180) });
       return null;
     }
 
@@ -562,40 +562,12 @@ export async function validateOpenRouterKey(): Promise<boolean> {
   }
 }
 
-export async function tryModel(
-  modelId: string,
-  messages: ChatApiMessage[],
-  systemPrompt: string,
-  timeoutMs: number,
-  tuning: ModeTuning = MODE_TUNING.thinking,
-  webSearch = false,
-  abortSignal?: AbortSignal,
-): Promise<{ reply: string; model: string } | null> {
-  let controller: AbortController | null = null;
-  let timeoutId: ReturnType<typeof setTimeout> | null = null;
-
-  // Web plugin only on OpenRouter (the only API that understands `plugins`),
-  // honoring the shared 10-minute circuit breaker from ai-router.
-  const wantsWeb = webSearch && !isWebPluginDisabled();
-  const buildBody = () => JSON.stringify({
-    model: modelId,
-    messages: [
-      { role: "system", content: systemPrompt },
-      ...messages.map((m) => ({ role: m.role, content: m.content })),
-    ],
-    temperature: tuning.temperature,
-    max_tokens: tuning.maxTokens,
-    ...(wantsWeb ? { plugins: [WEB_PLUGIN_BODY] } : {}),
-  });
-
+// ── OpenRouter single-attempt POST — one fetch with its own abort timer ──
+async function postOpenRouter(body: string, timeoutMs: number, abortSignal?: AbortSignal): Promise<Response> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => { controller.abort(); }, timeoutMs);
   try {
-    controller = new AbortController();
-    // Web attempts get a tight budget (search runs before generation — a
-    // plugin'd call that cannot start fast is a bad candidate; never let it
-    // hold the full tier timeout).
-    timeoutId = setTimeout(() => { controller!.abort(); }, wantsWeb ? Math.min(timeoutMs, 8_000) : timeoutMs);
-
-    let response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    return await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       headers: {
         "Authorization": `Bearer ${OPENROUTER_API_KEY}`,
@@ -605,8 +577,64 @@ export async function tryModel(
       },
       // ✅ Review fix: caller abort cancels the in-flight OpenRouter fetch.
       signal: withCallerAbort(abortSignal, controller.signal),
-      body: buildBody(),
+      body,
     });
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+/**
+ * Non-OK OpenRouter response: sniff an account-level daily-quota 429 for the
+ * shared 30-min breaker (the WHOLE legacy sweep is then skipped next round),
+ * discard every other unread body (socket hygiene), and count one strike
+ * against the model.
+ */
+async function handleOpenRouterFailure(response: Response, modelId: string): Promise<void> {
+  if (response.status === 429) {
+    try {
+      const body = (await response.text()).slice(0, 2_000);
+      if (/free-models-per-(day|month)/i.test(body)) noteOpenRouterDailyLimit();
+    } catch { /* body unreadable — normal 429 handling */ }
+  } else {
+    discardBody(response);
+  }
+  modelFailCount[modelId] = (modelFailCount[modelId] || 0) + 1;
+}
+
+/** Which mode-lane record does this tuning belong to? (undefined → thinking) */
+function chatModeKey(tuning: ModeTuning | undefined): "thinking" | "instant" {
+  return tuning === MODE_TUNING.instant ? "instant" : "thinking";
+}
+
+export async function tryModel(
+  modelId: string,
+  messages: ChatApiMessage[],
+  systemPrompt: string,
+  timeoutMs: number,
+  tuning: ModeTuning = MODE_TUNING.thinking,
+  webSearch = false,
+  abortSignal?: AbortSignal,
+): Promise<{ reply: string; model: string } | null> {
+  // Web plugin only on OpenRouter (the only API that understands `plugins`),
+  // honoring the shared 10-minute circuit breaker from ai-router.
+  const wantsWeb = webSearch && !isWebPluginDisabled();
+  const buildBody = (withWeb: boolean) => JSON.stringify({
+    model: modelId,
+    messages: [
+      { role: "system", content: systemPrompt },
+      ...messages.map((m) => ({ role: m.role, content: m.content })),
+    ],
+    temperature: tuning.temperature,
+    max_tokens: tuning.maxTokens,
+    ...(withWeb ? { plugins: [WEB_PLUGIN_BODY] } : {}),
+  });
+
+  try {
+    // Web attempts get a tight budget (search runs before generation — a
+    // plugin'd call that cannot start fast is a bad candidate; never let it
+    // hold the full tier timeout).
+    let response = await postOpenRouter(buildBody(wantsWeb), wantsWeb ? Math.min(timeoutMs, 8_000) : timeoutMs, abortSignal);
 
     // Same breaker contract as ai-router.attemptUpstream: a 402/400 received
     // WITH the plugin attached is billing/compat, not a model problem —
@@ -614,35 +642,13 @@ export async function tryModel(
     if (!response.ok && wantsWeb && (response.status === 402 || response.status === 400)) {
       disableWebPluginFor();
       logger.warn(`[Chatbot/OpenRouter] web plugin rejected (HTTP ${response.status}) — retrying ${modelId} without it`);
-      // ✅ ROOT-CURE (2026-11-13): the first (mostly consumed) timer is
-      // cleared and a FRESH full timeout is armed — the previous code reused
-      // the same controller, so the retry could fire with ~0s left and abort
-      // instantly, counting as a model failure it never gave a chance.
-      if (timeoutId) clearTimeout(timeoutId);
-      controller = new AbortController();
-      timeoutId = setTimeout(() => { controller!.abort(); }, timeoutMs);
-      response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${OPENROUTER_API_KEY}`,
-          "Content-Type": "application/json",
-          "HTTP-Referer": "https://ahmedelbaz.qzz.io",
-          "X-Title": "Elbaz LMS Chatbot",
-        },
-        signal: withCallerAbort(abortSignal, controller.signal),
-        body: JSON.stringify({
-          model: modelId,
-          messages: [
-            { role: "system", content: systemPrompt },
-            ...messages.map((m) => ({ role: m.role, content: m.content })),
-          ],
-          temperature: tuning.temperature,
-          max_tokens: tuning.maxTokens,
-        }),
-      });
+      // ✅ ROOT-CURE (2026-11-13): the retry always arms a FRESH full-timeout
+      // attempt (postOpenRouter owns one controller+timer per attempt) — the
+      // previous code reused the same controller, so the retry could fire
+      // with ~0s left and abort instantly, counting as a model failure it
+      // never gave a chance.
+      response = await postOpenRouter(buildBody(false), timeoutMs, abortSignal);
     }
-
-    if (timeoutId) clearTimeout(timeoutId);
 
     if (response.status === 401) {
       logger.error("[Chatbot/OpenRouter] API key returned 401 Unauthorized — key is invalid or expired");
@@ -653,17 +659,7 @@ export async function tryModel(
     }
 
     if (!response.ok) {
-      // Daily-quota sniff — an account-level OpenRouter 429 arms the shared
-      // 30-min breaker so the WHOLE legacy sweep is skipped next round.
-      if (response.status === 429) {
-        try {
-          const body = (await response.text()).slice(0, 2_000);
-          if (/free-models-per-(day|month)/i.test(body)) noteOpenRouterDailyLimit();
-        } catch { /* body unreadable — normal 429 handling */ }
-      } else {
-        discardBody(response);
-      }
-      modelFailCount[modelId] = (modelFailCount[modelId] || 0) + 1;
+      await handleOpenRouterFailure(response, modelId);
       return null;
     }
 
@@ -689,12 +685,10 @@ export async function tryModel(
     chatHealth.lastWorkingModel = modelId;
     chatHealth.lastWorkingTime = Date.now();
     // Record per-mode so the other mode never inherits this model shortcut
-    const modeKey: "thinking" | "instant" = tuning === MODE_TUNING.instant ? "instant" : "thinking";
-    chatHealth.lastWorkingByMode[modeKey] = { model: modelId, time: Date.now() };
+    chatHealth.lastWorkingByMode[chatModeKey(tuning)] = { model: modelId, time: Date.now() };
 
     return { reply: reply.trim(), model: modelId };
   } catch {
-    if (timeoutId) clearTimeout(timeoutId);
     modelFailCount[modelId] = (modelFailCount[modelId] || 0) + 1;
     return null;
   }
@@ -710,9 +704,8 @@ export async function tryLastWorkingModel(
 ): Promise<{ reply: string; model: string } | null> {
   // Mode-scoped shortcut: each mode only reuses a model that THIS mode
   // previously succeeded with — no cross-mode inheritance in either direction.
-  const modeKey: "thinking" | "instant" = tuning === MODE_TUNING.instant ? "instant" : "thinking";
-  const entry = chatHealth.lastWorkingByMode[modeKey];
-  if (!entry || !entry.model) return null;
+  const entry = chatHealth.lastWorkingByMode[chatModeKey(tuning)];
+  if (!entry?.model) return null;
   if ((Date.now() - entry.time) >= 300000) return null;
   if ((modelFailCount[entry.model] || 0) >= 3) return null;
   // Chat-lane gate — a below-bar specialist must never be re-picked because
@@ -721,58 +714,85 @@ export async function tryLastWorkingModel(
   return await tryModel(entry.model, messages, systemPrompt, tierTimeouts[1], tuning, webSearch, abortSignal);
 }
 
+// ✅ TOKEN OPTIMIZATION (v3.6.0) — ATTEMPT BUDGET: every failed attempt
+// re-bills the FULL prompt (system + history ≈ 12-22k tokens on a real
+// request) on a DIFFERENT model that cannot reuse the prefix cache. A
+// degraded sweep of 16+ chat-lane models used to cost up to ~20 full-payload
+// calls for ONE user message. Ten attempts preserve the availability
+// contract (10 distinct models before giving up) while capping the worst
+// case; the endpoint's persistence loop still retries afterwards.
+const MAX_SWEEP_ATTEMPTS = 10;
+
+/** Mutable sweep budget threaded through the tier walk. */
+interface SweepBudget {
+  /** Remaining plugin'd attempts (web budget — at most two). */
+  webBudget: number;
+  /** Full-payload calls spent across the whole sweep. */
+  attempts: number;
+}
+
+/** Immutable per-sweep context: what to dial, with which tuning/timeouts. */
+interface SweepContext {
+  messages: ChatApiMessage[];
+  systemPrompt: string;
+  tierTimeouts: Record<number, number>;
+  tuning?: ModeTuning;
+  abortSignal?: AbortSignal;
+}
+
+/** Walk one tier's chat-lane models under the shared attempt budget. */
+async function sweepTier(tier: number, ctx: SweepContext, budget: SweepBudget): Promise<{ reply: string; model: string } | null> {
+  let tierTried = 0;
+  let tierSkipped = 0;
+  for (const model of AI_MODELS) {
+    if (ctx.abortSignal?.aborted) return null; // ✅ AUDIT RUN-2 FIX
+    if (budget.attempts >= MAX_SWEEP_ATTEMPTS) {
+      logger.warn(`[Chatbot/OpenRouter] sweep attempt budget exhausted (${MAX_SWEEP_ATTEMPTS} full-payload calls) — stopping the tier walk`, { tier });
+      return null;
+    }
+    // Chat-lane gate — specialists (code/docs/tiny/allam/gemma) never write
+    // chat answers even from the legacy static sweep.
+    if (model.tier !== tier || !isChatLaneModel(model.id)) continue;
+    if ((modelFailCount[model.id] || 0) >= 3) {
+      tierSkipped++;
+      continue;
+    }
+    tierTried++;
+    budget.attempts++;
+    const useWeb = budget.webBudget > 0;
+    if (useWeb) budget.webBudget--;
+    const result = await tryModel(model.id, ctx.messages, ctx.systemPrompt, ctx.tierTimeouts[tier], ctx.tuning, useWeb, ctx.abortSignal);
+    if (result) return result;
+  }
+  logger.info(`[Chatbot/OpenRouter] Tier ${tier}: tried ${tierTried}, skipped ${tierSkipped}`);
+  return null;
+}
+
+/** Trailing-params bundle for the tiered sweep. */
+interface TierSweepOptions {
+  tierTimeouts: Record<number, number>;
+  globalStartTime: number;
+  globalTimeoutMs: number;
+  tuning?: ModeTuning;
+  webSearch?: boolean;
+  abortSignal?: AbortSignal;
+}
+
 export async function tryModelsByTier(
   messages: ChatApiMessage[],
   systemPrompt: string,
-  tierTimeouts: Record<number, number>,
-  globalStartTime: number,
-  globalTimeoutMs: number,
-  tuning?: ModeTuning,
-  webSearch = false,
-  abortSignal?: AbortSignal,
+  sweep: TierSweepOptions,
 ): Promise<{ reply: string; model: string } | null> {
   // WEB BUDGET — at most two plugin'd attempts (first + one fast-fail spare);
   // the rest of the sweep runs plugin-free so search latency never stacks.
-  let webBudget = webSearch ? 2 : 0;
-  // ✅ TOKEN OPTIMIZATION (v3.6.0) — ATTEMPT BUDGET: every failed attempt
-  // re-bills the FULL prompt (system + history ≈ 12-22k tokens on a real
-  // request) on a DIFFERENT model that cannot reuse the prefix cache. A
-  // degraded sweep of 16+ chat-lane models used to cost up to ~20 full-payload
-  // calls for ONE user message. Ten attempts preserve the availability
-  // contract (10 distinct models before giving up) while capping the worst
-  // case; the endpoint's persistence loop still retries afterwards.
-  const MAX_SWEEP_ATTEMPTS = 10;
-  let sweepAttempts = 0;
+  const budget: SweepBudget = { webBudget: sweep.webSearch === true ? 2 : 0, attempts: 0 };
+  const ctx: SweepContext = { messages, systemPrompt, tierTimeouts: sweep.tierTimeouts, tuning: sweep.tuning, abortSignal: sweep.abortSignal };
   for (let tier = 1; tier <= 4; tier++) {
-    if (abortSignal?.aborted) return null; // ✅ AUDIT RUN-2 FIX: stop on abort
-    let tierTried = 0;
-    let tierSkipped = 0;
-
-    for (const model of AI_MODELS) {
-      if (abortSignal?.aborted) return null; // ✅ AUDIT RUN-2 FIX
-      if (sweepAttempts >= MAX_SWEEP_ATTEMPTS) {
-        logger.warn(`[Chatbot/OpenRouter] sweep attempt budget exhausted (${MAX_SWEEP_ATTEMPTS} full-payload calls) — stopping the tier walk`, { tier });
-        return null;
-      }
-      if (model.tier !== tier) continue;
-      // Chat-lane gate — specialists (code/docs/tiny/allam/gemma) never write
-      // chat answers even from the legacy static sweep.
-      if (!isChatLaneModel(model.id)) continue;
-      if ((modelFailCount[model.id] || 0) >= 3) {
-        tierSkipped++;
-        continue;
-      }
-      tierTried++;
-      sweepAttempts++;
-      const useWeb = webBudget > 0;
-      if (useWeb) webBudget--;
-      const result = await tryModel(model.id, messages, systemPrompt, tierTimeouts[tier], tuning, useWeb, abortSignal);
-      if (result) return result;
-    }
-
-    logger.info(`[Chatbot/OpenRouter] Tier ${tier}: tried ${tierTried}, skipped ${tierSkipped}`);
-    if (Date.now() - globalStartTime > globalTimeoutMs) {
-      logger.warn(`[Chatbot/OpenRouter] Global timeout reached (${Math.round((Date.now() - globalStartTime) / 1000)}s)`);
+    if (sweep.abortSignal?.aborted) return null; // ✅ AUDIT RUN-2 FIX: stop on abort
+    const result = await sweepTier(tier, ctx, budget);
+    if (result) return result;
+    if (Date.now() - sweep.globalStartTime > sweep.globalTimeoutMs) {
+      logger.warn(`[Chatbot/OpenRouter] Global timeout reached (${Math.round((Date.now() - sweep.globalStartTime) / 1000)}s)`);
       break;
     }
   }
@@ -822,6 +842,34 @@ export async function tryAllModelsAsLastResort(
   return null;
 }
 
+/** Reset the 3-strike fail counters when the 10-minute reset window elapsed. */
+function resetStaleModelFailCounters(): void {
+  if (!chatHealth.modelFailResetTime || Date.now() - chatHealth.modelFailResetTime > 600000) {
+    for (const k in modelFailCount) { modelFailCount[k] = 0; }
+    chatHealth.modelFailResetTime = Date.now();
+  }
+}
+
+/**
+ * Instant lane's fast MoE walk — SHORT 8s timeouts so one hanging model
+ * costs 8s, not the request.
+ */
+async function tryInstantFastModels(
+  messages: ChatApiMessage[],
+  systemPrompt: string,
+  tuning: ModeTuning,
+  webSearch: boolean,
+  abortSignal?: AbortSignal,
+): Promise<{ reply: string; model: string } | null> {
+  for (const fastModel of INSTANT_FAST_MODELS) {
+    if (!isChatLaneModel(fastModel)) continue; // gate: specialists out of the instant lane
+    if ((modelFailCount[fastModel] || 0) >= 3) continue;
+    const fastResult = await tryModel(fastModel, messages, systemPrompt, 8000, tuning, webSearch, abortSignal);
+    if (fastResult) return fastResult;
+  }
+  return null;
+}
+
 export async function openRouterFallback(
   messages: ChatApiMessage[],
   systemPrompt: string,
@@ -844,10 +892,7 @@ export async function openRouterFallback(
     return null;
   }
 
-  if (!chatHealth.modelFailResetTime || Date.now() - chatHealth.modelFailResetTime > 600000) {
-    for (const k in modelFailCount) { modelFailCount[k] = 0; }
-    chatHealth.modelFailResetTime = Date.now();
-  }
+  resetStaleModelFailCounters();
 
   const globalStartTime = Date.now();
 
@@ -859,15 +904,18 @@ export async function openRouterFallback(
   // not the request, and instant never lands on thinking's tier-1 model
   // while any fast model is alive.
   if (t.openRouterPreferredModel) {
-    for (const fastModel of INSTANT_FAST_MODELS) {
-      if (!isChatLaneModel(fastModel)) continue; // gate: specialists out of the instant lane
-      if ((modelFailCount[fastModel] || 0) >= 3) continue;
-      const fastResult = await tryModel(fastModel, messages, systemPrompt, 8000, t, webSearch, abortSignal);
-      if (fastResult) return fastResult;
-    }
+    const fastResult = await tryInstantFastModels(messages, systemPrompt, t, webSearch, abortSignal);
+    if (fastResult) return fastResult;
   }
 
-  const tierResult = await tryModelsByTier(messages, systemPrompt, t.openRouterTierTimeouts, globalStartTime, t.openRouterGlobalTimeoutMs, t, webSearch, abortSignal);
+  const tierResult = await tryModelsByTier(messages, systemPrompt, {
+    tierTimeouts: t.openRouterTierTimeouts,
+    globalStartTime,
+    globalTimeoutMs: t.openRouterGlobalTimeoutMs,
+    tuning: t,
+    webSearch,
+    abortSignal,
+  });
   if (tierResult) return tierResult;
 
   // Last resort = pure availability: never pay plugin latency here.
@@ -925,7 +973,7 @@ export async function tryGroqTier(
     return null;
   }
   if (chatHealth.groqKeyValid === null) {
-    await validateGroqKey();
+    validateGroqKey();
   }
   if (!groqIsAvailable()) return null;
 
@@ -1046,7 +1094,8 @@ export async function getChatResponse(request: {
  * Shared by the plain text path (getChatResponse) and PASS 2 of the vision
  * flow (getVisionResponse answers from the image description via THIS).
  */
-async function runTextCascade(request: {
+/** Shared request shape for the text cascade (see getChatResponse). */
+interface TextCascadeRequest {
   messages: ChatApiMessage[];
   language?: string;
   mode?: "thinking" | "instant";
@@ -1075,16 +1124,23 @@ async function runTextCascade(request: {
   preferLegacy?: boolean;
   /** ✅ AUDIT RUN-2 FIX: checked between lanes — abandoned requests stop. */
   abortSignal?: AbortSignal;
-}): Promise<{ success: boolean; reply?: string; error?: string; model?: string }> {
-  const mode: ChatbotMode = request.mode === "instant" ? "instant" : "thinking";
-  const tuning = MODE_TUNING[mode];
-  // ✅ SKILLNET ROUTING (v3.5.0): the latest user message is the routing
-  // signal — the skill router injects only the relevant domain cores/packs.
-  const routingSignal = extractRoutingSignal(request.messages);
+}
+
+/**
+ * Build the cascade system prompt: mode + skillnet routing signal + the
+ * intent-gated expert cores. Returns the prompt plus the cables-gate flag
+ * the citation enforcer needs.
+ */
+function buildCascadePrompt(
+  request: TextCascadeRequest,
+  mode: ChatbotMode,
+  lang: "ar" | "en",
+  routingSignal: string,
+): { systemPrompt: string; cablesIntentActive: boolean } {
   // ✅ SAADAT ACADEMIC CORE (v1.1.0): academic-intent-gated RAG block from
   // the Solutions-Manual knowledge base ("" for non-academic queries →
   // prompt unchanged). Built once here; the same block serves every lane.
-  const saadatContext = buildSaadatContextBlock(routingSignal, request.language === "ar" ? "ar" : "en", mode);
+  const saadatContext = buildSaadatContextBlock(routingSignal, lang, mode);
   // ✅ CABLES & EGYPTIAN-CODE EXPERT CORE (v1.0.0): cables-intent-gated block
   // from the Elsewedy-catalogue + Egyptian-Code knowledge bases ("" for
   // non-cables queries → prompt unchanged). Built once here; the same block
@@ -1097,16 +1153,129 @@ async function runTextCascade(request: {
   // cablesIntentActive exclusion below — cross-gating in BOTH directions).
   const cablesIntentActive = hasCablesIntent(routingSignal);
   const refsRouteActive = hasRefsIntent(routingSignal) && routeRefsQuery(routingSignal, cablesIntentActive).docs.length > 0;
-  const cablesContext = buildCablesContextBlock(routingSignal, request.language === "ar" ? "ar" : "en", mode, { refsRouteActive });
+  const cablesContext = buildCablesContextBlock(routingSignal, lang, mode, { refsRouteActive });
   // ✅ TECHNICAL REFERENCES EXPERT CORE (v1.0.0): references-intent-gated block
   // from the Saudi DPS-01 / ABB / Schneider knowledge bases + the full
   // page-level index of all reference documents ("" for non-reference
   // queries → prompt unchanged). When the cables layer is already active its
   // Elsewedy/EgyCode corpora are excluded here (no double token burn).
-  const refsContext = buildRefsContextBlock(routingSignal, request.language === "ar" ? "ar" : "en", mode, { cablesIntentActive });
+  const refsContext = buildRefsContextBlock(routingSignal, lang, mode, { cablesIntentActive });
   // ✅ ROOT-CURE (2026-11-13): the vision flag now threads into the prompt —
   // vision pass-2 requests carry the screen-teacher / image-analysis block.
   const systemPrompt = getSystemPrompt(request.language, mode, request.catalog, request.vision === true, request.historySummary, request.screen, request.screenCapture, routingSignal, false, request.catalogMode, saadatContext, cablesContext, refsContext);
+  return { systemPrompt, cablesIntentActive };
+}
+
+/**
+ * ✅ v1.1.2 DETERMINISTIC CITATION COMPLIANCE (live E2E finding): prompt-side
+ * prefill alone is not deterministic — thinking-lane models omitted the
+ * [Saadat, ...] tag in 3 of 4 pinned-problem live answers (numbers were
+ * ±0.5% correct; only the tag drifted). Every success path funnels through
+ * this wrapper: the pinned problem's canonical citation is verified on the
+ * reply itself before it leaves this module (the streaming path has its own
+ * appendOnly guard at the router's terminator seam).
+ */
+function finishSaadatCitation(
+  reply: string,
+  model: string,
+  routingSignal: string,
+  lang: "ar" | "en",
+  mode: ChatbotMode,
+  cablesIntentActive: boolean,
+): { success: boolean; reply: string; model: string } {
+  return buildSuccessResult({
+    reply: enforceRefsCitations(
+      enforceCablesCitations(
+        enforcePinnedCitation(reply, routingSignal, lang, mode),
+        routingSignal,
+        lang,
+        mode,
+      ),
+      routingSignal,
+      lang,
+      mode,
+      { cablesIntentActive },
+    ),
+    model,
+  });
+}
+
+/**
+ * Groq tier envelope handling: a tier-level failure envelope (no reply) is
+ * returned untouched; only real replies get the citation enforcement.
+ */
+function finishGroqTierResult(
+  groqResult: { success: boolean; reply?: string; model?: string },
+  finish: (reply: string, model: string) => { success: boolean; reply: string; model: string },
+): { success: boolean; reply?: string; error?: string; model?: string } {
+  if (!groqResult.reply) return groqResult;
+  return finish(groqResult.reply, groqResult.model ?? "unknown");
+}
+
+/** NVIDIA tier walk with lazy key validation (shared by both mode lanes). */
+async function tryNvidiaLane(
+  messages: ChatApiMessage[],
+  systemPrompt: string,
+  tuning: ModeTuning,
+  abortSignal?: AbortSignal,
+): Promise<{ reply: string; model: string } | null> {
+  if (!nvidiaIsAvailable()) return null;
+  if (chatHealth.nvidiaKeyValid === null) validateNvidiaKey();
+  if (!nvidiaIsAvailable()) return null;
+  return nvidiaFallback(messages, systemPrompt, tuning, abortSignal);
+}
+
+/** INSTANT — fastest provider first: Groq → OpenRouter (fast model) → NVIDIA. */
+async function runInstantCascade(
+  request: TextCascadeRequest,
+  systemPrompt: string,
+  tuning: ModeTuning,
+  finish: (reply: string, model: string) => { success: boolean; reply: string; model: string },
+): Promise<{ success: boolean; reply?: string; error?: string; model?: string }> {
+  const groqResult = await tryGroqTier(request.messages, systemPrompt, tuning, request.abortSignal);
+  // Same contract as the thinking lane: failure envelopes pass untouched.
+  if (groqResult) return finishGroqTierResult(groqResult, finish);
+
+  if (request.abortSignal?.aborted) return buildAllTiersFailedResponse(request.language);
+  const orResult = await openRouterFallback(request.messages, systemPrompt, request.language, tuning, false, request.abortSignal);
+  if (orResult) return finish(orResult.reply, orResult.model);
+
+  if (request.abortSignal?.aborted) return buildAllTiersFailedResponse(request.language);
+  const nvidiaResult = await tryNvidiaLane(request.messages, systemPrompt, tuning, request.abortSignal);
+  if (nvidiaResult) return finish(nvidiaResult.reply, nvidiaResult.model);
+
+  return buildAllTiersFailedResponse(request.language);
+}
+
+/** THINKING — strongest provider first: NVIDIA → OpenRouter → Groq. */
+async function runThinkingCascade(
+  request: TextCascadeRequest,
+  systemPrompt: string,
+  tuning: ModeTuning,
+  finish: (reply: string, model: string) => { success: boolean; reply: string; model: string },
+): Promise<{ success: boolean; reply?: string; error?: string; model?: string }> {
+  const nvidiaResult = await tryNvidiaLane(request.messages, systemPrompt, tuning, request.abortSignal);
+  if (nvidiaResult) return finish(nvidiaResult.reply, nvidiaResult.model);
+
+  if (request.abortSignal?.aborted) return buildAllTiersFailedResponse(request.language);
+  const orResult = await openRouterFallback(request.messages, systemPrompt, request.language, tuning, true, request.abortSignal);
+  if (orResult) return finish(orResult.reply, orResult.model);
+
+  if (request.abortSignal?.aborted) return buildAllTiersFailedResponse(request.language);
+  const groqResult = await tryGroqTier(request.messages, systemPrompt, tuning, request.abortSignal);
+  if (groqResult) return finishGroqTierResult(groqResult, finish);
+
+  return buildAllTiersFailedResponse(request.language);
+}
+
+async function runTextCascade(request: TextCascadeRequest): Promise<{ success: boolean; reply?: string; error?: string; model?: string }> {
+  const mode: ChatbotMode = request.mode === "instant" ? "instant" : "thinking";
+  const tuning = MODE_TUNING[mode];
+  const lang: "ar" | "en" = request.language === "ar" ? "ar" : "en";
+  // ✅ SKILLNET ROUTING (v3.5.0): the latest user message is the routing
+  // signal — the skill router injects only the relevant domain cores/packs.
+  const routingSignal = extractRoutingSignal(request.messages);
+  const { systemPrompt, cablesIntentActive } = buildCascadePrompt(request, mode, lang, routingSignal);
   // ✅ v1.1.2 DETERMINISTIC CITATION COMPLIANCE (live E2E finding): prompt-side
   // prefill alone is not deterministic — thinking-lane models omitted the
   // [Saadat, ...] tag in 3 of 4 pinned-problem live answers (numbers were
@@ -1114,22 +1283,7 @@ async function runTextCascade(request: {
   // this wrapper: the pinned problem's canonical citation is verified on the
   // reply itself before it leaves this module (the streaming path has its own
   // appendOnly guard at the router's terminator seam).
-  const finishSaadatCitation = (reply: string, model: string) =>
-    buildSuccessResult({
-      reply: enforceRefsCitations(
-        enforceCablesCitations(
-          enforcePinnedCitation(reply, routingSignal, request.language === "ar" ? "ar" : "en", mode),
-          routingSignal,
-          request.language === "ar" ? "ar" : "en",
-          mode,
-        ),
-        routingSignal,
-        request.language === "ar" ? "ar" : "en",
-        mode,
-        { cablesIntentActive },
-      ),
-      model,
-    });
+  const finish = (reply: string, model: string) => finishSaadatCitation(reply, model, routingSignal, lang, mode, cablesIntentActive);
   // WEB GROUNDING policy: thinking mode (the accuracy lane) gets live web
   // search on OpenRouter so answers stay documented; instant stays plugin-
   // free for latency. Every failure degrades gracefully (breaker in ai-router
@@ -1161,7 +1315,7 @@ async function runTextCascade(request: {
       tuning,
       abortSignal: request.abortSignal,
     });
-    if (byokResult) return finishSaadatCitation(byokResult.reply, byokResult.model);
+    if (byokResult) return finish(byokResult.reply, byokResult.model);
     if (request.abortSignal?.aborted) return buildAllTiersFailedResponse(request.language);
   }
 
@@ -1187,7 +1341,7 @@ async function runTextCascade(request: {
         ? { temperature: tuning.temperature, maxTokens: tuning.maxTokens, attemptTimeoutMs: 10_000, globalBudgetMs: 12_000 }
         : { temperature: tuning.temperature, maxTokens: tuning.maxTokens, attemptTimeoutMs: 20_000, globalBudgetMs: 22_000 },
     });
-    if (routed.ok) return finishSaadatCitation(routed.result.reply, routed.result.model);
+    if (routed.ok) return finish(routed.result.reply, routed.result.model);
   }
 
   // ✅ AUDIT RUN-2 FIX: abort between legacy lanes — a disconnected request
@@ -1195,46 +1349,9 @@ async function runTextCascade(request: {
   if (request.abortSignal?.aborted) return buildAllTiersFailedResponse(request.language);
 
   if (mode === "instant") {
-    // INSTANT — fastest provider first: Groq → OpenRouter (fast model) → NVIDIA
-    const groqResult = await tryGroqTier(request.messages, systemPrompt, tuning, request.abortSignal);
-    // Same contract as the thinking lane: failure envelopes pass untouched.
-    if (groqResult) return groqResult.reply ? finishSaadatCitation(groqResult.reply, groqResult.model ?? "unknown") : groqResult;
-
-    if (request.abortSignal?.aborted) return buildAllTiersFailedResponse(request.language);
-    const orResult = await openRouterFallback(request.messages, systemPrompt, request.language, tuning, false, request.abortSignal);
-    if (orResult) return finishSaadatCitation(orResult.reply, orResult.model);
-
-    if (request.abortSignal?.aborted) return buildAllTiersFailedResponse(request.language);
-    if (nvidiaIsAvailable()) {
-      if (chatHealth.nvidiaKeyValid === null) await validateNvidiaKey();
-      if (nvidiaIsAvailable()) {
-        const nvidiaResult = await nvidiaFallback(request.messages, systemPrompt, tuning, request.abortSignal);
-        if (nvidiaResult) return finishSaadatCitation(nvidiaResult.reply, nvidiaResult.model);
-      }
-    }
-  } else {
-    // THINKING — strongest provider first: NVIDIA → OpenRouter → Groq
-    if (nvidiaIsAvailable()) {
-      if (chatHealth.nvidiaKeyValid === null) await validateNvidiaKey();
-      if (nvidiaIsAvailable()) {
-        const nvidiaResult = await nvidiaFallback(request.messages, systemPrompt, tuning, request.abortSignal);
-        if (nvidiaResult) return finishSaadatCitation(nvidiaResult.reply, nvidiaResult.model);
-      }
-    }
-
-    if (request.abortSignal?.aborted) return buildAllTiersFailedResponse(request.language);
-    const orResult = await openRouterFallback(request.messages, systemPrompt, request.language, tuning, true, request.abortSignal);
-    if (orResult) return finishSaadatCitation(orResult.reply, orResult.model);
-
-    if (request.abortSignal?.aborted) return buildAllTiersFailedResponse(request.language);
-    const groqResult = await tryGroqTier(request.messages, systemPrompt, tuning, request.abortSignal);
-    // Preserve the original contract: a tier result WITHOUT a reply (tier-level
-    // failure envelope) is returned untouched; only real replies get the
-    // citation enforcement.
-    if (groqResult) return groqResult.reply ? finishSaadatCitation(groqResult.reply, groqResult.model ?? "unknown") : groqResult;
+    return runInstantCascade(request, systemPrompt, tuning, finish);
   }
-
-  return buildAllTiersFailedResponse(request.language);
+  return runThinkingCascade(request, systemPrompt, tuning, finish);
 }
 
 // ════════════════════════════════════════════════════════════════════════

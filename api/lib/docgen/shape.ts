@@ -140,6 +140,39 @@ export type ShapedRun = {
   cps: number[];
 };
 
+/** Bidi class of one codepoint: R/L strong, N neutral. */
+type Cls = "R" | "L" | "N";
+/** Strong direction once resolved (null = not yet known). */
+type StrongDir = "R" | "L" | null;
+/** Consecutive same-direction codepoints (logical order). */
+type Seg = { rtl: boolean; cps: number[] };
+
+const isRtlCp = (cp: number): boolean =>
+  (cp >= 0x0600 && cp <= 0x06ff) || (cp >= 0xfb50 && cp <= 0xfdff) || (cp >= 0xfe70 && cp <= 0xfeff);
+const isLtrStrongCp = (cp: number): boolean => LTR_STRONG.test(String.fromCodePoint(cp));
+
+/** R → Arabic strong, L → Latin/digit strong, N → neutral (space, punctuation). */
+function classifyCp(cp: number): Cls {
+  if (isRtlCp(cp)) return "R";
+  return isLtrStrongCp(cp) ? "L" : "N";
+}
+
+/**
+ * Forms-B presentation form: medial when the letter joins on both sides
+ * (dual-joining letters only), else final/initial/isolated by joining side.
+ */
+function presentationForm(
+  form: [number, number, number, number],
+  joinsPrev: boolean,
+  joinsNext: boolean,
+  join: "D" | "R" | "U",
+): number {
+  if (joinsPrev && joinsNext && join === "D") return form[3]; // medial
+  if (joinsPrev) return form[1]; // final
+  if (joinsNext) return form[2]; // initial
+  return form[0]; // isolated
+}
+
 /**
  * Shape one logical line. Returns the codepoints in LOGICAL order (shaping
  * only — reversal/bidi happens in bidiRuns). Diacritics (harakat 064B–065F)
@@ -159,7 +192,7 @@ export function shapeLine(line: string): number[] {
     }
     // Lam-alef: ligate when a joining lam meets an alef variant.
     const lamAlef = LAM_ALEF_LIG.find((l) => l.alef === ch);
-    const prevIsLam = out.length > 0 && out[out.length - 1] === 0xFEDF; // shaped lam initial
+    const prevIsLam = out.at(-1) === 0xFEDF; // shaped lam initial
     if (lamAlef && prevIsLam) {
       out.pop();
       out.push(prevJoinable ? lamAlef.fin : lamAlef.iso);
@@ -170,16 +203,127 @@ export function shapeLine(line: string): number[] {
     const nextJoinable = !!nextCh && !!FORMS[nextCh] && JOIN[nextCh] !== "U";
     const joinsPrev = prevJoinable;
     const joinsNext = JOIN[ch] !== "U" && nextJoinable;
-    const form = FORMS[ch];
-    let cp: number;
-    if (joinsPrev && joinsNext && JOIN[ch] === "D") cp = form[3]; // medial
-    else if (joinsPrev) cp = form[1]; // final
-    else if (joinsNext) cp = form[2]; // initial
-    else cp = form[0]; // isolated
-    out.push(cp);
+    out.push(presentationForm(FORMS[ch], joinsPrev, joinsNext, JOIN[ch]));
     prevJoinable = JOIN[ch] === "D" && joinsNext;
   }
   return out;
+}
+
+// ── Bracket code points: opener → its closer (the UAX #9 N0 pairs) ──
+const BRACKET_CLOSER: Record<number, number> = { 40: 0x29, 91: 0x5d, 123: 0x7d };
+const BRACKET_CLOSERS = new Set([0x29, 0x5d, 0x7d]);
+
+/**
+ * Direction a matched bracket pair takes: the direction of the strong content
+ * it encloses when that content is directionally consistent, else the
+ * paragraph direction. This keeps "[1]" glued to its number and lets
+ * "(أمبيراسية XLPE)" hug the Arabic stream. Note: NO glyph mirroring anywhere
+ * — the reversal below already places each bracket glyph on its correct
+ * visual side.
+ */
+function bracketPairDir(classes: Cls[], from: number, to: number, paragraphRtl: boolean): "R" | "L" {
+  let enclosed: StrongDir = null;
+  let mixed = false;
+  for (let j = from; j < to; j++) {
+    if (classes[j] === "N") continue;
+    if (enclosed === null) enclosed = classes[j] as "R" | "L";
+    else if (enclosed !== classes[j]) mixed = true;
+  }
+  if (enclosed !== null && !mixed) return enclosed;
+  return paragraphRtl ? "R" : "L";
+}
+
+/** Drop openers above the matching opener, then pop it. Returns the matched
+ *  opener entry, or null for a close with no matching opener (stray bracket). */
+function popMatchingOpener(stack: Array<{ open: number; idx: number }>, close: number): { open: number; idx: number } | null {
+  while (stack.length > 0) {
+    const top = stack.at(-1);
+    if (!top || BRACKET_CLOSER[top.open] === close) break;
+    stack.pop();
+  }
+  return stack.pop() ?? null;
+}
+
+/** Bracket-pair resolution (UAX #9 N0, simplified): each matched pair gets
+ *  the direction of its enclosed strong content (or the paragraph direction);
+ *  unmatched closes are ignored after dropping the openers they can never
+ *  match. Returns per-position directions, null where no pair applies. */
+function resolveBracketPairDirs(cps: number[], classes: Cls[], paragraphRtl: boolean): Array<StrongDir> {
+  const pairDir: Array<StrongDir> = new Array(cps.length).fill(null);
+  const stack: Array<{ open: number; idx: number }> = [];
+  for (let i = 0; i < cps.length; i++) {
+    const cp = cps[i];
+    if (BRACKET_CLOSER[cp] !== undefined) {
+      stack.push({ open: cp, idx: i });
+      continue;
+    }
+    if (!BRACKET_CLOSERS.has(cp)) continue;
+    const matched = popMatchingOpener(stack, cp);
+    if (!matched) continue;
+    const dir = bracketPairDir(classes, matched.idx + 1, i, paragraphRtl);
+    pairDir[matched.idx] = dir;
+    pairDir[i] = dir;
+  }
+  return pairDir;
+}
+
+/** Next strong direction to the right of each position — bracket-resolved
+ *  pairs count as strong (the N1/N2 lookahead scan). */
+function computeNextStrong(classes: Cls[], pairDir: Array<StrongDir>): Array<StrongDir> {
+  const nextStrong: Array<StrongDir> = new Array(classes.length);
+  let scan: StrongDir = null;
+  for (let i = classes.length - 1; i >= 0; i--) {
+    nextStrong[i] = scan;
+    if (classes[i] !== "N" || pairDir[i]) scan = pairDir[i] ?? (classes[i] as "R" | "L");
+  }
+  return nextStrong;
+}
+
+/** N1/N2 neutral resolution: a neutral surrounded by the same strong direction
+ *  on both sides takes it; differing bounds / line edges take the PARAGRAPH
+ *  direction. Bracket pairs carry their resolved direction; strongs keep
+ *  their own. */
+function resolveNeutralDirections(
+  cps: number[],
+  classes: Cls[],
+  pairDir: Array<StrongDir>,
+  paragraphRtl: boolean,
+): Array<"R" | "L"> {
+  const paraDir: "R" | "L" = paragraphRtl ? "R" : "L";
+  const nextStrong = computeNextStrong(classes, pairDir);
+  const resolved: Array<"R" | "L"> = new Array(cps.length);
+  let lastStrong: StrongDir = null;
+  for (let i = 0; i < cps.length; i++) {
+    if (pairDir[i]) {
+      resolved[i] = pairDir[i]!;
+      lastStrong = pairDir[i]!;
+      continue;
+    }
+    const c = classes[i];
+    if (c === "N") {
+      const nxt = nextStrong[i];
+      let dir: "R" | "L";
+      if (lastStrong && nxt && lastStrong === nxt) dir = lastStrong; // N1: surrounded by the same direction
+      else dir = paraDir; // differing bounds / line edges → paragraph direction
+      resolved[i] = dir;
+    } else {
+      resolved[i] = c;
+      lastStrong = c;
+    }
+  }
+  return resolved;
+}
+
+/** Group consecutive same-direction codepoints into runs (logical order). */
+function groupSegments(cps: number[], resolved: Array<"R" | "L">): Seg[] {
+  const segs: Seg[] = [];
+  for (let i = 0; i < cps.length; i++) {
+    const rtl = resolved[i] === "R";
+    const last = segs.at(-1);
+    if (!last || last.rtl !== rtl) segs.push({ rtl, cps: [cps[i]] });
+    else last.cps.push(cps[i]);
+  }
+  return segs;
 }
 
 /**
@@ -192,102 +336,15 @@ export function shapeLine(line: string): number[] {
  * RTL runs carry reversed codepoints + mirrored brackets.
  */
 export function bidiRuns(cps: number[], paragraphRtl: boolean): ShapedRun[] {
-  const isRtlCp = (cp: number) => (cp >= 0x0600 && cp <= 0x06ff) || (cp >= 0xfb50 && cp <= 0xfdff) || (cp >= 0xfe70 && cp <= 0xfeff);
-  const isLtrStrongCp = (cp: number) => LTR_STRONG.test(String.fromCodePoint(cp));
-
-  type Cls = "R" | "L" | "N";
-  const classes: Cls[] = cps.map((cp) => (isRtlCp(cp) ? "R" : isLtrStrongCp(cp) ? "L" : "N"));
-
-  // ── Bracket-pair resolution (UAX #9 N0, simplified) ──
-  // A matched bracket pair takes the direction of the strong content it
-  // encloses when that content is directionally consistent ([1] → L); a
-  // mixed or empty enclosure falls back to the paragraph direction. This
-  // keeps "[1]" glued to its number and lets "(أمبيراسية XLPE)" hug the
-  // Arabic stream. Note: NO glyph mirroring anywhere — the reversal below
-  // already places each bracket glyph on its correct visual side.
-  const pairDir: Array<"R" | "L" | null> = new Array(cps.length).fill(null);
-  const OPEN: Record<number, number> = { 40: 0x29, 91: 0x5d, 123: 0x7d };
-  const CLOSE = new Set([0x29, 0x5d, 0x7d]);
-  const stack: Array<{ open: number; idx: number }> = [];
-  for (let i = 0; i < cps.length; i++) {
-    const cp = cps[i];
-    if (OPEN[cp] !== undefined) stack.push({ open: cp, idx: i });
-    else if (CLOSE.has(cp)) {
-      const top = stack[stack.length - 1];
-      if (top && OPEN[top.open] === cp) {
-        stack.pop();
-        let enclosed: "R" | "L" | null = null;
-        let mixed = false;
-        for (let j = top.idx + 1; j < i; j++) {
-          if (classes[j] === "N") continue;
-          if (enclosed === null) enclosed = classes[j] as "R" | "L";
-          else if (enclosed !== classes[j]) mixed = true;
-        }
-        const dir: "R" | "L" = enclosed && !mixed ? enclosed : paragraphRtl ? "R" : "L";
-        pairDir[top.idx] = dir;
-        pairDir[i] = dir;
-      } else if (top) {
-        // Unmatched close — drop inner openers until a match or empty.
-        while (stack.length && OPEN[stack[stack.length - 1].open] !== cp) stack.pop();
-        if (stack.length) {
-          const m = stack.pop()!;
-          let enclosed: "R" | "L" | null = null;
-          let mixed = false;
-          for (let j = m.idx + 1; j < i; j++) {
-            if (classes[j] === "N") continue;
-            if (enclosed === null) enclosed = classes[j] as "R" | "L";
-            else if (enclosed !== classes[j]) mixed = true;
-          }
-          const dir: "R" | "L" = enclosed && !mixed ? enclosed : paragraphRtl ? "R" : "L";
-          pairDir[m.idx] = dir;
-          pairDir[i] = dir;
-        }
-      }
-    }
-  }
-
-  // ── nextStrong + neutral resolution (N1/N2) ──
-  const nextStrong: Array<"R" | "L" | null> = new Array(cps.length);
-  let scan: "R" | "L" | null = null;
-  for (let i = cps.length - 1; i >= 0; i--) {
-    nextStrong[i] = scan;
-    if (classes[i] !== "N" || pairDir[i]) scan = pairDir[i] ?? (classes[i] as "R" | "L");
-  }
-
-  const resolved: Array<"R" | "L"> = new Array(cps.length);
-  let lastStrong: "R" | "L" | null = null;
-  for (let i = 0; i < cps.length; i++) {
-    if (pairDir[i]) {
-      resolved[i] = pairDir[i]!;
-      lastStrong = pairDir[i]!;
-      continue;
-    }
-    const c = classes[i];
-    if (c === "N") {
-      const nxt = nextStrong[i];
-      let dir: "R" | "L";
-      if (lastStrong && nxt && lastStrong === nxt) dir = lastStrong; // N1: surrounded by the same direction
-      else dir = paragraphRtl ? "R" : "L"; // differing bounds / line edges → paragraph direction
-      resolved[i] = dir;
-    } else {
-      resolved[i] = c;
-      lastStrong = c;
-    }
-  }
-
-  // Group consecutive same-direction codepoints into runs (logical order).
-  type Seg = { rtl: boolean; cps: number[] };
-  const segs: Seg[] = [];
-  for (let i = 0; i < cps.length; i++) {
-    const rtl = resolved[i] === "R";
-    if (!segs.length || segs[segs.length - 1].rtl !== rtl) segs.push({ rtl, cps: [] });
-    segs[segs.length - 1].cps.push(cps[i]);
-  }
+  const classes: Cls[] = cps.map(classifyCp);
+  const pairDir = resolveBracketPairDirs(cps, classes, paragraphRtl);
+  const resolved = resolveNeutralDirections(cps, classes, pairDir, paragraphRtl);
+  const segs = groupSegments(cps, resolved);
 
   // Visual order: RTL paragraph lays segments out from the right — the LAST
   // logical segment is painted FIRST (leftmost), so the sentence start lands
   // at the right edge. RTL runs carry reversed codepoints; glyphs are never
   // mirrored (reversal already yields the correct visual brackets).
-  if (paragraphRtl) return [...segs].reverse().map((s) => ({ rtl: s.rtl, cps: s.rtl ? [...s.cps].reverse() : s.cps }));
-  return segs.map((s) => ({ rtl: s.rtl, cps: s.rtl ? [...s.cps].reverse() : s.cps }));
+  const visual = paragraphRtl ? [...segs].reverse() : segs;
+  return visual.map((s) => ({ rtl: s.rtl, cps: s.rtl ? [...s.cps].reverse() : s.cps }));
 }

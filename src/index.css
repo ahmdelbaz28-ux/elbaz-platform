@@ -77,7 +77,8 @@
   justify-content: center;
   background: linear-gradient(135deg, rgba(6, 182, 212, 0.22), rgba(37, 99, 235, 0.3));
   border: 1px solid rgba(6, 182, 212, 0.35);
-  color: #67e8f9;
+  /* WCAG AA: darkened cyan — #67e8f9 measured only 1.45:1 on light backgrounds */
+  color: #0e7490;
   font-size: 10.5px;
   font-weight: 700;
   line-height: 1;
@@ -132,7 +133,6 @@
 
   /* Aliases */
   --color-bg: var(--color-background);
-  --color-text: var(--color-foreground);
 
   --space-xs: 4px;
   --space-sm: 8px;
@@ -146,6 +146,20 @@
   --shadow-md: 0 4px 6px rgba(0,0,0,0.1);
   --shadow-lg: 0 10px 15px rgba(0,0,0,0.1);
   --shadow-xl: 0 20px 25px rgba(0,0,0,0.15);
+
+  /* Bottom-corner FAB stack offset (safe-area aware) — used by the
+     chatbot / scroll-top floating action buttons. */
+  --fab-edge: max(env(safe-area-inset-bottom, 0px) + 0.75rem, 0.75rem);
+
+  /* Brand signature system (docs/BRAND-KIT.md) — orange→cyan gradient */
+  --brand-sig-from: #F97316;
+  --brand-sig-to: #06B6D4;
+  --brand-sig-thickness: 3px;
+  --brand-sig-gradient: linear-gradient(
+    90deg,
+    var(--brand-sig-from),
+    var(--brand-sig-to)
+  );
 }
 
 body {
@@ -155,6 +169,12 @@ body {
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  /* Notched phones (viewport-fit=cover): pad the page edges away from the
+     sensor notch / home indicator. env() evaluates to 0 on ordinary
+     displays → zero visual change there. */
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 /* Primary Button */
@@ -166,7 +186,7 @@ body {
   padding: 12px 24px;
   border-radius: 8px;
   font-weight: 600;
-  transition: all 200ms ease;
+  transition: opacity 200ms ease, transform 200ms ease;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -185,7 +205,7 @@ body {
   padding: 12px 24px;
   border-radius: 8px;
   font-weight: 600;
-  transition: all 200ms ease;
+  transition: background-color 200ms ease;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -202,7 +222,7 @@ body {
   border-radius: 12px;
   padding: 24px;
   box-shadow: var(--shadow-md);
-  transition: all 200ms ease;
+  transition: box-shadow 200ms ease, transform 200ms ease, border-color 200ms ease;
   cursor: pointer;
 }
 .card:hover {
@@ -559,9 +579,13 @@ body {
   animation: chatbotFabShake 0.7s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
-/* Sparkle container positioning for the FAB */
+/* Sparkle container positioning + bottom-corner layout for the FAB
+   (merged per SonarCloud S4666): the chatbot FAB sits bottom-most on
+   mobile (primary assistant, best thumb reach). */
 .chatbot-fab {
   overflow: visible;
+  right: 0.75rem;
+  bottom: var(--fab-edge);
 }
 
 /* ════════════════════════════════════════════════════════════════════
@@ -676,15 +700,16 @@ button, a, [role="button"] {
    minimal reading space, and thumb-reachable. Step = 40px btn + 10px gap
    = 3.125rem. Desktop (md+) uses full-size buttons in the real corners:
    scroll-top bottom-left, chatbot bottom-right. */
-:root {
-  --fab-edge: max(env(safe-area-inset-bottom, 0px) + 0.75rem, 0.75rem);
-}
+/* --fab-edge custom property lives in the :root block at the top of this
+   file (merged per SonarCloud S4666). */
 
-/* Scroll-top: top of the mobile column (appears only after scrolling). */
+/* Scroll-top: top of the mobile column (appears only after scrolling).
+   The transition drives the YouTube-style reveal (.fab-scroll-hidden below). */
 .scroll-top-fab {
   right: 0.75rem;
   left: auto;
   bottom: calc(var(--fab-edge) + 3.125rem);
+  transition: transform 0.3s ease-out, opacity 0.3s ease-out;
 }
 @media (min-width: 768px) {
   .scroll-top-fab {
@@ -694,12 +719,6 @@ button, a, [role="button"] {
   }
 }
 
-/* Chatbot FAB: bottom-most on mobile (primary assistant, best reach). */
-.chatbot-fab {
-  overflow: visible;
-  right: 0.75rem;
-  bottom: var(--fab-edge);
-}
 @media (min-width: 768px) {
   .chatbot-fab {
     right: 1.5rem;
@@ -757,9 +776,6 @@ button, a, [role="button"] {
   opacity: 0 !important;
   pointer-events: none !important;
 }
-.scroll-top-fab {
-  transition: transform 0.3s ease-out, opacity 0.3s ease-out;
-}
 
 /* ── Mobile fullscreen chat (owner request) ──────────────────────────────
    On phones the chat window opens edge-to-edge over the whole screen for a
@@ -810,12 +826,13 @@ button, a, [role="button"] {
   padding: 8px 16px !important;
 }
 
-/* ── Reduced motion preference ── */
+/* ── Reduced motion preference — the ONE consolidated kill-switch for
+   every motion-bearing selector in this file (SonarCloud S9440) ── */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
+    animation: none !important;
     transition-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
   }
   .animate-float,
@@ -1488,9 +1505,6 @@ img[loading="lazy"] {
 [data-theme="light"] .hover\:text-\[\#f0f4f8\]:hover {
   color: #0f172a !important;
 }
-[data-theme="light"] .hover\:text-\[\#e8f0fe\]:hover {
-  color: #0f172a !important;
-}
 
 /* ── Hover backgrounds for icons, chips, and menu items ───────────── */
 [data-theme="light"] .hover\:bg-cyan-400\/10:hover {
@@ -1854,12 +1868,9 @@ img[loading="lazy"] {
    the text and page edges get literally cut ("الحواف مقصوصة"). Every
    env() evaluates to 0 on ordinary displays → zero visual change there;
    the fixed navbar carries its own copy (fixed nodes ignore body padding).
+   The body rule itself is merged into the body block at the top of this
+   file per SonarCloud S4666.
 */
-body {
-  padding-left: env(safe-area-inset-left, 0px);
-  padding-right: env(safe-area-inset-right, 0px);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-}
 
 /* ════════════════════════════════════════════════════════════════════
    LOGIN — cinematic background video (power-grid sunrise)
@@ -1932,17 +1943,10 @@ body {
 
    The boot splash (index.html) carries the same gradient inline so the
    very first painted pixels match the signature too.
+
+   The --brand-sig-* custom properties are merged into the :root block at
+   the top of this file per SonarCloud S4666.
    ════════════════════════════════════════════════════════════════════ */
-:root {
-  --brand-sig-from: #F97316;
-  --brand-sig-to: #06B6D4;
-  --brand-sig-thickness: 3px;
-  --brand-sig-gradient: linear-gradient(
-    90deg,
-    var(--brand-sig-from),
-    var(--brand-sig-to)
-  );
-}
 
 /* Scroll progress track — pinned top, full width, invisible until filled */
 .brand-signature-track {
