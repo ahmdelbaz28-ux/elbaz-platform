@@ -206,7 +206,7 @@
     } catch (err) {
       // intentional: script-tag DOM lookup can fail (CSP/private mode) -
       // the version token simply stays unknown and the nuke still runs.
-      if (console?.debug) console.debug("[Cache-Nuke] version-token lookup skipped:", err && err.message);
+      if (console?.debug) console.debug("[Cache-Nuke] version-token lookup skipped:", err?.message);
       return null;
     }
   }
