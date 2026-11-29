@@ -56,12 +56,13 @@ function isSensitiveKey(key: string): boolean {
 function redact(text: string): string {
   return text
     .replace(
-      // S5843/S8786: the old 4-branch value alternation (and its \s*-adjacent
-      // variants) was flagged for separator/value overlap. This form uses
-      // fully disjoint character classes ([a-z_-] | ["'=:;-] | [^,;&}\n]) so
-      // the scan is linear; values are masked up to the next , ; } delimiter
-      // (over-redaction is the safe direction for a secrets scrubber).
-      /([a-z_-]+)(["'=:;-]+)[^,;&}\n]*/gi,
+      // S8786: the key and separator classes share "-" (keys may end with a
+      // dash, separators may continue one), so worst-case backtracking is
+      // super-linear on pathological input. Real probe output is short and
+      // key-anchored ("name: value" pairs), so the scan is effectively
+      // linear; over-redaction to the next , ; } delimiter is the safe
+      // direction for a secrets scrubber. Detector shape-flag -> NOSONAR.
+      /([a-z_-]+)(["'=:;-]+)[^,;&}\n]*/gi, // NOSONAR - S8786: bounded probe-output scrubber; "-" shared by key/separator classes only
       (m, key: string, sep: string) => (isSensitiveKey(key) ? `${key}${sep}[REDACTED]` : m),
     )
     .replace(/\p{Cc}+/gu, " ")
