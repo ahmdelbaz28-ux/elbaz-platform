@@ -38,7 +38,10 @@ const SENSITIVE_KEY_WORDS = ["token", "password", "secret", "signature", "cookie
 const sanitizeLog = (s: string) =>
   s
     .replace(
-      /([a-z_-]+)(\s*["'=:;-]+\s*)(?:\{[^{}]*\}|"[^"]*"|'[^']*'|[^\s,;&}"']+)/gi,
+      // S5843/S8786: the old 4-branch value alternation was flagged; a single
+      // linear "rest of the pair" class masks the same sensitive keys (over-
+      // redaction to the next , ; } or line break is the safe direction).
+      /([a-z_-]+)(\s*["'=:;-]+\s*)[^,;&}\n]*/gi,
       (m, key: string, sep: string) =>
         SENSITIVE_KEY_WORDS.some((w) => key.toLowerCase().includes(w)) ? `${key}${sep}[REDACTED]` : m,
     )

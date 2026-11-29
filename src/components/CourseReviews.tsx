@@ -111,6 +111,33 @@ function submitButtonLabel(lang: "ar" | "en", pending: boolean, editing: boolean
   return editing ? "Save changes" : "Submit review";
 }
 
+/** S3776 helper: the reviews header — title, aggregate rating, verify link. */
+function ReviewsHeader({ lang, averageRating, total }: { readonly lang: "ar" | "en"; readonly averageRating: number; readonly total: number }) {
+  return (
+    <div>
+      <h2 className="flex items-center gap-2 text-lg font-semibold text-[#f0f4f8]">
+        <MessageSquareText className="h-5 w-5 text-[#06b6d4]" />
+        {lang === "ar" ? "تقييمات الطلاب" : "Student Reviews"}
+      </h2>
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Stars value={Math.round(averageRating)} />
+        <span className="text-sm text-[#94a3b8]">
+          {reviewCountLabel(lang, averageRating, total)}
+        </span>
+        {/* Brand Kit §7 — every proof is clickable: verify any student's
+            certificate directly from the reviews section. */}
+        <Link
+          to="/verify"
+          className="flex items-center gap-1 text-xs font-medium text-[#10b981] transition-colors hover:text-[#34d399]"
+        >
+          <ShieldCheck className="h-3.5 w-3.5" />
+          {lang === "ar" ? "تحقق من شهادة" : "Verify a certificate"}
+        </Link>
+      </div>
+    </div>
+  );
+}
+
 export default function CourseReviews({ courseId, averageRating }: { readonly courseId: number; readonly averageRating: number }) {
   const { lang } = useTranslation();
   const { isAuthenticated } = useAuth();
@@ -153,28 +180,7 @@ export default function CourseReviews({ courseId, averageRating }: { readonly co
     <section aria-label={lang === "ar" ? "تقييمات الطلاب" : "Student reviews"} className="mx-auto mt-10 max-w-7xl px-4 lg:px-6">
       <div className="rounded-xl border border-[#1f2d44] bg-[rgba(15,23,42,0.55)] p-6">
         {/* ── Header ── */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="flex items-center gap-2 text-lg font-semibold text-[#f0f4f8]">
-              <MessageSquareText className="h-5 w-5 text-[#06b6d4]" />
-              {lang === "ar" ? "تقييمات الطلاب" : "Student Reviews"}
-            </h2>
-            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-              <Stars value={Math.round(averageRating)} />
-              <span className="text-sm text-[#94a3b8]">
-                {reviewCountLabel(lang, averageRating, total)}
-              </span>
-              {/* Brand Kit §7 — every proof is clickable: verify any student's
-                  certificate directly from the reviews section. */}
-              <Link
-                to="/verify"
-                className="flex items-center gap-1 text-xs font-medium text-[#10b981] transition-colors hover:text-[#34d399]"
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                {lang === "ar" ? "تحقق من شهادة" : "Verify a certificate"}
-              </Link>
-            </div>
-          </div>
+        <ReviewsHeader lang={lang} averageRating={averageRating} total={total} />
 
           {isAuthenticated && !showForm && (
             <button
@@ -193,7 +199,6 @@ export default function CourseReviews({ courseId, averageRating }: { readonly co
               {lang === "ar" ? "سجّل الدخول لتقييم الكورس" : "Sign in to review"}
             </Link>
           )}
-        </div>
 
         {/* ── Write / edit form ── */}
         {showForm && (

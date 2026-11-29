@@ -57,7 +57,7 @@ function assertShape(value: unknown, pattern: RegExp, label: string): string {
   // S6551: only scalars may ride this path — String() of an object would
   // silently produce "[object Object]", so reject non-scalars up front.
   if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
-    throw new Error(`${label} is not a scalar value`);
+    throw new TypeError(`${label} is not a scalar value`);
   }
   const s = String(value);
   if (!pattern.test(s)) throw new Error(`${label} failed its shape check`);

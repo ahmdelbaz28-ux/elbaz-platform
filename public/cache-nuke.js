@@ -204,7 +204,8 @@
       var match = /cache-nuke\.js\?v=([^&"' ]+)/.exec(src);
       return match ? match[1] : null;
     } catch (_) {
-      /* intentional: script-tag DOM lookup can fail (CSP/private mode) — token stays unknown */
+      // intentional: script-tag DOM lookup can fail (CSP/private mode) -
+      // the version token simply stays unknown and the nuke still runs.
       return null;
     }
   }

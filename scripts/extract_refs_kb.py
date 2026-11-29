@@ -300,6 +300,29 @@ print(f"  T3 rows={len(t3)} T4={len(t4)} T5={len(t5)} T6={len(t6)}")
 # ── Density tables 7-10 + DF table 11 (word-coordinate parse, wrap-safe) ─────
 CODE_ROW = re.compile(r"^C(\d{1,2})\b")
 
+def _trailing_number(text):
+    r"""Exact equivalent of re.search(r"\d+(?:\.\d+)?$", text).group(0).
+
+    Sonar S8786 flagged the quantifier shape; this scan reproduces the same
+    language: the leftmost position whose digits[.digits] run reaches the
+    end of the string. Returns the matched number string, or None.
+    """
+    n = len(text)
+    for start in range(n):
+        if not text[start].isdigit():
+            continue
+        j = start
+        while j < n and text[j].isdigit():
+            j += 1
+        if j < n and text[j] == "." and j + 1 < n and text[j + 1].isdigit():
+            j += 1
+            while j < n and text[j].isdigit():
+                j += 1
+        if j == n:
+            return text[start:n]
+    return None
+
+
 def _row_joined(row):
     cells = [t for _, t in sorted(row["cells"])]
     return re.sub(r"\s+", " ", " ".join(cells)).strip()
@@ -313,14 +336,14 @@ def _parse_code_row(row, value_kind):
         return None
     code = f"C{m.group(1)}"
     rest = joined[m.end():].strip()
-    nums = re.findall(r"\d+(?:\.\d+)?$", rest)
+    trailing = _trailing_number(rest)
     lm = re.search(r"\(([^)]+)\)", rest)
     loads = lm.group(1).strip() if lm else ""
     cat = rest[:lm.start()].strip() if lm else rest
     cat = re.sub(r"\s{2,}", " ", cat).strip()
     val = None
-    if nums:
-        val = float(nums[0]) if value_kind == "float" else int(float(nums[0]))
+    if trailing:
+        val = float(trailing) if value_kind == "float" else int(float(trailing))
     return {"code": code, "y": row["y"], "category": cat, "loads": loads, "va": val}
 
 
@@ -330,7 +353,7 @@ def _attach_wrapped_fragments(rows, parsed):
         joined = _row_joined(r)
         if CODE_ROW.match(joined) or not joined or joined.startswith("Code") or joined.startswith("Note"):
             continue
-        if re.search(r"\d+(?:\.\d+)?$", joined):
+        if _trailing_number(joined):
             continue  # a value-bearing row without code — leave (should not happen)
         if parsed:
             nearest = min(parsed, key=lambda p, r=r: abs(p["y"] - r["y"]))
@@ -944,8 +967,44 @@ def parse_brk_page(pg):
             items.append(it)
     return items
 
+KW_TOKEN_RE = re.compile(r"([0-9.]+)\s*kW", re.I)
+
+
+def _kw_number_token(tok):
+    r"""Exact language of the old r"\.?\d+(?:\.\d+)?" token: D | D.D | .D | .D.D (D = digit run)."""
+    parts = tok.split(".")
+    digit = lambda s: bool(s) and all(c.isdigit() for c in s)
+    if len(parts) == 1:
+        return digit(parts[0])
+    if len(parts) == 2:
+        return (digit(parts[0]) and digit(parts[1])) or (parts[0] == "" and digit(parts[1]))
+    if len(parts) == 3:
+        return parts[0] == "" and digit(parts[1]) and digit(parts[2])
+    return False
+
+
+def _kw_value(blob):
+    r"""First kWA-number in `blob` - exact equivalent of the old
+    re.search(r"(?<![\d.])(\.?\d+(?:\.\d+)?)\s*kW", blob, re.I).
+
+    S8786 flagged the nested-optional quantifier shape; this scans simple
+    linear tokens and validates the number grammar in code, keeping the
+    lookbehind (no digit/dot immediately before the token) semantics.
+    """
+    for m in KW_TOKEN_RE.finditer(blob):
+        tok = m.group(1)
+        start = m.start()
+        if start > 0 and blob[start - 1] in "0123456789.":
+            continue  # old lookbehind: token must not be glued to digits/dot
+        if not _kw_number_token(tok):
+            continue
+        return float(tok)
+    return None
+
+
 HEAD_RE_PARTS = [
-    re.compile(r"(Breakers?|Switch|GoPact|Resi9|Acti9|Easy9|iC6[05]|iPRF?|Masterpact|Easypact|MVS|ENW ?[12]|N[WT]|MTZ)", re.I),
+    # S5843: alternation regrouped by shared prefixes (E..., M...) - identical matching
+    re.compile(r"(Breakers?|Switch|GoPact|Resi9|Acti9|E(?:asy9|asypact)|iC6[05]|iPRF?|M(?:asterpact|VS|TZ)|ENW ?[12]|N[WT])", re.I),
     re.compile(r"(accessories|Accessory|Interlocking|Chassis|Trip unit|Contactor|Relay|Starter|Meter|Capacitor|Harmony|XB\d|TM3|ATV|Altivar)", re.I),
     re.compile(r"(TeSys|LC1|LR2|GV2|DM1|DM3|Canalis|Vario|Pushbutton|Indicator|Pilot light|Modul|Multi9|NSX|ComPact|Vigi)", re.I),
     re.compile(r"(SPD|Surge|RCCB|RCBO|MCB|Changeover|Panorama)", re.I),
@@ -990,8 +1049,7 @@ for pg in range(1, len(brk) + 1):
         it["poles"] = int(m.group(1)) if m else None
         m = re.search(r"(\d{2,3})\s*(?:kA|KA)\b", blob)
         it["icuFromDesc"] = int(m.group(1)) if m else None
-        m = re.search(r"(?<![\d.])(\.?\d+(?:\.\d+)?)\s*kW", blob, re.I)
-        it["kw"] = float(m.group(1)) if m else None
+        it["kw"] = _kw_value(blob)
         m = re.search(r"(\d{1,3})\s*mA", blob)
         it["ma"] = int(m.group(1)) if m else None
         it["desc"] = blob.strip()
