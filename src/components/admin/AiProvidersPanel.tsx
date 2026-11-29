@@ -56,6 +56,17 @@ function statusBadgeClass(status: string): string {
   }
 }
 
+/** Bilingual label picker — keeps the panel's JSX free of nested ternaries. */
+function pick(isRTL: boolean, ar: string, en: string): string {
+  return isRTL ? ar : en;
+}
+
+function routerEventIcon(kind: string) {
+  if (kind === "success") return <CheckCircle2 className="h-3 w-3 text-emerald-500" />;
+  if (kind === "rate_limited") return <AlertTriangle className="h-3 w-3 text-amber-500" />;
+  return <XCircle className="h-3 w-3 text-rose-500" />;
+}
+
 export function AiProvidersPanel() {
   const { lang } = useTranslation();
   const isRTL = lang === "ar";
@@ -178,36 +189,38 @@ export function AiProvidersPanel() {
   const catalogHint = catalog.find((c) => c.slug === form.catalogSlug)?.hint;
 
   return (
-    <div className="space-y-6" dir={isRTL ? "rtl" : "ltr"}>
+    <div className="space-y-6" dir={pick(isRTL, "rtl", "ltr")}>
       {/* ── Header + stats ── */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
             <Bot className="h-6 w-6 text-[#06b6d4]" />
-            {isRTL ? "النماذج الذكية (AI Router)" : "AI Models (AI Router)"}
+            {pick(isRTL, "النماذج الذكية (AI Router)", "AI Models (AI Router)")}
           </h1>
           <p className="text-sm text-text-muted mt-1">
-            {isRTL
-              ? "أضف أي مزود متوافق مع OpenAI بمفتاحه — النظام يكتشف النماذج المجانية تلقائياً ويحوّل بينها وبين المزودين عند نفاد الكوتة"
-              : "Add any OpenAI-compatible provider with its key — free models are auto-discovered and traffic fails over across models & providers automatically"}
+            {pick(
+              isRTL,
+              "أضف أي مزود متوافق مع OpenAI بمفتاحه — النظام يكتشف النماذج المجانية تلقائياً ويحوّل بينها وبين المزودين عند نفاد الكوتة",
+              "Add any OpenAI-compatible provider with its key — free models are auto-discovered and traffic fails over across models & providers automatically",
+            )}
           </p>
         </div>
         <div className="flex gap-2">
           <Button variant="ghost" size="sm" onClick={() => discoverAll.mutate()} disabled={discoverAll.isPending} className="text-accent-secondary hover:bg-[rgba(6,182,212,0.05)]">
-            <Radar className="h-4 w-4 mr-1" />{isRTL ? "فحص الكل" : "Re-scan all"}
+            <Radar className="h-4 w-4 mr-1" />{pick(isRTL, "فحص الكل", "Re-scan all")}
           </Button>
           <Button onClick={openCreate} className="bg-[#06b6d4] text-background hover:bg-[#22d3ee]">
-            <Plus className="mr-2 h-4 w-4" />{isRTL ? "إضافة مزود" : "Add Provider"}
+            <Plus className="mr-2 h-4 w-4" />{pick(isRTL, "إضافة مزود", "Add Provider")}
           </Button>
         </div>
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {[
-          { label: isRTL ? "المزودون" : "Providers", value: stats.providers, icon: Bot },
-          { label: isRTL ? "صحيح الآن" : "Healthy now", value: stats.healthy, icon: CheckCircle2 },
-          { label: isRTL ? "النماذج المكتشفة" : "Discovered models", value: stats.models, icon: Cpu },
-          { label: isRTL ? "نماذج الرؤية (صور)" : "Vision models", value: stats.vision, icon: ImageIcon },
+          { label: pick(isRTL, "المزودون", "Providers"), value: stats.providers, icon: Bot },
+          { label: pick(isRTL, "صحيح الآن", "Healthy now"), value: stats.healthy, icon: CheckCircle2 },
+          { label: pick(isRTL, "النماذج المكتشفة", "Discovered models"), value: stats.models, icon: Cpu },
+          { label: pick(isRTL, "نماذج الرؤية (صور)", "Vision models"), value: stats.vision, icon: ImageIcon },
         ].map((s) => (
           <div key={s.label} className="rounded-xl border border-border bg-primary p-4">
             <div className="flex items-center gap-2 text-text-muted text-xs mb-1"><s.icon className="h-3.5 w-3.5" />{s.label}</div>
@@ -217,13 +230,15 @@ export function AiProvidersPanel() {
       </div>
 
       {/* ── Providers ── */}
-      {isLoading && <div className="text-text-muted text-sm py-8 text-center">{isRTL ? "جارٍ التحميل…" : "Loading…"}</div>}
+      {isLoading && <div className="text-text-muted text-sm py-8 text-center">{pick(isRTL, "جارٍ التحميل…", "Loading…")}</div>}
 
       {!isLoading && providers.length === 0 && (
         <div className="rounded-xl border border-dashed border-border p-10 text-center text-text-muted">
-          {isRTL
-            ? "لا يوجد مزودون بعد — أضف أول مزود (مثل Groq أو OpenRouter) بمفتاح API ليبدأ الشات بوت بالعمل عليه"
-            : "No providers yet — add your first provider (e.g. Groq or OpenRouter) with its API key"}
+          {pick(
+            isRTL,
+            "لا يوجد مزودون بعد — أضف أول مزود (مثل Groq أو OpenRouter) بمفتاح API ليبدأ الشات بوت بالعمل عليه",
+            "No providers yet — add your first provider (e.g. Groq or OpenRouter) with its API key",
+          )}
         </div>
       )}
 
@@ -313,15 +328,12 @@ export function AiProvidersPanel() {
       {/* ── Live router events ── */}
       {health && health.events.length > 0 && (
         <div className="rounded-xl border border-border bg-primary p-4">
-          <h2 className="text-sm font-bold text-foreground mb-2 flex items-center gap-2"><Eye className="h-4 w-4 text-[#06b6d4]" />{isRTL ? "أحداث الموجّه الحية" : "Live router events"}</h2>
+          <h2 className="text-sm font-bold text-foreground mb-2 flex items-center gap-2"><Eye className="h-4 w-4 text-[#06b6d4]" />{pick(isRTL, "أحداث الموجّه الحية", "Live router events")}</h2>
           <div className="space-y-1 max-h-56 overflow-y-auto">
             {(health.events as RouterEvent[]).map((e, i) => (
               <div key={`${e.ts}-${i}`} className="text-xs flex items-center gap-2 flex-wrap">
                 <span className="text-text-faint font-mono">{new Date(e.ts).toLocaleTimeString()}</span>
-                {e.kind === "success"
-                  ? <CheckCircle2 className="h-3 w-3 text-emerald-500" />
-                  : e.kind === "rate_limited" ? <AlertTriangle className="h-3 w-3 text-amber-500" />
-                  : <XCircle className="h-3 w-3 text-rose-500" />}
+                {routerEventIcon(e.kind)}
                 <span className="font-mono text-text-muted">{e.provider}/{e.model}</span>
                 <span className="text-text-faint truncate max-w-[380px]">{e.detail}</span>
               </div>
@@ -332,19 +344,21 @@ export function AiProvidersPanel() {
 
       {/* ── Add / Edit dialog ── */}
       <Dialog open={showForm} onOpenChange={setShowForm}>
-        <DialogContent className="border-border bg-primary text-foreground max-w-lg" dir={isRTL ? "rtl" : "ltr"}>
+        <DialogContent className="border-border bg-primary text-foreground max-w-lg" dir={pick(isRTL, "rtl", "ltr")}>
           <DialogHeader>
-            <DialogTitle>{form.id ? (isRTL ? "تعديل المزود" : "Edit Provider") : (isRTL ? "إضافة مزود AI" : "Add AI Provider")}</DialogTitle>
+            <DialogTitle>{form.id ? pick(isRTL, "تعديل المزود", "Edit Provider") : pick(isRTL, "إضافة مزود AI", "Add AI Provider")}</DialogTitle>
             <DialogDescription className="text-text-muted text-xs">
-              {isRTL
-                ? "أدخل مفتاح API — سيتصل السيرفر بالمزود تلقائياً ويكتشف النماذج المجانية التي يدعمها ويصنفها (شات / رؤية)"
-                : "Enter the API key — the server connects to the provider, auto-discovers its free models and classifies them (chat / vision)"}
+              {pick(
+                isRTL,
+                "أدخل مفتاح API — سيتصل السيرفر بالمزود تلقائياً ويكتشف النماذج المجانية التي يدعمها ويصنفها (شات / رؤية)",
+                "Enter the API key — the server connects to the provider, auto-discovers its free models and classifies them (chat / vision)",
+              )}
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3 py-1">
             <div className="space-y-1.5">
-              <Label className="text-text-muted">{isRTL ? "نوع المزود" : "Provider type"}</Label>
+              <Label className="text-text-muted">{pick(isRTL, "نوع المزود", "Provider type")}</Label>
               <Select value={form.catalogSlug} onValueChange={pickCatalog} disabled={!!form.id}>
                 <SelectTrigger className="border-border bg-background text-foreground"><SelectValue /></SelectTrigger>
                 <SelectContent className="border-border bg-primary max-h-64">
@@ -357,12 +371,12 @@ export function AiProvidersPanel() {
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-text-muted">{isRTL ? "الاسم المعروض" : "Display name"}</Label>
-              <Input value={form.displayName} onChange={(e) => setForm((f) => ({ ...f, displayName: e.target.value }))} className="border-border bg-background text-foreground" placeholder={isRTL ? "مثال: Groq" : "e.g. Groq"} />
+              <Label className="text-text-muted">{pick(isRTL, "الاسم المعروض", "Display name")}</Label>
+              <Input value={form.displayName} onChange={(e) => setForm((f) => ({ ...f, displayName: e.target.value }))} className="border-border bg-background text-foreground" placeholder={pick(isRTL, "مثال: Groq", "e.g. Groq")} />
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-text-muted">{isRTL ? "رابط الـ API (متوافق OpenAI)" : "API base URL (OpenAI-compatible)"}</Label>
+              <Label className="text-text-muted">{pick(isRTL, "رابط الـ API (متوافق OpenAI)", "API base URL (OpenAI-compatible)")}</Label>
               <Input value={form.baseUrl} onChange={(e) => setForm((f) => ({ ...f, baseUrl: e.target.value }))} className="border-border bg-background text-foreground font-mono text-xs" placeholder="https://api.groq.com/openai/v1" dir="ltr" />
             </div>
 
@@ -373,7 +387,7 @@ export function AiProvidersPanel() {
                 value={form.apiKey}
                 onChange={(e) => setForm((f) => ({ ...f, apiKey: e.target.value }))}
                 className="border-border bg-background text-foreground font-mono text-xs"
-                placeholder={form.id ? (isRTL ? "اتركه فارغاً للإبقاء على المفتاح الحالي" : "Leave empty to keep current key") : "gsk_… / sk-or-…"}
+                placeholder={form.id ? pick(isRTL, "اتركه فارغاً للإبقاء على المفتاح الحالي", "Leave empty to keep current key") : "gsk_… / sk-or-…"}
                 dir="ltr"
                 autoComplete="off"
               />
@@ -381,11 +395,11 @@ export function AiProvidersPanel() {
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label className="text-text-muted">{isRTL ? "الأولوية (1 يُجرب أولاً)" : "Priority (1 tried first)"}</Label>
+                <Label className="text-text-muted">{pick(isRTL, "الأولوية (1 يُجرب أولاً)", "Priority (1 tried first)")}</Label>
                 <Input type="number" min={1} max={999} value={form.priority} onChange={(e) => setForm((f) => ({ ...f, priority: Number(e.target.value) || 50 }))} className="border-border bg-background text-foreground" />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-text-muted">{isRTL ? "الحالة" : "Enabled"}</Label>
+                <Label className="text-text-muted">{pick(isRTL, "الحالة", "Enabled")}</Label>
                 <div className="flex items-center h-9">
                   <Switch checked={form.enabled} onCheckedChange={(v) => setForm((f) => ({ ...f, enabled: v }))} />
                 </div>
@@ -394,7 +408,7 @@ export function AiProvidersPanel() {
           </div>
 
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setShowForm(false)} className="text-text-muted">{isRTL ? "إلغاء" : "Cancel"}</Button>
+            <Button variant="ghost" onClick={() => setShowForm(false)} className="text-text-muted">{pick(isRTL, "إلغاء", "Cancel")}</Button>
             <Button
               onClick={() => {
                 if (!form.displayName.trim()) { toast.error(isRTL ? "الاسم مطلوب" : "Name is required"); return; }
@@ -413,7 +427,7 @@ export function AiProvidersPanel() {
               className="bg-[#06b6d4] text-background hover:bg-[#22d3ee]"
             >
               {saveProvider.isPending && <RefreshCw className="h-4 w-4 mr-1 animate-spin" />}
-              {form.id ? (isRTL ? "حفظ" : "Save") : (isRTL ? "إضافة وفحص" : "Add & Discover")}
+              {form.id ? pick(isRTL, "حفظ", "Save") : pick(isRTL, "إضافة وفحص", "Add & Discover")}
             </Button>
           </DialogFooter>
         </DialogContent>

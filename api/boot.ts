@@ -190,7 +190,7 @@ app.route("/api/notifications/push", pushSubscriptionRoute);
 
 // ── tRPC handler at /api/trpc ──
 // Authentication is handled per-procedure (publicQuery vs authedQuery)
-app.all("/api/trpc/*", async (c) => {
+app.all("/api/trpc/*", (c) => {
   return fetchRequestHandler({
     router: appRouter,
     req: c.req.raw,
@@ -344,7 +344,7 @@ app.get("/sitemap.xml", async (c) => {
 });
 
 // ── Webhook status (internal) ──
-app.get("/__webhook/status", async (c) => {
+app.get("/__webhook/status", (c) => {
   // ✅ SECURITY FIX (audit run-1, needs_validation fp
   // shield.rate-limit-key.client-controlled-forwarded-headers): the internal
   // gate previously trusted only the client-IP derivation — which CAN be
@@ -363,16 +363,14 @@ app.get("/__webhook/status", async (c) => {
     if (!tokenOk) {
       return c.json({ error: "Not Found" }, 404);
     }
-  } else {
+  } else if (env.NODE_ENV === "production") {
     // ✅ SECURITY FIX (audit run-3, webhook-status-prod-token-required): the
     // legacy RFC1918 IP-trust fallback keyed on header-derived client IPs,
     // which are client-controllable on a direct-to-origin path — and its
     // payload discloses nothing beyond the anonymous /api/health. Production
     // now REQUIRES the ≥16-char WEBHOOK_STATUS_TOKEN; the open fallback is a
     // non-production convenience only. The dead CIDR-matching loop was removed.
-    if (env.NODE_ENV === "production") {
-      return c.json({ error: "Not Found" }, 404);
-    }
+    return c.json({ error: "Not Found" }, 404);
   }
 
   return c.json({
@@ -387,6 +385,14 @@ app.get("/__webhook/status", async (c) => {
 
 // ── CSP Violation Report Endpoint ──
 // CSP report-uri sends POST with application/csp-report or application/reports+json
+/** Bounded text for a raw CSP-report field: strings pass through untouched,
+ *  everything else is JSON-encoded (never "[object Object]" in the logs). */
+function cspReportFieldText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value == null) return "";
+  return JSON.stringify(value) ?? "";
+}
+
 app.post("/api/csp-report", async (c) => {
   let report: unknown;
   try {
@@ -403,10 +409,10 @@ app.post("/api/csp-report", async (c) => {
     const cr = (r["csp-report"] ?? r) as Record<string, unknown>;
     appLogger.warn("[CSP] Violation", {
       requestId,
-      directive: String(cr.effectiveDirective ?? "").slice(0, 120),
-      blockedUri: String(cr["blocked-uri"] ?? "").slice(0, 300),
-      documentUri: String(cr["document-uri"] ?? "").slice(0, 300),
-      sample: String(cr["script-sample"] ?? "").slice(0, 500),
+      directive: cspReportFieldText(cr.effectiveDirective).slice(0, 120),
+      blockedUri: cspReportFieldText(cr["blocked-uri"]).slice(0, 300),
+      documentUri: cspReportFieldText(cr["document-uri"]).slice(0, 300),
+      sample: cspReportFieldText(cr["script-sample"]).slice(0, 500),
     });
   }
 

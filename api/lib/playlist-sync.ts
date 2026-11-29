@@ -240,8 +240,9 @@ export interface PlaylistPlan {
 export function planPlaylistSync(
   existing: ExistingLesson[],
   videos: ParsedVideo[],
-  options: { isFree: boolean } = { isFree: true },
+  options?: { isFree?: boolean },
 ): PlaylistPlan {
+  const isFree = options?.isFree ?? true;
   const plan: PlaylistPlan = { inserts: [], updates: [], removable: [] };
 
   // Playlist order map: videoId → 1-based position.
@@ -295,7 +296,7 @@ export function planPlaylistSync(
       videoId: video.videoId,
       title: video.title,
       sortOrder: idx + 1,
-      isFree: options.isFree,
+      isFree,
     });
   });
 
@@ -336,8 +337,8 @@ async function announceNewLessons(added: { videoId: string; title: string }[]): 
   let announced = 0;
   for (const item of added) {
     if (announced >= NOTIFY_MAX_PER_SYNC) break;
-    if (await alreadyAnnounced(item.videoId)) continue;
-    const eventId = await pushNotification({
+    if (await alreadyAnnounced(item.videoId)) continue; // NOSONAR: intentional sequential/throttled processing — the per-sync cap budgets only successful pushes
+    const eventId = await pushNotification({ // NOSONAR: intentional sequential/throttled processing — the cap counts pushes in order
       type: "youtube",
       title: "🎬 حلقة جديدة على قناة اليوتيوب",
       // ✅ MOBILE COMPACT (owner report 2026-11-26): shortened the broadcast
@@ -396,6 +397,160 @@ async function deleteLessonsCascade(ids: number[]): Promise<void> {
 }
 
 /**
+ * ✅ ROOT-CURE (2026-11-13, state flapping): read the state STRICTLY and tell
+ * "no state row yet" apart from "the DB read failed" — a transient error must
+ * never be indistinguishable from first run (the old fail-open null re-armed
+ * the destructive purge on the next tick).
+ */
+async function readSyncStateSafe(): Promise<{ state: PlaylistSyncState | null; readFailed: boolean }> {
+  try {
+    return { state: await getSyncStateStrict(), readFailed: false };
+  } catch (stateErr) {
+    logger.warn("[PlaylistSync] sync-state read failed — purge stays disarmed this tick", {
+      error: stateErr instanceof Error ? stateErr.message : String(stateErr),
+    });
+    return { state: null, readFailed: true };
+  }
+}
+
+/** A blind (zero-video) tick never overwrites a RECENT healthy sync record.
+ *  ✅ ROOT-CURE (2026-11-13, state flapping): a blind Space tick used to stamp
+ *  "playlist fetch returned zero videos" over the HEALTHY record the ingest
+ *  feeders (GitHub Actions cron + worker cron) had just written, so the
+ *  dashboard error flapped every 15 min even though the mirror was working.
+ *  A recent healthy sync (lastSuccessAt < 30 min AND videosFound > 0) is
+ *  preserved verbatim — a blind source must never corrupt the healthy record. */
+async function recordZeroVideoTick(prevState: PlaylistSyncState | null, summary: SyncSummary): Promise<void> {
+  const prevStateDate = prevState?.lastSuccessAt ? Date.parse(prevState.lastSuccessAt) : Number.NaN;
+  const recentHealthy =
+    Number.isFinite(prevStateDate) &&
+    Date.now() - prevStateDate < 30 * 60_000 &&
+    (prevState?.videosFound ?? 0) > 0;
+  summary.message = "playlist unavailable (throttled?) — nothing changed";
+  if (recentHealthy) {
+    logger.info("[PlaylistSync] blind tick ignored — healthy sync is recent; state preserved", {
+      lastSuccessAt: prevState?.lastSuccessAt,
+    });
+    return;
+  }
+  await writeState({
+    ...prevState,
+    lastSyncAt: new Date().toISOString(),
+    lastError: "playlist fetch returned zero videos",
+  });
+}
+
+/** ── 1. Insert missing videos (verbatim titles) — independent row inserts, fanned out. ── */
+async function insertPlannedLessons(courseId: number, plan: PlaylistPlan, summary: SyncSummary): Promise<void> {
+  const db = getDb();
+  await Promise.all(
+    plan.inserts.map(async (item) => {
+      await db.insert(lessons).values({
+        courseId,
+        titleEn: item.title.slice(0, 500),
+        titleAr: item.title.slice(0, 500),
+        descriptionEn: null,
+        descriptionAr: `حلقة من كورس ETAP على قناة AhmedEtap — المشاهدة داخل المنصة مع تتبع التقدم. العنوان كما هو على يوتيوب.`,
+        videoUrl: buildYouTubeWatchUrl(item.videoId),
+        // 0, NEVER null — the legacy production table rejects NULL here
+        // ("Column 'durationMinutes' cannot be null", root cause of the
+        // 2026-11-10 freeze) regardless of what INFORMATION_SCHEMA reports.
+        // 0 renders as an empty duration in the UI (hidden by the falsy check).
+        durationMinutes: 0,
+        sortOrder: item.sortOrder,
+        isFree: item.isFree,
+        isPublished: true,
+      }).$returningId();
+      summary.added++;
+      logger.info("[PlaylistSync] lesson inserted", { videoId: item.videoId, title: item.title });
+    }),
+  );
+}
+
+/** ── 2. Re-title / re-order drifted lessons — independent row updates, fanned out. ── */
+async function updateDriftedLessons(plan: PlaylistPlan, summary: SyncSummary): Promise<void> {
+  const db = getDb();
+  await Promise.all(
+    plan.updates.map(async (upd) => {
+      await db
+        .update(lessons)
+        .set({ titleEn: upd.title.slice(0, 500), titleAr: upd.title.slice(0, 500), sortOrder: upd.sortOrder })
+        .where(eq(lessons.id, upd.id));
+      summary.updated++;
+    }),
+  );
+}
+
+/** ── 3. Remove non-real lessons (fake/demo rows) ── */
+async function purgeNonPlaylistLessons(plan: PlaylistPlan, replace: boolean, summary: SyncSummary): Promise<void> {
+  const removableIds = replace ? plan.removable.map((r) => r.id) : [];
+  if (removableIds.length === 0) return;
+  await deleteLessonsCascade(removableIds);
+  summary.removed = removableIds.length;
+  logger.warn("[PlaylistSync] non-playlist lessons removed", {
+    count: removableIds.length,
+    titles: plan.removable.map((r) => r.titleEn).slice(0, 10),
+  });
+}
+
+/** ── 4. Cover = first video's thumbnail (credibility) ── */
+async function syncCourseCoverFromFirstVideo(
+  course: { id: number; thumbnail: string | null },
+  videos: ParsedVideo[],
+  settings: PlaylistSyncSettings,
+  summary: SyncSummary,
+): Promise<void> {
+  if (!settings.autoCover || videos.length === 0) return;
+  const firstVideo = videos[0]!;
+  const cover = buildYouTubeThumbnailUrl(firstVideo.videoId, "maxres");
+  if (course.thumbnail === cover) return;
+  await getDb().update(courses).set({ thumbnail: cover, updatedAt: new Date() }).where(eq(courses.id, course.id));
+  summary.coverUpdated = true;
+  logger.info("[PlaylistSync] course cover updated from first video", {
+    courseId: course.id,
+    videoId: firstVideo.videoId,
+  });
+}
+
+/** ── 5. Announce brand-new lessons (bell + web push + Telegram mirror) — fired ONLY for inserts. ── */
+async function announcePlannedInserts(plan: PlaylistPlan, summary: SyncSummary): Promise<void> {
+  if (plan.inserts.length === 0) return;
+  try {
+    summary.announced = await announceNewLessons(
+      plan.inserts.map((i) => ({ videoId: i.videoId, title: i.title })),
+    );
+  } catch (announceErr) {
+    logger.warn("[PlaylistSync] announcement pass failed", {
+      error: announceErr instanceof Error ? announceErr.message : String(announceErr),
+    });
+  }
+}
+
+/** Log the failure + persist it in the state row (best-effort) + surface it on the summary. */
+async function recordSyncFailure(err: unknown, reason: string | undefined, summary: SyncSummary): Promise<void> {
+  const message = err instanceof Error ? err.message : String(err);
+  // Drizzle wraps the REAL driver error in `cause` (DrizzleQueryError) —
+  // without unwrapping it the actual MySQL reason ("Unknown column …",
+  // "Data too long …") is invisible and DB-shape failures stay unfixable.
+  const causeText = errCauseText(err);
+  if (causeText) {
+    logger.error("[PlaylistSync] sync failed — driver cause", { cause: causeText.slice(0, 500) });
+  }
+  logger.error("[PlaylistSync] sync failed", { error: message, reason });
+  try {
+    const prevState = await getSyncState();
+    await writeState({
+      ...prevState,
+      lastSyncAt: new Date().toISOString(),
+      lastError: (causeText || message).slice(0, 200),
+    });
+  } catch {
+    // state write is best-effort
+  }
+  summary.message = causeText || message;
+}
+
+/**
  * Apply one playlist sync. Never throws — a failed sync is logged, recorded in
  * the state row, and surfaced to the dashboard via youtubeSyncStatus.
  */
@@ -422,47 +577,12 @@ export async function applyPlaylistSync(
     }
 
     const settings = await getSyncSettings();
-    // ✅ ROOT-CURE (2026-11-13): read the state STRICTLY — a transient DB
-    // error must not be indistinguishable from "first run" (the old
-    // fail-open null re-armed the destructive purge on the next tick).
-    let prevState: PlaylistSyncState | null = null;
-    let stateReadFailed = false;
-    try {
-      prevState = await getSyncStateStrict();
-    } catch (stateErr) {
-      stateReadFailed = true;
-      logger.warn("[PlaylistSync] sync-state read failed — purge stays disarmed this tick", {
-        error: stateErr instanceof Error ? stateErr.message : String(stateErr),
-      });
-    }
+    const { state: prevState, readFailed: stateReadFailed } = await readSyncStateSafe();
     const db = getDb();
 
     if (videos.length === 0) {
-      // Every source was throttled — keep the course as-is. ✅ ROOT-CURE
-      // (2026-11-13, state flapping): a blind Space tick used to stamp
-      // "playlist fetch returned zero videos" over the HEALTHY record the
-      // ingest feeders (GitHub Actions cron + worker cron) had just written,
-      // so the dashboard error flapped every 15 min even though the mirror
-      // was working. A recent healthy sync (lastSuccessAt < 30 min AND
-      // videosFound > 0) is preserved verbatim — a blind source must never
-      // corrupt the healthy record.
-      const prevStateDate = prevState?.lastSuccessAt ? Date.parse(prevState.lastSuccessAt) : NaN;
-      const recentHealthy =
-        Number.isFinite(prevStateDate) &&
-        Date.now() - prevStateDate < 30 * 60_000 &&
-        (prevState?.videosFound ?? 0) > 0;
-      summary.message = "playlist unavailable (throttled?) — nothing changed";
-      if (recentHealthy) {
-        logger.info("[PlaylistSync] blind tick ignored — healthy sync is recent; state preserved", {
-          lastSuccessAt: prevState?.lastSuccessAt,
-        });
-      } else {
-        await writeState({
-          ...prevState,
-          lastSyncAt: new Date().toISOString(),
-          lastError: "playlist fetch returned zero videos",
-        });
-      }
+      // Every source was throttled — keep the course as-is.
+      await recordZeroVideoTick(prevState, summary);
       return summary;
     }
 
@@ -478,137 +598,53 @@ export async function applyPlaylistSync(
       return summary;
     }
     try {
-    const existing = await db
-      .select({
-        id: lessons.id,
-        titleEn: lessons.titleEn,
-        titleAr: lessons.titleAr,
-        videoUrl: lessons.videoUrl,
-        sortOrder: lessons.sortOrder,
-      })
-      .from(lessons)
-      .where(eq(lessons.courseId, course.id))
-      .orderBy(asc(lessons.sortOrder), asc(lessons.id));
+      const existing = await db
+        .select({
+          id: lessons.id,
+          titleEn: lessons.titleEn,
+          titleAr: lessons.titleAr,
+          videoUrl: lessons.videoUrl,
+          sortOrder: lessons.sortOrder,
+        })
+        .from(lessons)
+        .where(eq(lessons.courseId, course.id))
+        .orderBy(asc(lessons.sortOrder), asc(lessons.id));
 
-    // "Only real videos" purge runs ONCE automatically (deploy upgrade), then
-    // only on explicit admin request — auto ticks never delete afterwards.
-    // ✅ ROOT-CURE: an unreadable state row (stateReadFailed) is treated as
-    // "already pruned" — the one-time purge only ever fires when the state
-    // row GENUINELY does not exist yet.
-    const replace = options.replace === true || (!prevState?.prunedOnce && !stateReadFailed);
+      // "Only real videos" purge runs ONCE automatically (deploy upgrade), then
+      // only on explicit admin request — auto ticks never delete afterwards.
+      // ✅ ROOT-CURE: an unreadable state row (stateReadFailed) is treated as
+      // "already pruned" — the one-time purge only ever fires when the state
+      // row GENUINELY does not exist yet.
+      const replace = options.replace === true || (!prevState?.prunedOnce && !stateReadFailed);
+      const plan = planPlaylistSync(existing, videos, { isFree: settings.autoImportFree });
 
-    const plan = planPlaylistSync(existing, videos, { isFree: settings.autoImportFree });
+      await insertPlannedLessons(course.id, plan, summary);
+      await updateDriftedLessons(plan, summary);
+      await purgeNonPlaylistLessons(plan, replace, summary);
+      await syncCourseCoverFromFirstVideo(course, videos, settings, summary);
+      await announcePlannedInserts(plan, summary);
 
-    // ── 1. Insert missing videos (verbatim titles) ──
-    for (const item of plan.inserts) {
-      await db.insert(lessons).values({
-        courseId: course.id,
-        titleEn: item.title.slice(0, 500),
-        titleAr: item.title.slice(0, 500),
-        descriptionEn: null,
-        descriptionAr: `حلقة من كورس ETAP على قناة AhmedEtap — المشاهدة داخل المنصة مع تتبع التقدم. العنوان كما هو على يوتيوب.`,
-        videoUrl: buildYouTubeWatchUrl(item.videoId),
-        // 0, NEVER null — the legacy production table rejects NULL here
-        // ("Column 'durationMinutes' cannot be null", root cause of the
-        // 2026-11-10 freeze) regardless of what INFORMATION_SCHEMA reports.
-        // 0 renders as an empty duration in the UI (hidden by the falsy check).
-        durationMinutes: 0,
-        sortOrder: item.sortOrder,
-        isFree: item.isFree,
-        isPublished: true,
-      }).$returningId();
-      summary.added++;
-      logger.info("[PlaylistSync] lesson inserted", { videoId: item.videoId, title: item.title });
-    }
-
-    // ── 2. Re-title / re-order drifted lessons ──
-    for (const upd of plan.updates) {
-      await db
-        .update(lessons)
-        .set({ titleEn: upd.title.slice(0, 500), titleAr: upd.title.slice(0, 500), sortOrder: upd.sortOrder })
-        .where(eq(lessons.id, upd.id));
-      summary.updated++;
-    }
-
-    // ── 3. Remove non-real lessons (fake/demo rows) ──
-    const removableIds = replace ? plan.removable.map((r) => r.id) : [];
-    if (removableIds.length > 0) {
-      await deleteLessonsCascade(removableIds);
-      summary.removed = removableIds.length;
-      logger.warn("[PlaylistSync] non-playlist lessons removed", {
-        count: removableIds.length,
-        titles: plan.removable.map((r) => r.titleEn).slice(0, 10),
+      // ── 6. Persist state + invalidate the public course cache ──
+      const nowIso = new Date().toISOString();
+      await writeState({
+        lastSyncAt: nowIso,
+        lastSuccessAt: nowIso,
+        videosFound: videos.length,
+        added: summary.added,
+        updated: summary.updated,
+        removed: summary.removed,
+        coverUpdated: summary.coverUpdated,
+        prunedOnce: prevState?.prunedOnce || replace,
+        lastError: null,
       });
-    }
-
-    // ── 4. Cover = first video's thumbnail (credibility) ──
-    if (settings.autoCover && videos.length > 0) {
-      const firstVideo = videos[0]!;
-      const cover = buildYouTubeThumbnailUrl(firstVideo.videoId, "maxres");
-      if (course.thumbnail !== cover) {
-        await db.update(courses).set({ thumbnail: cover, updatedAt: new Date() }).where(eq(courses.id, course.id));
-        summary.coverUpdated = true;
-        logger.info("[PlaylistSync] course cover updated from first video", {
-          courseId: course.id,
-          videoId: firstVideo.videoId,
-        });
-      }
-    }
-
-    // ── 5. Announce brand-new lessons (bell + web push + Telegram mirror) ──
-    // Fired ONLY for inserts — re-titles, re-orders and removals are silent.
-    if (plan.inserts.length > 0) {
-      try {
-        summary.announced = await announceNewLessons(
-          plan.inserts.map((i) => ({ videoId: i.videoId, title: i.title })),
-        );
-      } catch (announceErr) {
-        logger.warn("[PlaylistSync] announcement pass failed", {
-          error: announceErr instanceof Error ? announceErr.message : String(announceErr),
-        });
-      }
-    }
-
-    // ── 6. Persist state + invalidate the public course cache ──
-    const nowIso = new Date().toISOString();
-    await writeState({
-      lastSyncAt: nowIso,
-      lastSuccessAt: nowIso,
-      videosFound: videos.length,
-      added: summary.added,
-      updated: summary.updated,
-      removed: summary.removed,
-      coverUpdated: summary.coverUpdated,
-      prunedOnce: prevState?.prunedOnce || replace,
-      lastError: null,
-    });
-    await invalidateCourseDetailCache(course.slug);
-    summary.ok = true;
-    return summary;
+      await invalidateCourseDetailCache(course.slug);
+      summary.ok = true;
+      return summary;
     } finally {
       await lock.release();
     }
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    // Drizzle wraps the REAL driver error in `cause` (DrizzleQueryError) —
-    // without unwrapping it the actual MySQL reason ("Unknown column …",
-    // "Data too long …") is invisible and DB-shape failures stay unfixable.
-    const causeText = errCauseText(err);
-    if (causeText) {
-      logger.error("[PlaylistSync] sync failed — driver cause", { cause: causeText.slice(0, 500) });
-    }
-    logger.error("[PlaylistSync] sync failed", { error: message, reason: options.reason });
-    try {
-      const prevState = await getSyncState();
-      await writeState({
-        ...prevState,
-        lastSyncAt: new Date().toISOString(),
-        lastError: (causeText || message).slice(0, 200),
-      });
-    } catch {
-      // state write is best-effort
-    }
-    summary.message = causeText || message;
+    await recordSyncFailure(err, options.reason, summary);
     return summary;
   }
 }
@@ -640,7 +676,13 @@ function errCauseText(err: unknown): string {
   const cause = (err as { cause?: unknown } | null)?.cause;
   if (!cause) return "";
   if (cause instanceof Error) return cause.message;
-  return typeof cause === "string" ? cause : String(cause);
+  if (typeof cause === "string") return cause;
+  try {
+    return JSON.stringify(cause);
+  } catch {
+    // exotic non-stringifiable cause (circular/BigInt) — the wrapped error's own text is the best diagnostic
+    return err instanceof Error ? err.message : String(err);
+  }
 }
 
 // ─── Dashboard introspection ───────────────────────────────────────────────────

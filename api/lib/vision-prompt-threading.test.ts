@@ -155,16 +155,13 @@ describe("vision flag threading — pass-2 prompts carry the vision blocks", () 
     // Keyless env — every provider pick fails, but the call must not throw and
     // the prompt built inside is the assertion target of the other tests; here
     // we at least lock the signature/behavior contract: no crash + null pick.
-    const picked = await pickWorkingModel(
-      visionMessages("وين أنا؟") as unknown as Parameters<typeof pickWorkingModel>[0],
-      "ar",
-      "thinking",
-      undefined,
-      undefined,
-      undefined,
-      true, // screenCapture
-      true, // vision ← the 2026-11-13 root-cure argument
-    );
+    const picked = await pickWorkingModel({
+      messages: visionMessages("وين أنا؟") as unknown as Parameters<typeof pickWorkingModel>[0]["messages"],
+      language: "ar",
+      mode: "thinking",
+      screenCapture: true,
+      vision: true, // ← the 2026-11-13 root-cure argument
+    });
     expect(picked).toBeNull();
   });
 });

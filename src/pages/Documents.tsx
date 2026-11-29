@@ -97,12 +97,15 @@ function DocumentsLoading({ lang }: { readonly lang: "ar" | "en" }) {
 /* ── Empty State ── */
 
 function DocumentsEmpty({ lang, hasFilter }: { readonly lang: "ar" | "en"; readonly hasFilter: boolean }) {
-  const heading = hasFilter
-    ? (lang === "ar" ? "لا توجد نتائج" : "No results found")
-    : (lang === "ar" ? "لا توجد مستندات بعد" : "No documents yet");
-  const subtext = hasFilter
-    ? (lang === "ar" ? "جرب تغيير البحث أو الفئة" : "Try changing your search or category")
-    : (lang === "ar" ? "سيتم إضافة المستندات قريباً" : "Documents will be added soon");
+  let heading: string;
+  let subtext: string;
+  if (hasFilter) {
+    heading = lang === "ar" ? "لا توجد نتائج" : "No results found";
+    subtext = lang === "ar" ? "جرب تغيير البحث أو الفئة" : "Try changing your search or category";
+  } else {
+    heading = lang === "ar" ? "لا توجد مستندات بعد" : "No documents yet";
+    subtext = lang === "ar" ? "سيتم إضافة المستندات قريباً" : "Documents will be added soon";
+  }
 
   return (
     <div className="flex flex-col items-center justify-center py-32 text-center">
@@ -131,9 +134,10 @@ interface FileCardProps {
 
 function FileCard({ item, lang, isDownloading, onDownload, cvClass }: FileCardProps) {
   const ext = getFileExtension(item.fileName);
+  const cvSuffix = cvClass ? ` ${cvClass}` : "";
 
   return (
-    <div className={`group relative flex flex-col rounded-xl border border-border bg-primary p-5 transition-all duration-200 hover:border-[rgba(6,182,212,0.35)] hover:bg-primary hover:shadow-[0_8px_32px_rgba(6,182,212,0.06)]${cvClass ? ` ${cvClass}` : ""}`}>
+    <div className={`group relative flex flex-col rounded-xl border border-border bg-primary p-5 transition-all duration-200 hover:border-[rgba(6,182,212,0.35)] hover:bg-primary hover:shadow-[0_8px_32px_rgba(6,182,212,0.06)]${cvSuffix}`}>
       {/* Header: Icon + Extension badge */}
       <div className="mb-3 flex items-start justify-between">
         <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-background group-hover:bg-accent-secondary/10 transition-colors">
@@ -196,6 +200,84 @@ function FileCard({ item, lang, isDownloading, onDownload, cvClass }: FileCardPr
           )}
           <span className="mr-1.5">{lang === "ar" ? "تنزيل" : "Download"}</span>
         </Button>
+      </div>
+    </div>
+  );
+}
+
+/* ── Files Grid (empty-vs-list body) ── */
+
+function DocumentsFiles({
+  items,
+  lang,
+  hasFilter,
+  downloadingId,
+  onDownload,
+}: {
+  readonly items: ReferenceFile[];
+  readonly lang: "ar" | "en";
+  readonly hasFilter: boolean;
+  readonly downloadingId: number | null;
+  readonly onDownload: (id: number, fileName: string) => void;
+}) {
+  if (items.length === 0) {
+    return <DocumentsEmpty lang={lang} hasFilter={hasFilter} />;
+  }
+  return (
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      {items.map((item: ReferenceFile, idx: number) => (
+        /* ✅ PERF (react-best-practices rendering-*): content-visibility past the
+           first screenful (same pattern as Articles — see index.css cv-auto).
+           Offscreen cards skip layout/paint until scrolled to. */
+        <FileCard
+          key={item.id}
+          item={item}
+          lang={lang}
+          isDownloading={downloadingId === item.id}
+          onDownload={onDownload}
+          cvClass={idx >= 12 ? "cv-auto" : undefined}
+        />
+      ))}
+    </div>
+  );
+}
+
+/* ── Hero Section ── */
+
+function DocumentsHero({ lang, totalFiles, totalDownloads }: { readonly lang: "ar" | "en"; readonly totalFiles: number; readonly totalDownloads: number }) {
+  return (
+    <div className="relative overflow-hidden border-b border-border bg-gradient-to-br from-[rgba(6,182,212,0.08)] to-[rgba(8,145,178,0.04)]">
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_120%,rgba(6,182,212,0.12),transparent_60%)]" />
+      <div className="relative mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+        <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
+          <div>
+            <div className="mb-3 flex items-center gap-3">
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-accent-secondary to-accent-secondary/80 shadow-lg shadow-accent-secondary/25">
+                <BookMarked className="h-7 w-7 text-white" />
+              </div>
+              <h1 className="text-3xl font-bold text-foreground md:text-4xl">
+                {lang === "ar" ? "المستندات الدراسية" : "Study Documents"}
+              </h1>
+            </div>
+            <p className="max-w-2xl text-sm text-text-muted md:text-base">
+              {lang === "ar"
+                ? "مكتبتك الشاملة من المستندات الهندسية — كتب PDF، جداول Excel، ملفات AutoCAD، وعروض تقديمية. كل ما تحتاجه لمساندتك في رحلتك التعليمية."
+                : "Your comprehensive library of engineering documents — PDF books, Excel spreadsheets, AutoCAD files, and presentations. Everything you need for your learning journey."}
+            </p>
+          </div>
+
+          {/* Stats */}
+          <div className="flex gap-3">
+            <div className="rounded-xl border border-border bg-primary px-5 py-3 text-center">
+              <div className="text-2xl font-bold text-accent-secondary">{totalFiles}</div>
+              <div className="text-xs text-text-faint">{lang === "ar" ? "ملف" : "Files"}</div>
+            </div>
+            <div className="rounded-xl border border-border bg-primary px-5 py-3 text-center">
+              <div className="text-2xl font-bold text-emerald-500">{totalDownloads}</div>
+              <div className="text-xs text-text-faint">{lang === "ar" ? "تنزيل" : "Downloads"}</div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -277,40 +359,7 @@ export default function Documents() {
 
       <div className="min-h-screen bg-background pt-20">
         {/* ─── Hero Section ─── */}
-        <div className="relative overflow-hidden border-b border-border bg-gradient-to-br from-[rgba(6,182,212,0.08)] to-[rgba(8,145,178,0.04)]">
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_120%,rgba(6,182,212,0.12),transparent_60%)]" />
-          <div className="relative mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
-            <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
-              <div>
-                <div className="mb-3 flex items-center gap-3">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-accent-secondary to-accent-secondary/80 shadow-lg shadow-accent-secondary/25">
-                    <BookMarked className="h-7 w-7 text-white" />
-                  </div>
-                  <h1 className="text-3xl font-bold text-foreground md:text-4xl">
-                    {lang === "ar" ? "المستندات الدراسية" : "Study Documents"}
-                  </h1>
-                </div>
-                <p className="max-w-2xl text-sm text-text-muted md:text-base">
-                  {lang === "ar"
-                    ? "مكتبتك الشاملة من المستندات الهندسية — كتب PDF، جداول Excel، ملفات AutoCAD، وعروض تقديمية. كل ما تحتاجه لمساندتك في رحلتك التعليمية."
-                    : "Your comprehensive library of engineering documents — PDF books, Excel spreadsheets, AutoCAD files, and presentations. Everything you need for your learning journey."}
-                </p>
-              </div>
-
-              {/* Stats */}
-              <div className="flex gap-3">
-                <div className="rounded-xl border border-border bg-primary px-5 py-3 text-center">
-                  <div className="text-2xl font-bold text-accent-secondary">{totalFiles}</div>
-                  <div className="text-xs text-text-faint">{lang === "ar" ? "ملف" : "Files"}</div>
-                </div>
-                <div className="rounded-xl border border-border bg-primary px-5 py-3 text-center">
-                  <div className="text-2xl font-bold text-emerald-500">{totalDownloads}</div>
-                  <div className="text-xs text-text-faint">{lang === "ar" ? "تنزيل" : "Downloads"}</div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+        <DocumentsHero lang={lang} totalFiles={totalFiles} totalDownloads={totalDownloads} />
 
         {/* ─── Search & Filter Bar ─── */}
         <div className="sticky top-16 z-20 border-b border-border bg-background/95 backdrop-blur-md">
@@ -401,24 +450,14 @@ export default function Documents() {
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
           {isLoading ? (
             <DocumentsLoading lang={lang} />
-          ) : items.length === 0 ? (
-            <DocumentsEmpty lang={lang} hasFilter={Boolean(search) || selectedCategory !== "all"} />
           ) : (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {items.map((item: ReferenceFile, idx: number) => (
-                /* ✅ PERF (react-best-practices rendering-*): content-visibility past the
-                   first screenful (same pattern as Articles — see index.css cv-auto).
-                   Offscreen cards skip layout/paint until scrolled to. */
-                <FileCard
-                  key={item.id}
-                  item={item}
-                  lang={lang}
-                  isDownloading={downloadingId === item.id}
-                  onDownload={handleDownload}
-                  cvClass={idx >= 12 ? "cv-auto" : undefined}
-                />
-              ))}
-            </div>
+            <DocumentsFiles
+              items={items}
+              lang={lang}
+              hasFilter={Boolean(search) || selectedCategory !== "all"}
+              downloadingId={downloadingId}
+              onDownload={handleDownload}
+            />
           )}
         </div>
       </div>

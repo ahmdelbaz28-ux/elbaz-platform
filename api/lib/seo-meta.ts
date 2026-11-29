@@ -394,8 +394,28 @@ async function loadFaqs(): Promise<void> {
 // ─────────────────────────────────────────────────────────────────────────────
 
 function stripHtml(text: string, maxLen = 300): string {
-  const clean = text
-    .replace(/<[^>]*>/g, " ")
+  // Tag-stripping: every "<...>" span becomes a single space. Equivalent to
+  // the previous `/<[^>]*>/g` replace (first '>' closes the tag; an unmatched
+  // '<' keeps the rest verbatim) but in one linear pass — the regex was
+  // quadratic on '<'-heavy input with no closing '>' (Sonar S8786).
+  let stripped = "";
+  let from = 0;
+  while (from < text.length) {
+    const open = text.indexOf("<", from);
+    if (open === -1) {
+      stripped += text.slice(from);
+      break;
+    }
+    const close = text.indexOf(">", open + 1);
+    if (close === -1) {
+      // No closing '>' ahead — the old regex matched nothing from here on.
+      stripped += text.slice(from);
+      break;
+    }
+    stripped += `${text.slice(from, open)} `;
+    from = close + 1;
+  }
+  const clean = stripped
     .replace(/\s+/g, " ")
     .trim();
   return clean.length > maxLen ? `${clean.slice(0, maxLen - 1).trimEnd()}…` : clean;
@@ -527,44 +547,84 @@ function buildFaqPageJsonLd(items: FaqRow[]): object {
 // Route → SEO resolution
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Detail-route matchers (capture group 1 = slug). */
+const COURSE_DETAIL_RE = /^\/courses\/([^/]+)$/;
+const ARTICLE_DETAIL_RE = /^\/articles\/([^/]+)$/;
+
+/** Course detail route SEO from the live DB — undefined lets the SPA fall through. */
+async function courseSeoFor(path: string, canonical: string): Promise<RouteSeo | undefined> {
+  const courseMatch = COURSE_DETAIL_RE.exec(path);
+  if (!courseMatch) return undefined;
+  const slug = decodeURIComponent(courseMatch[1]);
+  await loadCourses();
+  const course = courseCache.bySlug.get(slug);
+  if (!course) return undefined; // Unknown course slug → let the SPA render; use courses meta as fallback.
+  const name = course.titleAr || course.titleEn;
+  const description =
+    stripHtml(
+      course.shortDescAr || course.descriptionAr || course.shortDescEn || course.descriptionEn || "",
+      300
+    ) || HOME_FALLBACK.description;
+  return {
+    title: `${name}${BRAND_SUFFIX}`,
+    description,
+    keywords: `${name}, ${course.titleEn}, كورس ${name}, ${course.level}, م أحمد الباز`,
+    ogType: "article",
+    canonical,
+    ogImage: course.thumbnail
+      ? new URL(course.thumbnail, BASE_URL).toString()
+      : `${BASE_URL}/og-image.png`,
+    jsonLd: [
+      buildCourseJsonLd(course),
+      buildBreadcrumbJsonLd([
+        { name: "الرئيسية", url: `${BASE_URL}/` },
+        { name: "الكورسات", url: `${BASE_URL}/courses` },
+        { name, url: canonical },
+      ]),
+    ],
+  };
+}
+
+/** Article detail route SEO from the live DB — undefined lets the SPA fall through. */
+async function articleSeoFor(path: string, canonical: string): Promise<RouteSeo | undefined> {
+  const articleMatch = ARTICLE_DETAIL_RE.exec(path);
+  if (!articleMatch) return undefined;
+  const slug = decodeURIComponent(articleMatch[1]);
+  await loadArticles();
+  const article = articlesCache.bySlug.get(slug);
+  if (!article) return undefined; // Unknown article slug → let the SPA render; use articles meta as fallback.
+  const name = article.titleAr || article.titleEn;
+  const description =
+    article.excerptAr ||
+    article.excerptEn ||
+    stripHtml(article.contentAr, 300) ||
+    ROUTE_META["/articles"].description;
+  return {
+    title: `${name}${BRAND_SUFFIX}`,
+    description,
+    keywords: `${name}, ${article.titleEn}, مقالات هندسية, م أحمد الباز`,
+    ogType: "article",
+    canonical,
+    ogImage: article.coverImage
+      ? new URL(article.coverImage, BASE_URL).toString()
+      : `${BASE_URL}/og-image.png`,
+    jsonLd: [
+      buildBreadcrumbJsonLd([
+        { name: "الرئيسية", url: `${BASE_URL}/` },
+        { name: "المقالات", url: `${BASE_URL}/articles` },
+        { name, url: canonical },
+      ]),
+    ],
+  };
+}
+
 /** Resolve SEO metadata for a SPA route path (no query string). */
 export async function resolveRouteSeo(path: string): Promise<RouteSeo> {
   const canonical = `${BASE_URL}${path === "/" ? "/" : path}`;
 
   // Course detail pages — pull live data from DB
-  const courseMatch = path.match(/^\/courses\/([^/]+)$/);
-  if (courseMatch) {
-    const slug = decodeURIComponent(courseMatch[1]);
-    await loadCourses();
-    const course = courseCache.bySlug.get(slug);
-    if (course) {
-      const name = course.titleAr || course.titleEn;
-      const description =
-        stripHtml(
-          course.shortDescAr || course.descriptionAr || course.shortDescEn || course.descriptionEn || "",
-          300
-        ) || HOME_FALLBACK.description;
-      return {
-        title: `${name}${BRAND_SUFFIX}`,
-        description,
-        keywords: `${name}, ${course.titleEn}, كورس ${name}, ${course.level}, م أحمد الباز`,
-        ogType: "article",
-        canonical,
-        ogImage: course.thumbnail
-          ? new URL(course.thumbnail, BASE_URL).toString()
-          : `${BASE_URL}/og-image.png`,
-        jsonLd: [
-          buildCourseJsonLd(course),
-          buildBreadcrumbJsonLd([
-            { name: "الرئيسية", url: `${BASE_URL}/` },
-            { name: "الكورسات", url: `${BASE_URL}/courses` },
-            { name, url: canonical },
-          ]),
-        ],
-      };
-    }
-    // Unknown course slug → let the SPA render; use courses meta as fallback.
-  }
+  const courseSeo = await courseSeoFor(path, canonical);
+  if (courseSeo) return courseSeo;
 
   // Courses listing — ItemList from DB
   if (path === "/courses") {
@@ -584,38 +644,8 @@ export async function resolveRouteSeo(path: string): Promise<RouteSeo> {
   }
 
   // Article detail pages — pull live data from DB
-  const articleMatch = path.match(/^\/articles\/([^/]+)$/);
-  if (articleMatch) {
-    const slug = decodeURIComponent(articleMatch[1]);
-    await loadArticles();
-    const article = articlesCache.bySlug.get(slug);
-    if (article) {
-      const name = article.titleAr || article.titleEn;
-      const description =
-        article.excerptAr ||
-        article.excerptEn ||
-        stripHtml(article.contentAr, 300) ||
-        ROUTE_META["/articles"].description;
-      return {
-        title: `${name}${BRAND_SUFFIX}`,
-        description,
-        keywords: `${name}, ${article.titleEn}, مقالات هندسية, م أحمد الباز`,
-        ogType: "article",
-        canonical,
-        ogImage: article.coverImage
-          ? new URL(article.coverImage, BASE_URL).toString()
-          : `${BASE_URL}/og-image.png`,
-        jsonLd: [
-          buildBreadcrumbJsonLd([
-            { name: "الرئيسية", url: `${BASE_URL}/` },
-            { name: "المقالات", url: `${BASE_URL}/articles` },
-            { name, url: canonical },
-          ]),
-        ],
-      };
-    }
-    // Unknown article slug → let the SPA render; use articles meta as fallback.
-  }
+  const articleSeo = await articleSeoFor(path, canonical);
+  if (articleSeo) return articleSeo;
 
   // Articles listing
   if (path === "/articles") {
@@ -770,7 +800,7 @@ export function applySeoToHtml(
 
   // 6. Twitter
   const tw = (name: string, content: string) => {
-    const re = new RegExp(`<meta\\s+(?:property|name)="${name}"([^>]*)/?>`, "i");
+    const re = new RegExp(String.raw`<meta\s+(?:property|name)="${name}"([^>]*)/?>`, "i");
     if (re.test(out)) {
       out = out.replace(re, `<meta name="${name}" content="${content}" />`);
     } else {
@@ -780,7 +810,7 @@ export function applySeoToHtml(
 
   // 7. Open Graph
   const og = (property: string, content: string) => {
-    const re = new RegExp(`<meta\\s+property="${property}"([^>]*)/?>`, "i");
+    const re = new RegExp(String.raw`<meta\s+property="${property}"([^>]*)/?>`, "i");
     if (re.test(out)) {
       out = out.replace(re, `<meta property="${property}" content="${content}" />`);
     } else {
@@ -832,10 +862,10 @@ export function applySeoToHtml(
 /** JSON.stringify with script-context-safe escaping (no '</script' breakout). */
 export function jsonLdSafeStringify(obj: unknown): string {
   return JSON.stringify(obj)
-    .replaceAll("<", "\\u003c")
-    .replaceAll(">", "\\u003e")
-    .replaceAll("\u2028", "\\u2028")
-    .replaceAll("\u2029", "\\u2029");
+    .replaceAll("<", String.raw`\u003c`)
+    .replaceAll(">", String.raw`\u003e`)
+    .replaceAll("\u2028", String.raw`\u2028`)
+    .replaceAll("\u2029", String.raw`\u2029`);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

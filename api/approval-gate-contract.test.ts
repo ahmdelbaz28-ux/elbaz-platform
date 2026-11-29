@@ -203,7 +203,8 @@ describe("admin approval gate — source contract pins", () => {
     const loadAdmins = approvalLib.slice(approvalLib.indexOf("async function loadAdminIds"), approvalLib.indexOf("async function loadAdminIds") + 500);
     expect(loadAdmins).toContain('eq(users.role, "admin")');
     const fanoutBody = approvalLib.slice(approvalLib.indexOf("export async function notifyAdminsOfRegistration"));
-    expect(fanoutBody).toContain("for (const adminId of adminIds)");
+    // per-admin fan-out (Promise.all over the admin ids — independent pushes)
+    expect(fanoutBody).toContain("adminIds.map(async (adminId)");
     expect(fanoutBody).toContain("pushNotificationEvent(");
   });
 

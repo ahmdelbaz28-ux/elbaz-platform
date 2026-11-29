@@ -217,6 +217,52 @@ function reportPushFailure(code: string, detail?: string): void {
   }).catch(() => {});
 }
 
+/** Bilingual toast copy for a subscribe-flow outcome — shared by the toggle
+ *  and the unavailable-card's opt-in retry button. */
+function subscribeOutcomeToast(
+  res: PushOutcome,
+  isRTL: boolean,
+): { type: "success" | "info"; title: string; message: string } {
+  if (res.ok) {
+    return {
+      type: "success",
+      title: isRTL ? "تم تفعيل إشعارات المتصفح ✓" : "Browser notifications enabled ✓",
+      message: isRTL
+        ? "هيوصلك كل جديد حتى والموقع مقفول"
+        : "You'll hear from us even with the site closed",
+    };
+  }
+  if (res.outcome === "denied") {
+    return {
+      type: "info",
+      title: isRTL ? "المتصفح محتاج إذنك" : "Browser needs your permission",
+      message: isRTL
+        ? "من أيقونة القفل جنب رابط الموقع اسمح بالإشعارات ثم جرّب تاني"
+        : "Tap the lock icon next to the address bar, allow Notifications, then try again",
+    };
+  }
+  if (res.error === PUSH_ERROR_CODES.PUSH_SERVICE_UNAVAILABLE) {
+    // First thing the device-blocked user reads — name the real cause and
+    // the working alternative, never a generic "couldn't enable".
+    return {
+      type: "info",
+      title: isRTL
+        ? "الإشعارات الخلفية مش متاحة على الجهاز/الشبكة دي"
+        : "Background push isn't available on this device/network",
+      message: isRTL
+        ? "التفاصيل والبدائل جوه مركز الإشعارات — وإشعارات الموقع شغالة زي ما هي"
+        : "Details and alternatives are in the notification center — in-app notifications keep working",
+    };
+  }
+  return {
+    type: "info",
+    title: isRTL ? "تعذّر تفعيل الإشعارات" : "Couldn't enable notifications",
+    message: isRTL
+      ? "السبب والحل ظاهرين في صف إشعارات المتصفح داخل مركز الإشعارات"
+      : "The reason and the fix are shown in the Browser notifications row inside the notification center",
+  };
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // Helpers
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -321,6 +367,23 @@ function isStandaloneDisplay(): boolean {
   }
 }
 
+/**
+ * Parse the persisted notification-history payload: accepts both the
+ * `{ v, items }` envelope and the legacy bare array so the upgrade path is
+ * lossless. Anything else parses to an empty list.
+ */
+function parseStoredNotifications(parsed: unknown): NotificationRecord[] {
+  if (Array.isArray(parsed)) return parsed as NotificationRecord[];
+  const items = (parsed as { items?: NotificationRecord[] })?.items;
+  return Array.isArray(items) ? items : [];
+}
+
+/** Row status for "no subscription": denied when the browser blocked
+ *  notifications site-wide, idle otherwise. */
+function idlePushStatus(): PushStatus {
+  return typeof Notification !== "undefined" && Notification.permission === "denied" ? "denied" : "idle";
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // useNotificationHistory hook
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -341,11 +404,7 @@ export function useNotificationHistory(): NotificationHistoryState {
       // the { v, items } envelope and the legacy bare array so the upgrade
       // path is lossless.
       const parsed: unknown = JSON.parse(raw);
-      const list: NotificationRecord[] = Array.isArray(parsed)
-        ? (parsed as NotificationRecord[])
-        : Array.isArray((parsed as { items?: NotificationRecord[] })?.items)
-          ? (parsed as { items: NotificationRecord[] }).items
-          : [];
+      const list: NotificationRecord[] = parseStoredNotifications(parsed);
       // Auto-clean notifications older than 7 days on init
       const now = Date.now();
       return list.filter((n) => now - n.timestamp < SEVEN_DAYS_MS);
@@ -549,13 +608,7 @@ export function usePushNotification(
         const isSub = Boolean(sub);
         if (!cancelled) {
           setIsSubscribed(isSub);
-          setStatus(
-            isSub
-              ? "subscribed"
-              : typeof Notification !== "undefined" && Notification.permission === "denied"
-                ? "denied"
-                : "idle",
-          );
+          setStatus(isSub ? "subscribed" : idlePushStatus());
         }
       } catch {
         // SW not ready YET — on a first visit the PWA SW is still installing
@@ -564,11 +617,7 @@ export function usePushNotification(
         // subscribe() itself waits for activation with its own budget.
         if (!cancelled) {
           setIsSubscribed(false);
-          setStatus(
-            typeof Notification !== "undefined" && Notification.permission === "denied"
-              ? "denied"
-              : "idle",
-          );
+          setStatus(idlePushStatus());
         }
       }
     })();
@@ -644,7 +693,7 @@ export function usePushNotification(
         if (!data.enabled || !data.publicKey) throw new Error(PUSH_ERROR_CODES.DISABLED_SERVER);
         return data.publicKey;
       };
-      let appServerKey = vapidPublicKey ?? (await fetchKey());
+      const appServerKey = vapidPublicKey ?? (await fetchKey());
       if (!appServerKey || !validateVapidPublicKey(appServerKey)) {
         // Chrome would throw a cryptic InvalidAccessError — name it for real:
         // the SERVER is serving a broken key, the user cannot fix this.
@@ -666,104 +715,117 @@ export function usePushNotification(
         return { ok: false, outcome: "denied" };
       }
 
-      // 3. Subscribe through the PWA service worker — WAITING for activation
-      //    with a generous budget instead of failing mid-install (first visits
-      //    legitimately need 15-40s while the precache downloads).
-      const registration = await withTimeout(
-        navigator.serviceWorker.ready,
-        SW_SUBSCRIBE_READY_TIMEOUT_MS,
-        PUSH_ERROR_CODES.SW_READY_TIMEOUT,
-      );
-      let subscription: PushSubscription | undefined;
-      const attempt = (key: string) =>
-        registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(key) as BufferSource,
-        });
-      try {
-        subscription = await attempt(appServerKey);
-      } catch (err) {
-        // NEVER swallow the DOMException: classify it so the UI names the real
-        // cause, and keep the raw exception as the diagnostics detail line.
-        const { detail } = formatPushError(err);
-        console.error("[Push] subscribe() refused:", detail);
-        const code = classifyPushException(err instanceof DOMException ? err.name : (err as Error)?.name ?? "", err instanceof Error ? err.message : String(err));
-        if (code === PUSH_ERROR_CODES.SUBSCRIBE_BAD_KEY) {
-          // The served key MAY have rotated (or a CDN cached a stale one) —
-          // one bounded retry with a freshly fetched key before giving up.
-          try {
-            const fresh = await fetchKey();
-            if (fresh && fresh !== appServerKey && validateVapidPublicKey(fresh)) {
-              subscription = await attempt(fresh);
-              appServerKey = fresh;
-            }
-          } catch (retryErr) {
-            const r = formatPushError(retryErr);
-            const rc = classifyPushException(r.name, r.detail.replace(/^\w+:\s*/, ""));
-            // A transient abort after the fresh-key retry is still device-level
-            // in practice (the key was already correct) — normalize so the row
-            // never renders a device block with the "press again" copy.
-            return failWithPersistent(
-              rc === PUSH_ERROR_CODES.SUBSCRIBE_ABORTED
-                ? PUSH_ERROR_CODES.PUSH_SERVICE_UNAVAILABLE
-                : rc,
-              r.detail,
-            );
-          }
-          if (!subscription) return failWithPersistent(code, detail);
-        } else if (code === PUSH_ERROR_CODES.SUBSCRIBE_ABORTED) {
-          // SELF-HEAL: retry quietly with backoff inside this same call — the
-          // user never has to re-press for a transient abort (measured
-          // production loop). If EVERY attempt aborts, escalate: the push
-          // backend is refusing on this device/network, and the honest answer
-          // is the unavailable card, not "press again".
-          let lastDetail = detail;
-          let lastCode: string = PUSH_ERROR_CODES.SUBSCRIBE_ABORTED;
-          for (const delay of ABORT_RETRY_DELAYS_MS) {
-            await sleep(delay);
+      // 3+4. Subscribe through the PWA service worker — WAITING for activation
+      //      with a generous budget instead of failing mid-install (first
+      //      visits legitimately need 15-40s while the precache downloads) —
+      //      then store the endpoint server-side so broadcasts fan out to it.
+      //      Returns the verified subscription JSON on success, or a terminal
+      //      PushOutcome once every retry path is exhausted.
+      const subscribeAndRegister = async (
+        key: string,
+      ): Promise<
+        | { endpoint?: string; keys?: { p256dh?: string; auth?: string } }
+        | PushOutcome
+      > => {
+        const registration = await withTimeout(
+          navigator.serviceWorker.ready,
+          SW_SUBSCRIBE_READY_TIMEOUT_MS,
+          PUSH_ERROR_CODES.SW_READY_TIMEOUT,
+        );
+        const attempt = (k: string) =>
+          registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(k) as BufferSource,
+          });
+        let subscription: PushSubscription | undefined;
+        try {
+          subscription = await attempt(key);
+        } catch (err) {
+          // NEVER swallow the DOMException: classify it so the UI names the real
+          // cause, and keep the raw exception as the diagnostics detail line.
+          const { detail } = formatPushError(err);
+          console.error("[Push] subscribe() refused:", detail);
+          const code = classifyPushException(err instanceof DOMException ? err.name : (err as Error)?.name ?? "", err instanceof Error ? err.message : String(err));
+          if (code === PUSH_ERROR_CODES.SUBSCRIBE_BAD_KEY) {
+            // The served key MAY have rotated (or a CDN cached a stale one) —
+            // one bounded retry with a freshly fetched key before giving up.
             try {
-              subscription = await attempt(appServerKey);
-              break;
+              const fresh = await fetchKey();
+              if (fresh && fresh !== key && validateVapidPublicKey(fresh)) {
+                subscription = await attempt(fresh);
+              }
             } catch (retryErr) {
               const r = formatPushError(retryErr);
-              lastDetail = r.detail;
-              lastCode = classifyPushException(r.name, r.detail.replace(/^\w+:\s*/, ""));
-              console.error("[Push] subscribe retry refused:", lastDetail);
-              if (lastCode !== PUSH_ERROR_CODES.SUBSCRIBE_ABORTED) break;
+              const rc = classifyPushException(r.name, r.detail.replace(/^\w+:\s*/, ""));
+              // A transient abort after the fresh-key retry is still device-level
+              // in practice (the key was already correct) — normalize so the row
+              // never renders a device block with the "press again" copy.
+              return failWithPersistent(
+                rc === PUSH_ERROR_CODES.SUBSCRIBE_ABORTED
+                  ? PUSH_ERROR_CODES.PUSH_SERVICE_UNAVAILABLE
+                  : rc,
+                r.detail,
+              );
             }
+            if (!subscription) return failWithPersistent(code, detail);
+          } else if (code === PUSH_ERROR_CODES.SUBSCRIBE_ABORTED) {
+            // SELF-HEAL: retry quietly with backoff inside this same call — the
+            // user never has to re-press for a transient abort (measured
+            // production loop). If EVERY attempt aborts, escalate: the push
+            // backend is refusing on this device/network, and the honest answer
+            // is the unavailable card, not "press again".
+            let lastDetail = detail;
+            let lastCode: string = PUSH_ERROR_CODES.SUBSCRIBE_ABORTED;
+            for (const delay of ABORT_RETRY_DELAYS_MS) {
+              await sleep(delay);
+              try {
+                subscription = await attempt(key);
+                break;
+              } catch (retryErr) {
+                const r = formatPushError(retryErr);
+                lastDetail = r.detail;
+                lastCode = classifyPushException(r.name, r.detail.replace(/^\w+:\s*/, ""));
+                console.error("[Push] subscribe retry refused:", lastDetail);
+                if (lastCode !== PUSH_ERROR_CODES.SUBSCRIBE_ABORTED) break;
+              }
+            }
+            if (!subscription) {
+              return failWithPersistent(
+                lastCode === PUSH_ERROR_CODES.SUBSCRIBE_ABORTED
+                  ? PUSH_ERROR_CODES.PUSH_SERVICE_UNAVAILABLE
+                  : lastCode,
+                lastDetail,
+              );
+            }
+          } else if (code === PUSH_ERROR_CODES.PUSH_SERVICE_UNAVAILABLE) {
+            // The browser's push backend refused explicitly ("Registration
+            // failed - push service error"). No retry can fix it here.
+            return failWithPersistent(code, detail);
+          } else {
+            return failWith(code, detail);
           }
-          if (!subscription) {
-            return failWithPersistent(
-              lastCode === PUSH_ERROR_CODES.SUBSCRIBE_ABORTED
-                ? PUSH_ERROR_CODES.PUSH_SERVICE_UNAVAILABLE
-                : lastCode,
-              lastDetail,
-            );
-          }
-        } else if (code === PUSH_ERROR_CODES.PUSH_SERVICE_UNAVAILABLE) {
-          // The browser's push backend refused explicitly ("Registration
-          // failed - push service error"). No retry can fix it here.
-          return failWithPersistent(code, detail);
-        } else {
-          return failWith(code, detail);
         }
-      }
 
-      // 4. Store the endpoint server-side so broadcasts fan out to it.
-      const subJson = subscription.toJSON() as {
-        endpoint?: string;
-        keys?: { p256dh?: string; auth?: string };
+        // Store the endpoint server-side so broadcasts fan out to it.
+        const subJson = subscription.toJSON() as {
+          endpoint?: string;
+          keys?: { p256dh?: string; auth?: string };
+        };
+        if (!subJson.endpoint || !subJson.keys?.p256dh || !subJson.keys?.auth) {
+          throw new Error(PUSH_ERROR_CODES.INCOMPLETE);
+        }
+        const saveRes = await fetch(`${apiBaseUrl()}/api/notifications/push/subscribe`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(subJson),
+        });
+        if (saveRes.status === 401) throw new Error(PUSH_ERROR_CODES.AUTH_REQUIRED);
+        if (!saveRes.ok) throw new Error(PUSH_ERROR_CODES.SAVE_FAILED);
+        return subJson;
       };
-      if (!subJson.endpoint || !subJson.keys?.p256dh || !subJson.keys?.auth) {
-        throw new Error(PUSH_ERROR_CODES.INCOMPLETE);
-      }
-      const saveRes = await fetch(`${apiBaseUrl()}/api/notifications/push/subscribe`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(subJson),
-      });
-      if (saveRes.status === 401) throw new Error(PUSH_ERROR_CODES.AUTH_REQUIRED);
-      if (!saveRes.ok) throw new Error(PUSH_ERROR_CODES.SAVE_FAILED);
+      const subOrOutcome = await subscribeAndRegister(appServerKey);
+      if ("ok" in subOrOutcome) return subOrOutcome;
+      const subJson = subOrOutcome;
 
       setIsSubscribed(true);
       setStatus("subscribed");
@@ -1358,6 +1420,20 @@ function PushUnavailableCard({
   );
 }
 
+/** Icon for the browser-push row's current tone. */
+function pushToneIcon(tone: PushTone): ReactNode {
+  if (tone === "warning") return <BellOff className="h-4 w-4" />;
+  if (tone === "danger") return <TriangleAlert className="h-4 w-4" />;
+  return <BellRing className="h-4 w-4" />;
+}
+
+/** Knob position on the physical `left` axis — travels 2↔22px so the slide
+ *  animates smoothly in LTR and RTL alike (the panel sets `dir`). */
+function switchKnobLeft(switchOn: boolean, isRTL: boolean): number {
+  if (switchOn) return isRTL ? 2 : 22;
+  return isRTL ? 22 : 2;
+}
+
 export default function NotificationCenter() { // NOSONAR — large component with bell + dropdown + history hook + push-subscription wiring; extraction would require prop-drilling many state hooks
   const { lang } = useTranslation();
   const isRTL = lang === "ar";
@@ -1400,43 +1476,7 @@ export default function NotificationCenter() { // NOSONAR — large component wi
    *  unavailable-card's opt-in retry button. */
   const runSubscribeFlow = useCallback(() => {
     void push.subscribe().then((res) => {
-      if (res.ok) {
-        showNotification({
-          type: "success",
-          title: isRTL ? "تم تفعيل إشعارات المتصفح ✓" : "Browser notifications enabled ✓",
-          message: isRTL
-            ? "هيوصلك كل جديد حتى والموقع مقفول"
-            : "You'll hear from us even with the site closed",
-        });
-      } else if (res.outcome === "denied") {
-        showNotification({
-          type: "info",
-          title: isRTL ? "المتصفح محتاج إذنك" : "Browser needs your permission",
-          message: isRTL
-            ? "من أيقونة القفل جنب رابط الموقع اسمح بالإشعارات ثم جرّب تاني"
-            : "Tap the lock icon next to the address bar, allow Notifications, then try again",
-        });
-      } else if (res.error === PUSH_ERROR_CODES.PUSH_SERVICE_UNAVAILABLE) {
-        // First thing the device-blocked user reads — name the real cause and
-        // the working alternative, never a generic "couldn't enable".
-        showNotification({
-          type: "info",
-          title: isRTL
-            ? "الإشعارات الخلفية مش متاحة على الجهاز/الشبكة دي"
-            : "Background push isn't available on this device/network",
-          message: isRTL
-            ? "التفاصيل والبدائل جوه مركز الإشعارات — وإشعارات الموقع شغالة زي ما هي"
-            : "Details and alternatives are in the notification center — in-app notifications keep working",
-        });
-      } else {
-        showNotification({
-          type: "info",
-          title: isRTL ? "تعذّر تفعيل الإشعارات" : "Couldn't enable notifications",
-          message: isRTL
-            ? "السبب والحل ظاهرين في صف إشعارات المتصفح داخل مركز الإشعارات"
-            : "The reason and the fix are shown in the Browser notifications row inside the notification center",
-        });
-      }
+      showNotification(subscribeOutcomeToast(res, isRTL));
     });
   }, [push, isRTL, showNotification]);
 
@@ -1716,13 +1756,7 @@ export default function NotificationCenter() { // NOSONAR — large component wi
               <span
                 className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors duration-300 ${PUSH_ROW_TONES[pushDescriptor.tone].badge}`}
               >
-                {pushDescriptor.tone === "warning" ? (
-                  <BellOff className="h-4 w-4" />
-                ) : pushDescriptor.tone === "danger" ? (
-                  <TriangleAlert className="h-4 w-4" />
-                ) : (
-                  <BellRing className="h-4 w-4" />
-                )}
+                {pushToneIcon(pushDescriptor.tone)}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1.5">
@@ -1769,7 +1803,7 @@ export default function NotificationCenter() { // NOSONAR — large component wi
                   <span
                     className="absolute top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.45)] transition-all duration-300"
                     style={{
-                      left: pushDescriptor.switchOn ? (isRTL ? 2 : 22) : isRTL ? 22 : 2,
+                      left: switchKnobLeft(pushDescriptor.switchOn, isRTL),
                     }}
                   >
                     {pushDescriptor.switchOn && (

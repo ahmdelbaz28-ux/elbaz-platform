@@ -118,6 +118,13 @@ export interface ByokConfig {
   modelId: string;
 }
 
+/** `.replace(/\/+$/, "")` without the super-linear regex (S8786): strips every trailing "/". */
+function stripTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === "/") end--;
+  return url.slice(0, end);
+}
+
 /**
  * Load + decrypt the user's active BYOK config, or null when absent/disabled/
  * corrupt/unsafe. Fail-closed at every step — a broken config can never break
@@ -131,10 +138,10 @@ export async function getUserByokConfig(userId: number): Promise<ByokConfig | nu
       .from(userAiProviders)
       .where(eq(userAiProviders.userId, userId))
       .limit(1);
-    if (!row || !row.enabled) return null;
+    if (!row?.enabled) return null;
     const apiKey = decryptByokKey(row.apiKeyEnc);
     if (!apiKey) return null;
-    const baseUrl = row.baseUrl.replace(/\/+$/, "");
+    const baseUrl = stripTrailingSlashes(row.baseUrl);
     // Fail-closed SSRF re-check (save-time validation is not trusted here).
     if (!isPublicProviderUrl(`${baseUrl}/chat/completions`)) {
       logger.warn("[Chatbot/Byok] stored baseUrl failed the SSRF re-check — ignoring config", { userId });
@@ -298,6 +305,21 @@ function discardQuietly(response: Response): void {
   try { void response.body?.cancel(); } catch { /* socket already dead */ }
 }
 
+/** Localized one-line verdict for a rejected HTTP status from the user's provider. */
+function byokFailureMessage(status: number): string {
+  if (status === 401 || status === 403) return "المفتاح غير صالح أو غير مصرح به (401/403)";
+  if (status === 404) return "النموذج أو العنوان غير موجود (404) — تحقق من اسم النموذج والعنوان";
+  if (status === 429) return "تجاوز حد الاستخدام لدى المزود (429) — المفتاح يعمل لكن الحصة منتهية";
+  return `المزود رفض الطلب (HTTP ${status})`;
+}
+
+/** Bounded rejection detail from the provider + the friendly verdict. */
+async function byokRejection(response: Response, latencyMs: number): Promise<{ ok: false; latencyMs: number; error: string }> {
+  const detail = await response.text().catch(() => "").then((t) => t.slice(0, 200));
+  const friendly = byokFailureMessage(response.status);
+  return { ok: false, latencyMs, error: detail ? `${friendly} — ${detail}` : friendly };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Connectivity test (key menu "اختبر الاتصال" button) — a tiny completion that
 // proves baseUrl + key + model actually work together. Used by the REST test
@@ -310,7 +332,7 @@ export async function testByokProvider(params: {
   abortSignal?: AbortSignal;
 }): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
   const startedAt = Date.now();
-  const baseUrl = params.baseUrl.replace(/\/+$/, "");
+  const baseUrl = stripTrailingSlashes(params.baseUrl);
   if (!isPublicProviderUrl(`${baseUrl}/chat/completions`)) {
     return { ok: false, latencyMs: 0, error: "عنوان المزود غير مسموح (يجب أن يكون نقطة نهاية عامة https)" };
   }
@@ -339,17 +361,7 @@ export async function testByokProvider(params: {
     const latencyMs = Date.now() - startedAt;
 
     if (!response.ok) {
-      const detail = await response.text().catch(() => "").then((t) => t.slice(0, 200));
-      const status = response.status;
-      const friendly =
-        status === 401 || status === 403
-          ? "المفتاح غير صالح أو غير مصرح به (401/403)"
-          : status === 404
-            ? "النموذج أو العنوان غير موجود (404) — تحقق من اسم النموذج والعنوان"
-            : status === 429
-              ? "تجاوز حد الاستخدام لدى المزود (429) — المفتاح يعمل لكن الحصة منتهية"
-              : `المزود رفض الطلب (HTTP ${status})`;
-      return { ok: false, latencyMs, error: detail ? `${friendly} — ${detail}` : friendly };
+      return byokRejection(response, latencyMs);
     }
 
     const data = (await response.json()) as { error?: unknown; choices?: { message?: { content?: string } }[] };
@@ -363,6 +375,9 @@ export async function testByokProvider(params: {
     }
     return { ok: true, latencyMs };
   } catch (err) {
+    // err is deliberately not surfaced: a fetch failure carries no user-actionable
+    // detail and raw provider text may echo request internals — the two localized
+    // verdicts below (cancelled vs unreachable) are the test-button contract.
     headerTimeout.done();
     if (params.abortSignal?.aborted) return { ok: false, latencyMs: Date.now() - startedAt, error: "أُلغيت عملية الاختبار" };
     return { ok: false, latencyMs: Date.now() - startedAt, error: "تعذر الوصول إلى المزود — تحقق من العنوان والاتصال" };

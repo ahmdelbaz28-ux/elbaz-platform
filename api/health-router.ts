@@ -41,21 +41,225 @@ function isHealthOperator(c: { req: { header(name: string): string | undefined }
 }
 
 
+const TELEGRAM_HEALTH_BY_STATUS: Record<string, string> = {
+  running: "healthy",
+  disabled: "degraded",
+};
+
+/** Operator-only response payload — shared by the cached and fresh paths. */
+function healthPayload(
+  isHealthy: boolean,
+  operator: boolean,
+  checks: Record<string, HealthCheckSnapshot>,
+  options: { cached: boolean; includeVersion?: boolean },
+): Record<string, unknown> {
+  return {
+    status: isHealthy ? "ok" : "unhealthy",
+    timestamp: new Date().toISOString(),
+    ...(operator
+      ? {
+          uptime: process.uptime(),
+          memory: process.memoryUsage(),
+          ...(options.includeVersion ? { version: process.env.npm_package_version ?? "unknown" } : {}),
+          checks,
+        }
+      : {}),
+    env: getPublicEnvKeys(),
+    cached: options.cached,
+  };
+}
+
+/** 1. Database check — ping + pool-status detail line. */
+async function checkDatabase(): Promise<HealthCheckSnapshot> {
+  const dbStart = Date.now();
+  const [result] = await db.execute(sql`SELECT 1 AS ok`);
+  const poolStatus = pool.pool ? "active" : "created";
+  return {
+    status: result ? "healthy" : "unhealthy",
+    latency_ms: Date.now() - dbStart,
+    detail: `pool=${poolStatus}, connectionLimit=10`,
+  };
+}
+
+/** 2. Cache (Redis / in-memory) check — set/get/del a probe key. */
+async function checkCache(cache: ReturnType<typeof getCache>): Promise<HealthCheckSnapshot> {
+  const redisStart = Date.now();
+  const testKey = `health:test:${Date.now()}`;
+  await cache.set(testKey, "ok", 5);
+  const val = await cache.get(testKey);
+  await cache.del(testKey);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const isRedis = typeof (cache as any).getClient === "function";
+  const redisType = env.REDIS_URL ? "redis" : "memory_fallback";
+  const cacheType = isRedis ? redisType : "memory";
+  return {
+    status: val === "ok" ? "healthy" : "degraded",
+    latency_ms: Date.now() - redisStart,
+    type: cacheType,
+    detail: cacheType === "redis" ? "Redis distributed cache" : "In-memory LRU cache (max 500 entries)",
+  };
+}
+
+/** R2 HEAD-probe detail — 403/400 still prove the S3 API endpoint is alive. */
+function describeR2Status(status: number): string {
+  if (status === 403) return "R2 endpoint reachable (auth required for listing)";
+  if (status === 400) return "R2 endpoint reachable (S3 API responding)";
+  return `R2 responded with ${status}`;
+}
+
+/** 3. Storage (R2) check — verify config + endpoint reachability. */
+async function checkStorage(): Promise<HealthCheckSnapshot> {
+  const r2Start = Date.now();
+  // Derive endpoint from account ID if not set (matching r2.ts logic)
+  const r2Endpoint = env.R2_ENDPOINT || (env.R2_ACCOUNT_ID ? `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com` : "");
+  const r2Configured = r2Endpoint && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY && env.R2_BUCKET_NAME;
+  if (!r2Configured) {
+    return {
+      status: "degraded",
+      latency_ms: 0,
+      detail: env.R2_ENDPOINT ? "R2 credentials incomplete" : "R2 not configured",
+    };
+  }
+  const r2BaseUrl = r2Endpoint.replace(/\/$/, "");
+  const r2Response = await fetch(r2BaseUrl, {
+    method: "HEAD",
+    signal: AbortSignal.timeout(5000),
+  });
+  // S3-compatible APIs (including R2) return:
+  // - 200: public bucket listing enabled (rare)
+  // - 400: Bad request (missing auth params) — endpoint IS reachable
+  // - 403: Forbidden (auth required) — endpoint IS reachable
+  // All three mean the endpoint is healthy. Only 5xx or network errors mean unhealthy.
+  const isReachable = r2Response.ok || r2Response.status === 400 || r2Response.status === 403;
+  return {
+    status: isReachable ? "healthy" : "degraded",
+    latency_ms: Date.now() - r2Start,
+    detail: r2Response.ok ? "R2 endpoint reachable" : describeR2Status(r2Response.status),
+  };
+}
+
+/** Resend check outcome — the verified-domain count decides healthy/degraded. */
+function emailCheckFor(verified: number, emailLatency: number): HealthCheckSnapshot {
+  if (verified > 0) {
+    return { status: "healthy", latency_ms: emailLatency, detail: `Resend reachable — ${verified} verified domain(s)` };
+  }
+  if (verified === 0) {
+    return {
+      status: "degraded",
+      latency_ms: emailLatency,
+      detail: "Resend reachable — NO verified domain (sandbox: only the account owner receives)",
+    };
+  }
+  return { status: "healthy", latency_ms: emailLatency, detail: "Resend API reachable" };
+}
+
+/** 4. Resend (Email) check — REAL readiness via /domains (see block comment below). */
+async function checkEmail(): Promise<HealthCheckSnapshot> {
+  const emailStart = Date.now();
+  if (!env.RESEND_API_KEY) {
+    return { status: "degraded", latency_ms: 0, detail: "RESEND_API_KEY not configured" };
+  }
+  const emailResponse = await fetch("https://api.resend.com/domains", {
+    method: "GET",
+    signal: AbortSignal.timeout(5000),
+    headers: { "Authorization": `Bearer ${env.RESEND_API_KEY}` },
+  });
+  const emailLatency = Date.now() - emailStart;
+  const emailBody = await emailResponse.text().catch(() => "");
+  const resendMsg = (() => {
+    try {
+      const parsed = JSON.parse(emailBody) as { message?: string };
+      return typeof parsed?.message === "string" ? parsed.message.slice(0, 140) : "";
+    } catch {
+      return "";
+    }
+  })();
+  if (!emailResponse.ok) {
+    if (emailResponse.status === 401) {
+      return {
+        status: "unhealthy",
+        latency_ms: emailLatency,
+        detail: "Resend key invalid or revoked",
+        error: resendMsg || "HTTP 401 — rotate the key at resend.com/api-keys",
+      };
+    }
+    const resendSuffix = resendMsg ? `: ${resendMsg}` : "";
+    return {
+      status: "degraded",
+      latency_ms: emailLatency,
+      detail: `Resend HTTP ${emailResponse.status}${resendSuffix}`,
+      error: resendMsg || undefined,
+    };
+  }
+  // Verified-domain count = the actual sending-readiness signal.
+  let verified = -1;
+  try {
+    const data = (JSON.parse(emailBody) as { data?: Array<{ status?: string }> }).data;
+    if (Array.isArray(data)) verified = data.filter((d) => d.status === "verified").length;
+  } catch {
+    // body shape changed — verified stays -1, plain healthy below
+  }
+  return emailCheckFor(verified, emailLatency);
+}
+
+/** 5. AI check — provider cascade readiness (configured keys only, no network). */
+function checkAi(): HealthCheckSnapshot {
+  const providerMap: Array<[string, string | undefined]> = [
+    ["kilo", env.KILOCODE_API_KEY],
+    ["openrouter", env.OPENROUTER_API_KEY],
+    ["nvidia", env.NVIDIA_API_KEY],
+    ["groq", env.GROQ_API_KEY],
+  ];
+  const configured = providerMap.filter(([, v]) => Boolean(v)).map(([name]) => name);
+  const missing = providerMap.filter(([, v]) => !v).map(([name]) => name);
+  if (configured.length === 0) {
+    return { status: "degraded", latency_ms: 0, detail: "No AI provider configured" };
+  }
+  const missingSuffix = missing.length ? ` — missing: ${missing.join(", ")}` : " — full cascade";
+  return {
+    status: "healthy",
+    latency_ms: 0,
+    detail: `providers: ${configured.join(" + ")}${missingSuffix}`,
+  };
+}
+
+/** 6. Payments check — Paymob gateway (env + dashboard settings) readiness. */
+async function checkPayments(): Promise<HealthCheckSnapshot> {
+  const paymobCfg = await resolvePaymobRuntimeConfig();
+  if (!isPaymobConfigComplete(paymobCfg)) {
+    return { status: "degraded", latency_ms: 0, detail: "Paymob not fully configured — manual transfer only (if admin filled siteSettings payments section)" };
+  }
+  return { status: "healthy", latency_ms: 0, detail: "Paymob gateway configured" };
+}
+
+/** 7. Telegram worker check — liveness of the bot's supervised poller. */
+async function checkTelegram(): Promise<HealthCheckSnapshot> {
+  const { telegramApiBase } = await import("./lib/telegram-transport.js");
+  const st = getTelegramBotStatus();
+  const transport = telegramApiBase() === "https://api.telegram.org" ? "direct" : "relay";
+  const detailParts = [`worker=${st.status}`, `transport=${transport}`];
+  if (st.botUsername) detailParts.push(`bot=@${st.botUsername}`);
+  if (st.lastPollOkAt) detailParts.push(`lastPollOk=${Math.max(0, Math.round((Date.now() - st.lastPollOkAt) / 1000))}s ago`);
+  if (st.handledUpdates > 0) detailParts.push(`handled=${st.handledUpdates}`);
+  if (st.bootAttempts > 1) detailParts.push(`bootAttempts=${st.bootAttempts}`);
+  if (st.conflicts > 0) detailParts.push(`conflicts=${st.conflicts}`);
+  if (st.lastError) detailParts.push(`lastError=${st.lastError.slice(0, 100)}`);
+  return {
+    status: TELEGRAM_HEALTH_BY_STATUS[st.status] ?? "unhealthy",
+    latency_ms: 0,
+    detail: detailParts.join(", "),
+  };
+}
+
 healthRouter.get("/health", async (c) => {
   const cache = getCache();
   const cached = await cache.get<{ checks: Record<string, HealthCheckSnapshot> }>(cacheKeys.healthCheck());
 
   if (cached) {
     const isHealthy = Object.values(cached.checks).every((check) => check.status === "healthy" || check.status === "degraded");
-    const operator = isHealthOperator(c);
     return c.json(
-      {
-        status: isHealthy ? "ok" : "unhealthy",
-        timestamp: new Date().toISOString(),
-        ...(operator ? { uptime: process.uptime(), memory: process.memoryUsage(), checks: cached.checks } : {}),
-        env: getPublicEnvKeys(),
-        cached: true,
-      },
+      healthPayload(isHealthy, isHealthOperator(c), cached.checks, { cached: true }),
       isHealthy ? 200 : 503
     );
   }
@@ -65,14 +269,7 @@ healthRouter.get("/health", async (c) => {
 
   // 1. Database Check
   try {
-    const dbStart = Date.now();
-    const [result] = await db.execute(sql`SELECT 1 AS ok`);
-    const poolStatus = pool.pool ? "active" : "created";
-    checks.database = {
-      status: result ? "healthy" : "unhealthy",
-      latency_ms: Date.now() - dbStart,
-      detail: `pool=${poolStatus}, connectionLimit=10`,
-    };
+    checks.database = await checkDatabase();
   } catch (error) {
     // ✅ SECURITY HARDENING (post-audit): never echo raw driver errors
     // (mysql2 messages include host/port/protocol details) to unauthenticated
@@ -87,61 +284,14 @@ healthRouter.get("/health", async (c) => {
 
   // 2. Cache (Redis / In-Memory) Check
   try {
-    const redisStart = Date.now();
-    const testKey = `health:test:${Date.now()}`;
-    await cache.set(testKey, "ok", 5);
-    const val = await cache.get(testKey);
-    await cache.del(testKey);
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const isRedis = typeof (cache as any).getClient === "function";
-    const cacheType = isRedis ? (env.REDIS_URL ? "redis" : "memory_fallback") : "memory";
-    checks.cache = {
-      status: val === "ok" ? "healthy" : "degraded",
-      latency_ms: Date.now() - redisStart,
-      type: cacheType,
-      detail: cacheType === "redis" ? "Redis distributed cache" : "In-memory LRU cache (max 500 entries)",
-    };
+    checks.cache = await checkCache(cache);
   } catch {
     checks.cache = { status: "degraded", latency_ms: 0, error: "Cache check failed", type: "unknown" };
   }
 
   // 3. Storage (R2) Check — verify config + endpoint reachability
   try {
-    const r2Start = Date.now();
-    // Derive endpoint from account ID if not set (matching r2.ts logic)
-    const r2Endpoint = env.R2_ENDPOINT || (env.R2_ACCOUNT_ID ? `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com` : "");
-    const r2Configured = r2Endpoint && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY && env.R2_BUCKET_NAME;
-    if (r2Configured) {
-      const r2BaseUrl = r2Endpoint.replace(/\/$/, "");
-      const r2Response = await fetch(r2BaseUrl, {
-        method: "HEAD",
-        signal: AbortSignal.timeout(5000),
-      });
-      // S3-compatible APIs (including R2) return:
-      // - 200: public bucket listing enabled (rare)
-      // - 400: Bad request (missing auth params) — endpoint IS reachable
-      // - 403: Forbidden (auth required) — endpoint IS reachable
-      // All three mean the endpoint is healthy. Only 5xx or network errors mean unhealthy.
-      const isReachable = r2Response.ok || r2Response.status === 400 || r2Response.status === 403;
-      checks.storage = {
-        status: isReachable ? "healthy" : "degraded",
-        latency_ms: Date.now() - r2Start,
-        detail: r2Response.ok
-          ? "R2 endpoint reachable"
-          : r2Response.status === 403
-            ? "R2 endpoint reachable (auth required for listing)"
-            : r2Response.status === 400
-              ? "R2 endpoint reachable (S3 API responding)"
-              : `R2 responded with ${r2Response.status}`,
-      };
-    } else {
-      checks.storage = {
-        status: "degraded",
-        latency_ms: 0,
-        detail: env.R2_ENDPOINT ? "R2 credentials incomplete" : "R2 not configured",
-      };
-    }
+    checks.storage = await checkStorage();
   } catch {
     checks.storage = { status: "unhealthy", latency_ms: 0, error: "R2 endpoint unreachable" };
   }
@@ -153,60 +303,7 @@ healthRouter.get("/health", async (c) => {
   // mode can only reach the account owner), and EVERY failure now surfaces
   // Resend's own message so the next diagnosis is instant.
   try {
-    const emailStart = Date.now();
-    if (env.RESEND_API_KEY) {
-      const emailResponse = await fetch("https://api.resend.com/domains", {
-        method: "GET",
-        signal: AbortSignal.timeout(5000),
-        headers: { "Authorization": `Bearer ${env.RESEND_API_KEY}` },
-      });
-      const emailLatency = Date.now() - emailStart;
-      const emailBody = await emailResponse.text().catch(() => "");
-      const resendMsg = (() => {
-        try {
-          const parsed = JSON.parse(emailBody) as { message?: string };
-          return typeof parsed?.message === "string" ? parsed.message.slice(0, 140) : "";
-        } catch {
-          return "";
-        }
-      })();
-      if (emailResponse.ok) {
-        // Verified-domain count = the actual sending-readiness signal.
-        let verified = -1;
-        try {
-          const data = (JSON.parse(emailBody) as { data?: Array<{ status?: string }> }).data;
-          if (Array.isArray(data)) verified = data.filter((d) => d.status === "verified").length;
-        } catch {
-          // body shape changed — verified stays -1, plain healthy below
-        }
-        checks.email =
-          verified > 0
-            ? { status: "healthy", latency_ms: emailLatency, detail: `Resend reachable — ${verified} verified domain(s)` }
-            : verified === 0
-              ? {
-                  status: "degraded",
-                  latency_ms: emailLatency,
-                  detail: "Resend reachable — NO verified domain (sandbox: only the account owner receives)",
-                }
-              : { status: "healthy", latency_ms: emailLatency, detail: "Resend API reachable" };
-      } else if (emailResponse.status === 401) {
-        checks.email = {
-          status: "unhealthy",
-          latency_ms: emailLatency,
-          detail: "Resend key invalid or revoked",
-          error: resendMsg || "HTTP 401 — rotate the key at resend.com/api-keys",
-        };
-      } else {
-        checks.email = {
-          status: "degraded",
-          latency_ms: emailLatency,
-          detail: `Resend HTTP ${emailResponse.status}${resendMsg ? `: ${resendMsg}` : ""}`,
-          error: resendMsg || undefined,
-        };
-      }
-    } else {
-      checks.email = { status: "degraded", latency_ms: 0, detail: "RESEND_API_KEY not configured" };
-    }
+    checks.email = await checkEmail();
   } catch {
     checks.email = { status: "unhealthy", latency_ms: 0, error: "Resend endpoint unreachable" };
   }
@@ -215,34 +312,11 @@ healthRouter.get("/health", async (c) => {
   // ROOT-CURE (Proposal ③): the old check looked at OPENROUTER only and the
   // cascade could silently be standing on kilo alone. All four tiers are now
   // visible — missing tiers tell the owner exactly which free key to add.
-  {
-    const providerMap: Array<[string, string | undefined]> = [
-      ["kilo", env.KILOCODE_API_KEY],
-      ["openrouter", env.OPENROUTER_API_KEY],
-      ["nvidia", env.NVIDIA_API_KEY],
-      ["groq", env.GROQ_API_KEY],
-    ];
-    const configured = providerMap.filter(([, v]) => Boolean(v)).map(([name]) => name);
-    const missing = providerMap.filter(([, v]) => !v).map(([name]) => name);
-    if (configured.length > 0) {
-      checks.ai = {
-        status: "healthy",
-        latency_ms: 0,
-        detail: `providers: ${configured.join(" + ")}${missing.length ? ` — missing: ${missing.join(", ")}` : " — full cascade"}`,
-      };
-    } else {
-      checks.ai = { status: "degraded", latency_ms: 0, detail: "No AI provider configured" };
-    }
-  }
+  checks.ai = checkAi();
 
   // 6. Payments Check — Paymob gateway (env + dashboard settings) or manual transfer fallback
   try {
-    const paymobCfg = await resolvePaymobRuntimeConfig();
-    if (isPaymobConfigComplete(paymobCfg)) {
-      checks.payments = { status: "healthy", latency_ms: 0, detail: "Paymob gateway configured" };
-    } else {
-      checks.payments = { status: "degraded", latency_ms: 0, detail: "Paymob not fully configured — manual transfer only (if admin filled siteSettings payments section)" };
-    }
+    checks.payments = await checkPayments();
   } catch (error) {
     // ✅ SECURITY FIX (audit run-1, health-router.payments-check): mirror the
     // database-check hardening — mysql2 driver errors include host/port and
@@ -258,21 +332,7 @@ healthRouter.get("/health", async (c) => {
   // VISIBLE (root-cure of the silent-death incident where the bot stopped
   // answering DMs with zero external signal).
   try {
-    const { telegramApiBase } = await import("./lib/telegram-transport.js");
-    const st = getTelegramBotStatus();
-    const transport = telegramApiBase() === "https://api.telegram.org" ? "direct" : "relay";
-    const detailParts = [`worker=${st.status}`, `transport=${transport}`];
-    if (st.botUsername) detailParts.push(`bot=@${st.botUsername}`);
-    if (st.lastPollOkAt) detailParts.push(`lastPollOk=${Math.max(0, Math.round((Date.now() - st.lastPollOkAt) / 1000))}s ago`);
-    if (st.handledUpdates > 0) detailParts.push(`handled=${st.handledUpdates}`);
-    if (st.bootAttempts > 1) detailParts.push(`bootAttempts=${st.bootAttempts}`);
-    if (st.conflicts > 0) detailParts.push(`conflicts=${st.conflicts}`);
-    if (st.lastError) detailParts.push(`lastError=${st.lastError.slice(0, 100)}`);
-    checks.telegram = {
-      status: st.status === "running" ? "healthy" : st.status === "disabled" ? "degraded" : "unhealthy",
-      latency_ms: 0,
-      detail: detailParts.join(", "),
-    };
+    checks.telegram = await checkTelegram();
   } catch {
     checks.telegram = { status: "degraded", latency_ms: 0, detail: "Telegram worker status unavailable" };
   }
@@ -281,16 +341,9 @@ healthRouter.get("/health", async (c) => {
 
   const dbHealthy = checks.database.status === "healthy";
   const allHealthy = dbHealthy; // Database is the only critical dependency
-  const operator = isHealthOperator(c);
 
   return c.json(
-    {
-      status: allHealthy ? "ok" : "unhealthy",
-      timestamp: new Date().toISOString(),
-      ...(operator ? { uptime: process.uptime(), memory: process.memoryUsage(), version: process.env.npm_package_version ?? "unknown", checks } : {}),
-      env: getPublicEnvKeys(),
-      cached: false,
-    },
+    healthPayload(allHealthy, isHealthOperator(c), checks, { cached: false, includeVersion: true }),
     allHealthy ? 200 : 503
   );
 });
@@ -360,7 +413,8 @@ async function probeAuthChat(name: string, key: string | undefined, baseUrl: str
     if (res.status !== 401 && res.status !== 403 && /model|function|end.of.life/i.test(msg)) {
       return { name, configured: true, status: "HEALTHY", latency_ms: latency, detail: `auth OK — model "${fallbackModel}" not served (HTTP ${res.status})` };
     }
-    return { name, configured: true, status: "UNHEALTHY", latency_ms: latency, detail: `HTTP ${res.status}${msg ? ` — ${msg}` : ""}` };
+    const detailSuffix = msg ? ` — ${msg}` : "";
+    return { name, configured: true, status: "UNHEALTHY", latency_ms: latency, detail: `HTTP ${res.status}${detailSuffix}` };
   } catch (err) {
     return { name, configured: true, status: "UNHEALTHY", latency_ms: Date.now() - started, detail: (err instanceof Error ? err.message : String(err)).slice(0, 140) };
   }
@@ -386,7 +440,8 @@ async function probeAuthGet(name: string, key: string | undefined, url: string, 
       return { name, configured: true, status: "HEALTHY", latency_ms: latency, detail: describeBody?.(parsed) ?? `HTTP ${res.status}` };
     }
     const msg = probeJsonMessage(text);
-    return { name, configured: true, status: "UNHEALTHY", latency_ms: latency, detail: `HTTP ${res.status}${msg ? ` — ${msg}` : ""}` };
+    const detailSuffix = msg ? ` — ${msg}` : "";
+    return { name, configured: true, status: "UNHEALTHY", latency_ms: latency, detail: `HTTP ${res.status}${detailSuffix}` };
   } catch (err) {
     return { name, configured: true, status: "UNHEALTHY", latency_ms: Date.now() - started, detail: (err instanceof Error ? err.message : String(err)).slice(0, 140) };
   }

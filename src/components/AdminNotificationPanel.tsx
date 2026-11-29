@@ -61,8 +61,6 @@ type NotificationType =
   | "software"
   | "youtube";
 
-export type BroadcastType = NotificationType;
-
 export interface AdminNotificationPanelProps {
   /**
    * Ship the composed notification to the server. ROOT FIX: this is now
@@ -249,6 +247,43 @@ function mapServerBroadcast(row: {
 /** Server-side validation twin: relative path or http(s) URL. */
 function isValidLinkUrl(value: string): boolean {
   return value.startsWith("/") || /^https?:\/\//i.test(value);
+}
+
+/** Bilingual validation labels for a title field (EN or AR side). */
+function titleFieldLabels(requiredAr: string, requiredEn: string, isRTL: boolean) {
+  return {
+    required: isRTL ? requiredAr : requiredEn,
+    tooShort: isRTL ? `يجب أن يكون العنوان ${TITLE_MIN} أحرف على الأقل` : `Title must be at least ${TITLE_MIN} characters`,
+    tooLong: isRTL ? `يجب ألا يتجاوز العنوان ${TITLE_MAX} حرفًا` : `Title must not exceed ${TITLE_MAX} characters`,
+  };
+}
+
+/** Bilingual validation labels for a message field (EN or AR side). */
+function messageFieldLabels(requiredAr: string, requiredEn: string, isRTL: boolean) {
+  return {
+    required: isRTL ? requiredAr : requiredEn,
+    tooShort: isRTL ? `يجب أن تكون الرسالة ${MESSAGE_MIN} أحرف على الأقل` : `Message must be at least ${MESSAGE_MIN} characters`,
+    tooLong: isRTL ? `يجب ألا تتجاوز الرسالة ${MESSAGE_MAX} حرفًا` : `Message must not exceed ${MESSAGE_MAX} characters`,
+  };
+}
+
+/** Optional-link validation — mirrors the server's z.refine exactly so the
+ *  admin never hits a server rejection the form could have caught locally.
+ *  Returns the field error, or null when the URL is acceptable. */
+function validateLinkUrl(rawUrl: string, isRTL: boolean): string | null {
+  const trimmedUrl = rawUrl.trim();
+  if (!trimmedUrl) return null;
+  if (trimmedUrl.length > URL_MAX) {
+    return isRTL
+      ? `يجب ألا يتجاوز الرابط ${URL_MAX} حرفًا`
+      : `Link must not exceed ${URL_MAX} characters`;
+  }
+  if (!isValidLinkUrl(trimmedUrl)) {
+    return isRTL
+      ? "الرابط يجب أن يكون مسارًا داخليًا يبدأ بـ / أو رابط http(s)"
+      : "Link must be a relative path starting with / or an http(s) URL";
+  }
+  return null;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -472,29 +507,75 @@ function EmptyHistory({
   readonly error?: boolean;
 }) {
   const isRTL = lang === "ar";
+  let heading: string;
+  let subtext: string;
+  if (error) {
+    heading = isRTL ? "تعذر تحميل السجل من السيرفر" : "Could not load history from the server";
+    subtext = isRTL ? "تأكد من الاتصال ثم أعد المحاولة" : "Check connectivity and try again";
+  } else {
+    heading = isRTL ? "لا توجد إشعارات مرسلة" : "No notifications sent";
+    subtext = isRTL ? "كل إشعار تبثه يظهر هنا مباشرة من السيرفر" : "Every broadcast you send appears here straight from the server";
+  }
   return (
     <div className="flex flex-col items-center justify-center py-16 text-center">
       <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[rgba(148,163,184,0.06)]">
         <History className="h-7 w-7 text-[#475569]" />
       </div>
-      <p className="text-[14px] font-semibold text-[#94a3b8]">
-        {error
-          ? isRTL
-            ? "تعذر تحميل السجل من السيرفر"
-            : "Could not load history from the server"
-          : isRTL
-            ? "لا توجد إشعارات مرسلة"
-            : "No notifications sent"}
-      </p>
-      <p className="mt-1 max-w-[260px] text-[12px] text-[#475569]">
-        {error
-          ? isRTL
-            ? "تأكد من الاتصال ثم أعد المحاولة"
-            : "Check connectivity and try again"
-          : isRTL
-            ? "كل إشعار تبثه يظهر هنا مباشرة من السيرفر"
-            : "Every broadcast you send appears here straight from the server"}
-      </p>
+      <p className="text-[14px] font-semibold text-[#94a3b8]">{heading}</p>
+      <p className="mt-1 max-w-[260px] text-[12px] text-[#475569]">{subtext}</p>
+    </div>
+  );
+}
+
+/** History tab body: loading / error / empty / rows. */
+function HistoryList({
+  lang,
+  records,
+  isLoading,
+  isError,
+  onRetry,
+}: {
+  readonly lang: "en" | "ar";
+  readonly records: BroadcastRecord[];
+  readonly isLoading: boolean;
+  readonly isError: boolean;
+  readonly onRetry: () => void;
+}) {
+  const isRTL = lang === "ar";
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center gap-2 rounded-xl border border-[#1e2d3d] bg-[#070b12] py-16 text-[13px] text-[#94a3b8]">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        {isRTL ? "جاري تحميل السجل..." : "Loading history..."}
+      </div>
+    );
+  }
+  if (isError) {
+    return (
+      <div className="rounded-xl border border-[rgba(248,113,113,0.3)] bg-[rgba(248,113,113,0.05)]">
+        <EmptyHistory lang={lang} error />
+        <div className="flex justify-center pb-6">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={onRetry}
+            className="border-[#1e2d3d] text-[#94a3b8] hover:bg-[#1e2d3d]"
+          >
+            {isRTL ? "إعادة المحاولة" : "Retry"}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  if (records.length === 0) {
+    return <EmptyHistory lang={lang} />;
+  }
+  return (
+    <div className="max-h-[520px] space-y-2 overflow-y-auto rounded-xl border border-[#1e2d3d] bg-[#070b12] p-2">
+      {records.map((record) => (
+        <HistoryRow key={record.id} record={record} lang={lang} />
+      ))}
     </div>
   );
 }
@@ -616,49 +697,21 @@ export default function AdminNotificationPanel({ // NOSONAR — admin broadcast 
     };
 
     // English title
-    validateTextField(titleEn, "titleEn", {
-      required: isRTL ? "العنوان الإنجليزي مطلوب" : "English title is required",
-      tooShort: isRTL ? `يجب أن يكون العنوان ${TITLE_MIN} أحرف على الأقل` : `Title must be at least ${TITLE_MIN} characters`,
-      tooLong: isRTL ? `يجب ألا يتجاوز العنوان ${TITLE_MAX} حرفًا` : `Title must not exceed ${TITLE_MAX} characters`,
-    }, TITLE_MIN, TITLE_MAX);
+    validateTextField(titleEn, "titleEn", titleFieldLabels("العنوان الإنجليزي مطلوب", "English title is required", isRTL), TITLE_MIN, TITLE_MAX);
 
     // Arabic title
-    validateTextField(titleAr, "titleAr", {
-      required: isRTL ? "العنوان العربي مطلوب" : "Arabic title is required",
-      tooShort: isRTL ? `يجب أن يكون العنوان ${TITLE_MIN} أحرف على الأقل` : `Title must be at least ${TITLE_MIN} characters`,
-      tooLong: isRTL ? `يجب ألا يتجاوز العنوان ${TITLE_MAX} حرفًا` : `Title must not exceed ${TITLE_MAX} characters`,
-    }, TITLE_MIN, TITLE_MAX);
+    validateTextField(titleAr, "titleAr", titleFieldLabels("العنوان العربي مطلوب", "Arabic title is required", isRTL), TITLE_MIN, TITLE_MAX);
 
     // English message
-    validateTextField(messageEn, "messageEn", {
-      required: isRTL ? "الرسالة الإنجليزية مطلوبة" : "English message is required",
-      tooShort: isRTL ? `يجب أن تكون الرسالة ${MESSAGE_MIN} أحرف على الأقل` : `Message must be at least ${MESSAGE_MIN} characters`,
-      tooLong: isRTL ? `يجب ألا تتجاوز الرسالة ${MESSAGE_MAX} حرفًا` : `Message must not exceed ${MESSAGE_MAX} characters`,
-    }, MESSAGE_MIN, MESSAGE_MAX);
+    validateTextField(messageEn, "messageEn", messageFieldLabels("الرسالة الإنجليزية مطلوبة", "English message is required", isRTL), MESSAGE_MIN, MESSAGE_MAX);
 
     // Arabic message
-    validateTextField(messageAr, "messageAr", {
-      required: isRTL ? "الرسالة العربية مطلوبة" : "Arabic message is required",
-      tooShort: isRTL ? `يجب أن تكون الرسالة ${MESSAGE_MIN} أحرف على الأقل` : `Message must be at least ${MESSAGE_MIN} characters`,
-      tooLong: isRTL ? `يجب ألا تتجاوز الرسالة ${MESSAGE_MAX} حرفًا` : `Message must not exceed ${MESSAGE_MAX} characters`,
-    }, MESSAGE_MIN, MESSAGE_MAX);
+    validateTextField(messageAr, "messageAr", messageFieldLabels("الرسالة العربية مطلوبة", "Arabic message is required", isRTL), MESSAGE_MIN, MESSAGE_MAX);
 
     // Optional link — mirrors the server's z.refine exactly so the admin
     // never hits a server rejection the form could have caught locally.
-    const trimmedUrl = url.trim();
-    if (trimmedUrl) {
-      if (trimmedUrl.length > URL_MAX) {
-        next.url = isRTL
-          ? `يجب ألا يتجاوز الرابط ${URL_MAX} حرفًا`
-          : `Link must not exceed ${URL_MAX} characters`;
-        valid = false;
-      } else if (!isValidLinkUrl(trimmedUrl)) {
-        next.url = isRTL
-          ? "الرابط يجب أن يكون مسارًا داخليًا يبدأ بـ / أو رابط http(s)"
-          : "Link must be a relative path starting with / or an http(s) URL";
-        valid = false;
-      }
-    }
+    const urlError = validateLinkUrl(url, isRTL);
+    if (urlError) next.url = urlError;
 
     setErrors(next);
     return valid;
@@ -756,14 +809,13 @@ export default function AdminNotificationPanel({ // NOSONAR — admin broadcast 
       // Reset form after short delay so user sees the success
       setTimeout(() => resetForm(), 2000);
     } catch (err) {
+      const fallbackMessage = isRTL
+        ? "حدث خطأ غير متوقع — لم يتم الإرسال"
+        : "Unexpected error — nothing was sent";
       showNotification({
         type: "info",
         title: isRTL ? "فشل إرسال الإشعار" : "Send failed",
-        message: err instanceof Error && err.message
-          ? err.message
-          : isRTL
-            ? "حدث خطأ غير متوقع — لم يتم الإرسال"
-            : "Unexpected error — nothing was sent",
+        message: err instanceof Error && err.message ? err.message : fallbackMessage,
         duration: 6000,
       });
     } finally {
@@ -1342,35 +1394,13 @@ export default function AdminNotificationPanel({ // NOSONAR — admin broadcast 
             </div>
 
             {/* List */}
-            {broadcastHistory.isLoading ? (
-              <div className="flex items-center justify-center gap-2 rounded-xl border border-[#1e2d3d] bg-[#070b12] py-16 text-[13px] text-[#94a3b8]">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                {isRTL ? "جاري تحميل السجل..." : "Loading history..."}
-              </div>
-            ) : broadcastHistory.isError ? (
-              <div className="rounded-xl border border-[rgba(248,113,113,0.3)] bg-[rgba(248,113,113,0.05)]">
-                <EmptyHistory lang={lang} error />
-                <div className="flex justify-center pb-6">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void broadcastHistory.refetch()}
-                    className="border-[#1e2d3d] text-[#94a3b8] hover:bg-[#1e2d3d]"
-                  >
-                    {isRTL ? "إعادة المحاولة" : "Retry"}
-                  </Button>
-                </div>
-              </div>
-            ) : filteredHistory.length === 0 ? (
-              <EmptyHistory lang={lang} />
-            ) : (
-              <div className="max-h-[520px] space-y-2 overflow-y-auto rounded-xl border border-[#1e2d3d] bg-[#070b12] p-2">
-                {filteredHistory.map((record) => (
-                  <HistoryRow key={record.id} record={record} lang={lang} />
-                ))}
-              </div>
-            )}
+            <HistoryList
+              lang={lang}
+              records={filteredHistory}
+              isLoading={broadcastHistory.isLoading}
+              isError={broadcastHistory.isError}
+              onRetry={() => void broadcastHistory.refetch()}
+            />
           </div>
         </TabsContent>
 
