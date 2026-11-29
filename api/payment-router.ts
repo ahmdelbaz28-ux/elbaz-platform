@@ -5,6 +5,7 @@ import { nanoid } from "nanoid";
 import { z } from "zod";
 import { invalidateCourseCache, invalidateStatsCache } from "./lib/cache";
 import { env } from "./lib/env";
+import { logger } from "./lib/logger";
 import { getManualPaymentDetails, resolvePaymobRuntimeConfig } from "./lib/payments-config";
 import { MANUAL_PAYMENT_METHODS, resolveManualChannel } from "./lib/payments-core";
 import {
@@ -328,6 +329,22 @@ export const paymentRouter = createRouter({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      // ✅ PRODUCTION-READINESS (audit 2026-11-30, paymob-test-key-guard): a
+      // `egy_sk_test_…` secret key in production used to be silently accepted —
+      // checkout minted TEST-mode intents against a LIVE storefront. Fail
+      // closed, with an actionable message, before any write happens. Manual
+      // transfer methods are untouched (they never call the gateway).
+      const PAYMOB_INTENT_METHODS = new Set(["visa", "wallet", "paypal", "kiosk", "cash_collection"]);
+      if (env.isProduction && PAYMOB_INTENT_METHODS.has(input.paymentMethod)) {
+        const secretKey = env.PAYMOB_SECRET_KEY ?? "";
+        if (secretKey.includes("_test_") || secretKey.includes("_sk_test")) {
+          logger.error("[Payments] Refused Paymob intent: TEST secret key configured in production");
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Electronic payment is temporarily unavailable — gateway misconfiguration detected. Manual transfer is still available.",
+          });
+        }
+      }
       // ✅ CRITICAL FIX: Use transaction to prevent race conditions
       return await withTransaction(async (tx) => {
         // ✅ Server fetches the actual price — never trust client-sent amount
@@ -556,17 +573,25 @@ export const paymentRouter = createRouter({
    * Env-only values (secret key, HMAC) can't be displayed; everything else is
    * either resolved or listed as missing with its exact source.
    */
-  isConfigured: publicQuery.query(async () => {
+  isConfigured: publicQuery.query(async ({ ctx }) => {
     const cfg = await resolvePaymobRuntimeConfig();
     const missing = summarizePaymobConfig(cfg);
     const keyMode = cfg.secretKey ? "live" : "unset";
     const mode = cfg.secretKey.includes("_test_") || cfg.secretKey.includes("_sk_test")
       ? "test"
       : keyMode;
+    // ✅ PRODUCTION-READINESS (audit 2026-11-30, payments-status-leak): the
+    // gateway mode and the missing-item names are operational intel for an
+    // anonymous caller (which credentials are absent, whether the storefront
+    // runs on test keys). The public surface now returns ONLY what the
+    // payment modal needs — `configured` + per-method availability; the
+    // admin dashboard (the only mode/missing consumer) still gets the full
+    // diagnostics when the caller is an authenticated admin.
+    const isAdminViewer = ctx.user?.role === "admin";
     return {
       configured: missing.length === 0,
-      missing,
-      mode,
+      mode: isAdminViewer ? mode : undefined,
+      missing: isAdminViewer ? missing : undefined,
       // Per-method availability — the frontend hides dead options so a
       // customer can never select a method that would 412/404 at the gateway.
       // Wallet needs BOTH the integration ID and the legacy checkout IFRAME.

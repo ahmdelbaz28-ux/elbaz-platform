@@ -13,7 +13,13 @@ export default defineConfig({
   },
   globalSetup: require.resolve("./tests/setup/global-setup"),
   use: {
-    baseURL: process.env.TEST_BASE_URL || "https://ahmedelbaz.qzz.io",
+    // ✅ PRODUCTION-READINESS (audit 2026-11-30, test-automation-prod-target):
+    // the default used to be the LIVE production origin, so an incidental
+    // `npx playwright test` from this folder registered REAL accounts and ran
+    // login mutations against the production database. Defaults are now the
+    // local/offline target; production must be chosen EXPLICITLY via
+    // TEST_BASE_URL, with seeded test tenants only.
+    baseURL: process.env.TEST_BASE_URL || "http://127.0.0.1:4173",
     trace: "on-first-retry",
     screenshot: "only-on-failure",
     video: "retain-on-failure",

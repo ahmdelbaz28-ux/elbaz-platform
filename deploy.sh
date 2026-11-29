@@ -19,8 +19,25 @@ echo "=== Configuring git user ==="
 git config user.email "ahmdelbaz28@users.noreply.github.com"
 git config user.name "ahmdelbaz28-ux"
 
-echo "=== Staging all changes ==="
-git add -A
+echo "=== Staging changes (explicit paths — no blind `git add -A`) ==="
+# ✅ PRODUCTION-READINESS (audit 2026-11-30, deploy-sh-blind-add): `git add -A`
+# shipped ANY untracked file in the worktree — a misnamed .env or a stray
+# credentials dump would go straight to the repo. Stage the known source
+# surfaces only; anything else must be added deliberately.
+git add api src public db contracts scripts tests infra docs \
+        package.json package-lock.json vite.config.ts vitest.config.ts \
+        playwright.config.ts tsconfig.json tsconfig.app.json tsconfig.node.json \
+        tsconfig.server.json index.html Dockerfile .dockerignore .github
+
+echo "=== Secret gate on staged diff ==="
+# ✅ PRODUCTION-READINESS (audit 2026-11-30): a token-like string in the
+# STAGED additions fails the deploy before anything is committed.
+if git diff --cached -U0 --no-color | grep -EIn 'github_pat_[A-Za-z0-9_]{10,}|ghp_[A-Za-z0-9]{10,}|hf_[A-Za-z0-9]{20,}|cfut_[A-Za-z0-9_]{10,}|sk-or-v1-[A-Za-z0-9_-]{10,}|sk-ant-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|egy_sk_[a-z]+_[A-Za-z0-9]{10,}'; then
+  echo "FATAL: token-like string staged — remove it before committing." >&2
+  git reset >/dev/null
+  exit 1
+fi
+echo "No token-like strings in staged additions."
 
 echo "=== Git status (after add) ==="
 git status --short

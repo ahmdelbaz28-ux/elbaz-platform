@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { CACHE_TTL, cacheKeys, getCache } from "./lib/cache.js";
+import { getMigrationOutcome } from "./lib/db-init.js";
 import { env, getPublicEnvKeys } from "./lib/env.js";
 import { logger } from "./lib/logger.js";
 import { resolvePaymobRuntimeConfig } from "./lib/payments-config.js";
@@ -252,6 +253,23 @@ async function checkTelegram(): Promise<HealthCheckSnapshot> {
   };
 }
 
+/** 8. Boot migrations check — outcome of the startup ensureDatabase() run. */
+function checkMigrations(): HealthCheckSnapshot {
+  const outcome = getMigrationOutcome();
+  if (outcome === "failed") {
+    return {
+      status: "unhealthy",
+      latency_ms: 0,
+      error: "boot migrations failed — schema may be drifted (see server logs)",
+    };
+  }
+  return {
+    status: "healthy",
+    latency_ms: 0,
+    detail: `boot migrations ${outcome}`,
+  };
+}
+
 healthRouter.get("/health", async (c) => {
   const cache = getCache();
   const cached = await cache.get<{ checks: Record<string, HealthCheckSnapshot> }>(cacheKeys.healthCheck());
@@ -337,10 +355,22 @@ healthRouter.get("/health", async (c) => {
     checks.telegram = { status: "degraded", latency_ms: 0, detail: "Telegram worker status unavailable" };
   }
 
+  // 8. Boot migrations check — ✅ PRODUCTION-READINESS (audit 2026-11-30,
+  // boot-migration-visibility): a failed boot migration used to surface only
+  // as a boot-time warn while /api/health kept answering healthy. It now has
+  // its own check so persistent schema drift is VISIBLE to the operator and
+  // to the container orchestrator's healthcheck.
+  try {
+    checks.migrations = checkMigrations();
+  } catch {
+    checks.migrations = { status: "degraded", latency_ms: 0, detail: "migration status unavailable" };
+  }
+
   await cache.set(cacheKeys.healthCheck(), { checks }, CACHE_TTL.HEALTH_CHECK);
 
   const dbHealthy = checks.database.status === "healthy";
-  const allHealthy = dbHealthy; // Database is the only critical dependency
+  const migrationsHealthy = checks.migrations?.status !== "unhealthy";
+  const allHealthy = dbHealthy && migrationsHealthy; // Database + schema are the only critical dependencies
 
   return c.json(
     healthPayload(allHealthy, isHealthOperator(c), checks, { cached: false, includeVersion: true }),
