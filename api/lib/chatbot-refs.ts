@@ -90,16 +90,16 @@ export type RefsMode = "thinking" | "instant";
 export function normalizeRefsText(text: string): string {
   return text
     .toLowerCase()
-    .replace(/[\u0660-\u0669]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x0660 + 0x30))
-    .replace(/[\u06F0-\u06F9]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x06F0 + 0x30))
-    .replace(/\u066B/g, ".")
-    .replace(/\u066C/g, "")
+    .replace(/[\u0660-\u0669]/g, (d) => String.fromCodePoint((d.codePointAt(0) ?? 0x0660) - 0x0660 + 0x30))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String.fromCodePoint((d.codePointAt(0) ?? 0x06F0) - 0x06F0 + 0x30))
+    .replaceAll("\u066B", ".")
+    .replaceAll("\u066C", "")
     .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
     .replace(/[\u0623\u0625\u0622\u0671]/g, "\u0627")
-    .replace(/\u0649/g, "\u064A")
-    .replace(/\u0629/g, "\u0647")
-    .replace(/\u0624/g, "\u0648")
-    .replace(/\u0626/g, "\u064A")
+    .replaceAll("\u0649", "\u064A")
+    .replaceAll("\u0629", "\u0647")
+    .replaceAll("\u0624", "\u0648")
+    .replaceAll("\u0626", "\u064A")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -140,7 +140,7 @@ export function hasRefsIntent(text: string): boolean {
   for (const keyword of REFS_INTENT_KEYWORDS) {
     const kw = normalizeRefsText(keyword);
     if (SHORT_REFS_LATENT.test(kw)) {
-      const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
       const re = new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`);
       if (re.test(normalized)) return true;
       continue;
@@ -196,7 +196,7 @@ function matchKeys(normalized: string, keys: string[]): boolean {
   for (const key of keys) {
     const k = normalizeRefsText(key);
     if (SHORT_REFS_LATENT.test(k)) {
-      const escaped = k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const escaped = k.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
       const re = new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`);
       if (re.test(normalized)) return true;
       continue;
@@ -214,7 +214,7 @@ export function routeRefsQuery(query: string, cablesIntentActive = false): RefsR
   const saudi = matchKeys(n, SAUDI_ROUTE_KEYS);
   const abb = matchKeys(n, ABB_ROUTE_KEYS);
   const schneider = matchKeys(n, BRK_ROUTE_KEYS);
-  let gilany = matchKeys(n, GILANY_ROUTE_KEYS);
+  const gilany = matchKeys(n, GILANY_ROUTE_KEYS);
   const docs: string[] = [];
   if (saudi) docs.push("saudi-dps");
   if (abb) docs.push("abb-tr");
@@ -237,7 +237,6 @@ export function routeRefsQuery(query: string, cablesIntentActive = false): RefsR
     }
     // generic engineering question → the book + every structured catalogue is
     // the fallback (generous, still filtered BM25)
-    gilany = true;
     return { saudi: true, abb: true, schneider: true, gilany: true, docs: [...ALL_DOCS] };
   }
   return { saudi, abb, schneider, gilany, docs };
@@ -364,21 +363,30 @@ const PAGES_STOPWORDS = new Set([
 
 function tokenizePages(text: string): string[] {
   const normalized = normalizeRefsText(text);
-  const raw = normalized.match(/[a-z\u0621-\u064A0-9.%²]{1,}/g) ?? [];
+  const raw = normalized.match(/[a-z\u0621-\u064A\d.%²]+/g) ?? [];
   const tokens: string[] = [];
   for (const t of raw) {
     if (PAGES_STOPWORDS.has(t)) continue;
     if (t.length === 1 && !/\d/.test(t)) continue;
     tokens.push(t);
-    const stripped = t.replace(/^(?:فال|كال|بال|وال|لل|ال)/, "");
-    if (stripped !== t && stripped.length >= 2 && !PAGES_STOPWORDS.has(stripped)) tokens.push(stripped);
-    if (t.includes(".")) {
-      for (const part of t.split(".")) {
-        if (part.length >= 2) tokens.push(part);
-      }
-    }
+    pushStrippedVariant(tokens, t);
+    pushDotParts(tokens, t);
   }
   return tokens;
+}
+
+/** Arabic definite-article/prefix stripping variant (for BM25 recall). */
+function pushStrippedVariant(tokens: string[], t: string): void {
+  const stripped = t.replace(/^(?:فال|كال|بال|وال|لل|ال)/, "");
+  if (stripped !== t && stripped.length >= 2 && !PAGES_STOPWORDS.has(stripped)) tokens.push(stripped);
+}
+
+/** Numeric/decimal tokens also index their dot-separated parts. */
+function pushDotParts(tokens: string[], t: string): void {
+  if (!t.includes(".")) return;
+  for (const part of t.split(".")) {
+    if (part.length >= 2) tokens.push(part);
+  }
 }
 
 function getPagesIndex(): { docs: IndexedChunk[]; df: Map<string, number>; avgLen: number } {
@@ -421,8 +429,14 @@ const DOC_CITATION: Record<string, { ar: (p: number, part: number | null) => str
     en: (p) => `[Elsewedy Electric — Power Cables Catalogue, p.${p}]`,
   },
   gilany: {
-    ar: (p, part) => `[هندسة القوى الكهربية — أ.د. محمود جيلاني${part ? `، الباب ${part}` : ""}، ص.${p}]`,
-    en: (p, part) => `[Power System Engineering — Prof. Mahmoud Gilany${part ? `, Part ${part}` : ""}, p.${p}]`,
+    ar: (p, part) => {
+      const partSuffix = part ? `، الباب ${part}` : "";
+      return `[هندسة القوى الكهربية — أ.د. محمود جيلاني${partSuffix}، ص.${p}]`;
+    },
+    en: (p, part) => {
+      const partSuffix = part ? `, Part ${part}` : "";
+      return `[Power System Engineering — Prof. Mahmoud Gilany${partSuffix}, p.${p}]`;
+    },
   },
   "schneider-brk": {
     ar: (p) => `[Schneider Electric Egypt — Breakers & Switches Price List 2026، ص.${p}]`,
@@ -441,15 +455,13 @@ export function retrieveRefPages(query: string, docs: string[] | null, k = 3): R
   return [...curated, ...pageHits];
 }
 
-function retrievePageChunksOnly(query: string, docs: string[] | null, k: number): RefsPageHit[] {
-  if (k <= 0) return [];
-  const { docs: indexed, df, avgLen } = getPagesIndex();
-  const qTokens = tokenizePages(query);
-  if (qTokens.length === 0) return [];
-  const allowed = docs && docs.length ? new Set(docs) : null;
-  const pool = allowed ? indexed.filter((d) => allowed.has(d.chunk.doc)) : indexed;
-  if (!pool.length) return [];
-  const qSet = [...new Set(qTokens)];
+/** BM25 scoring over a page-chunk pool (shared helper of the retriever). */
+function bm25ScoreChunks(
+  pool: IndexedChunk[],
+  df: Map<string, number>,
+  avgLen: number,
+  qSet: string[]
+): Array<{ d: IndexedChunk; score: number }> {
   const scored: Array<{ d: IndexedChunk; score: number }> = [];
   for (const d of pool) {
     const tf = new Map<string, number>();
@@ -465,23 +477,36 @@ function retrievePageChunksOnly(query: string, docs: string[] | null, k: number)
     if (score > 0) scored.push({ d, score });
   }
   scored.sort((a, b) => b.score - a.score);
-  const hits: RefsPageHit[] = [];
-  for (const s of scored.slice(0, k)) {
-    const c = s.d.chunk;
-    const fmt = DOC_CITATION[c.doc];
-    hits.push({
-      doc: c.doc,
-      page: c.page,
-      part: c.part,
-      chapter: c.chapter,
-      score: Math.round(s.score * 100) / 100,
-      citation: fmt ? fmt.ar(c.page, c.part) : `[${c.doc}، ص.${c.page}]`,
-      citationEn: fmt ? fmt.en(c.page, c.part) : `[${c.doc}, p.${c.page}]`,
-      excerpt: c.text.length > 900 ? `${c.text.slice(0, 850)} …` : c.text,
-      image: c.image,
-    });
-  }
-  return hits;
+  return scored;
+}
+
+/** Maps a scored chunk to its citation hit (per-document citation formats). */
+function pageHitFromChunk(s: { d: IndexedChunk; score: number }): RefsPageHit {
+  const c = s.d.chunk;
+  const fmt = DOC_CITATION[c.doc];
+  return {
+    doc: c.doc,
+    page: c.page,
+    part: c.part,
+    chapter: c.chapter,
+    score: Math.round(s.score * 100) / 100,
+    citation: fmt ? fmt.ar(c.page, c.part) : `[${c.doc}، ص.${c.page}]`,
+    citationEn: fmt ? fmt.en(c.page, c.part) : `[${c.doc}, p.${c.page}]`,
+    excerpt: c.text.length > 900 ? `${c.text.slice(0, 850)} …` : c.text,
+    image: c.image,
+  };
+}
+
+function retrievePageChunksOnly(query: string, docs: string[] | null, k: number): RefsPageHit[] {
+  if (k <= 0) return [];
+  const { docs: indexed, df, avgLen } = getPagesIndex();
+  const qTokens = tokenizePages(query);
+  if (qTokens.length === 0) return [];
+  const allowed = docs?.length ? new Set(docs) : null;
+  const pool = allowed ? indexed.filter((d) => allowed.has(d.chunk.doc)) : indexed;
+  if (!pool.length) return [];
+  const qSet = [...new Set(qTokens)];
+  return bm25ScoreChunks(pool, df, avgLen, qSet).slice(0, k).map(pageHitFromChunk);
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -524,10 +549,17 @@ export interface SaudiLoadResult {
   warnings: string[];
 }
 
-const NUM = "(\\d+(?:\\.\\d+)?)";
+const NUM = String.raw`(\d+(?:\.\d+)?)`;
+
+const SAUDI_TYPE_CODE_RE = /\bc ?([12]?\d)\b/;
+const SAUDI_AREA_RE = new RegExp(String.raw`${NUM}\s*(?:م2|م²|متر مربع|متر مساحه|sqm|m2|متر مربع)`);
+const SAUDI_UNITS_RE = new RegExp(String.raw`(?:عدد\s*)?(?:${NUM})\s*(?:عدادات|عداد|وحدات|وحدده|وحدة|شقق|شقة|units|meters)`);
+const SAUDI_HEIGHT_RE = new RegExp(String.raw`(?:ارتفاع|height)\D{0,8}${NUM}\s*(?:م\b|متر)`);
+const SAUDI_SPECIAL_RE = new RegExp(String.raw`(?:احمال خاصه|أحمال خاصة|احمال اضافيه|أحمال إضافية|special loads?)\D{0,12}${NUM}`);
+const SAUDI_COMAREA_RE = new RegExp(String.raw`(?:تجاري|commercial)\D{0,20}${NUM}\s*(?:م2|م²|متر مربع|sqm|m2)`);
 
 function pickSaudiType(text: string): number | undefined {
-  const m = text.match(/\bc ?([12]?[0-9])\b/);
+  const m = SAUDI_TYPE_CODE_RE.exec(text);
   if (m) {
     const code = Number(m[1]);
     if (code >= 1 && code <= 29) return code;
@@ -569,26 +601,38 @@ function pickSaudiType(text: string): number | undefined {
   return undefined;
 }
 
+function pickSaudiSystem(text: string): "220" | "230/400" | undefined {
+  if (/(230|400)/.test(text)) return "230/400";
+  if (/220/.test(text)) return "220";
+  return undefined;
+}
+
+function pickSaudiAcType(text: string): SaudiLoadRequest["acType"] {
+  if (/مركزي|central/.test(text) && /تكييف|تكييه|ac|air condition/.test(text)) return "central";
+  if (/سبليت|شباك|window|split/.test(text) && /تكييف|ac/.test(text)) return "unit";
+  if (/بدون تكييف|district cool|تبريد منطقه|تبريد منطقة/.test(text)) return "district";
+  if (/شتوي|تدفئه|تدفئة|winter|heating/.test(text)) return "winter";
+  return undefined;
+}
+
 export function parseSaudiLoadRequest(rawText: string): SaudiLoadRequest | null {
   const text = normalizeRefsText(rawText);
   if (text.length < 5) return null;
   const req: SaudiLoadRequest = {};
   req.typeCode = pickSaudiType(text);
-  const area = text.match(new RegExp(`${NUM}\\s*(?:م2|م²|متر مربع|متر مساحه|sqm|m2|متر مربع)`));
+  const area = SAUDI_AREA_RE.exec(text);
   if (area) req.areaM2 = Number(area[1]);
-  const units = text.match(new RegExp(`(?:عدد\\s*)?(?:${NUM})\\s*(?:عدادات|عداد|وحدات|وحدده|وحدة|شقق|شقة|units|meters)`));
+  const units = SAUDI_UNITS_RE.exec(text);
   if (units) req.units = Number(units[1]);
-  if (/(230|400)/.test(text)) req.system = "230/400";
-  else if (/220/.test(text)) req.system = "220";
-  if (/مركزي|central/.test(text) && /تكييف|تكييه|ac|air condition/.test(text)) req.acType = "central";
-  else if (/سبليت|شباك|window|split/.test(text) && /تكييف|ac/.test(text)) req.acType = "unit";
-  else if (/بدون تكييف|district cool|تبريد منطقه|تبريد منطقة/.test(text)) req.acType = "district";
-  else if (/شتوي|تدفئه|تدفئة|winter|heating/.test(text)) req.acType = "winter";
-  const h = text.match(new RegExp(`(?:ارتفاع|height)\\D{0,8}${NUM}\\s*(?:م\\b|متر)`));
+  const system = pickSaudiSystem(text);
+  if (system) req.system = system;
+  const acType = pickSaudiAcType(text);
+  if (acType) req.acType = acType;
+  const h = SAUDI_HEIGHT_RE.exec(text);
   if (h) req.floorHeightM = Number(h[1]);
-  const sp = text.match(new RegExp(`(?:احمال خاصه|أحمال خاصة|احمال اضافيه|أحمال إضافية|special loads?)\\D{0,12}${NUM}`));
+  const sp = SAUDI_SPECIAL_RE.exec(text);
   if (sp) req.specialKva = Number(sp[1]);
-  const comArea = text.match(new RegExp(`(?:تجاري|commercial)\\D{0,20}${NUM}\\s*(?:م2|م²|متر مربع|sqm|m2)`));
+  const comArea = SAUDI_COMAREA_RE.exec(text);
   if (comArea && req.typeCode === 1) req.commercialAreaM2 = Number(comArea[1]);
   const hasSignal = req.typeCode !== undefined || req.areaM2 !== undefined || req.units !== undefined;
   const loadQuestion = /حمل|load|ك\.?ف\.?ا|kva|قاطع|عداد|أمبير|امبير/.test(text);
@@ -650,246 +694,297 @@ const CIT_T6 = "[SEC DPS-01 — Estimation of Customer Load Guideline، Table 6�
 const CIT_T11 = "[SEC DPS-01 — Estimation of Customer Load Guideline، Table 11، ص.32]";
 const CIT_T12 = "[SEC DPS-01 — Estimation of Customer Load Guideline، Table 12، ص.33]";
 
+/** Shared string accumulators of the Saudi engine (spread into every result). */
+interface SaudiAccum {
+  steps: string[];
+  checks: SaudiLoadResult["checks"];
+  citations: string[];
+  assumptions: string[];
+  warnings: string[];
+}
+
 export function computeSaudiLoad(req: SaudiLoadRequest): SaudiLoadResult {
-  const steps: string[] = [];
-  const checks: SaudiLoadResult["checks"] = [];
-  const citations: string[] = [];
-  const assumptions: string[] = [];
-  const warnings: string[] = [];
+  const acc: SaudiAccum = { steps: [], checks: [], citations: [], assumptions: [], warnings: [] };
 
   const code = req.typeCode;
   if (code === undefined) {
     return {
       ok: false,
       needInput: "حدد نوع المنشأة C1..C29 (سكني/تجاري/فندق/مسجد/مستشفى…)",
-      steps, checks, citations, assumptions, warnings,
+      ...acc,
     };
   }
   const typeInfo = saudiTypeByCode(code);
   const typeName = typeInfo ? `${typeInfo.code}: ${typeInfo.name}` : `C${code}`;
-  steps.push(`1) نوع المنشأة: ${typeName} (§6.3 — الصفحة ${typeInfo?.page ?? 10})`);
-  citations.push(`[SEC DPS-01 — Estimation of Customer Load Guideline، §6.3 Facility Types، ص.${typeInfo?.page ?? 10}]`);
+  acc.steps.push(`1) نوع المنشأة: ${typeName} (§6.3 — الصفحة ${typeInfo?.page ?? 10})`);
+  acc.citations.push(`[SEC DPS-01 — Estimation of Customer Load Guideline، §6.3 Facility Types، ص.${typeInfo?.page ?? 10}]`);
 
   const areaBased = code <= 17;
   const df = saudiDf(code);
   if (df === undefined) {
-    return { ok: false, needInput: "معامل الطلب غير موجود لهذا النوع", steps, checks, citations, assumptions, warnings };
+    return { ok: false, needInput: "معامل الطلب غير موجود لهذا النوع", ...acc };
   }
+  if (!areaBased) return declaredMinimumOutcome(req, code, typeName, df, acc);
+  if (code >= 3) return densityOutcome(req, code, typeName, df, acc);
+  return areaTableOutcome(req, code, typeName, df, acc);
+}
 
-  if (!areaBased) {
-    // C18-C29 — Conventional Declared Load Method (§20) with the Table 8 minimum
-    const t8 = SAUDI_DENSITY_TABLES.find((t) => t.id === "t8");
-    const row = t8?.rows.find((r) => r.code === `C${code}`);
-    if (!req.areaM2) {
-      return {
-        ok: false,
-        needInput: `النوع ${typeName} يُقدَّر بطريقة الحمل المصرح (Conventional Declared Load Method — §20): يلزم إقرار العميل بنموذج SEC-LD بأسماء وقدرات المعدات؛ ولتطبيق الحد الأدنى يعطينا المساحة المغطاة`,
-        steps, checks, citations, assumptions, warnings,
-      };
-    }
-    const minKva = (req.areaM2 * (row?.va ?? 0)) / 1000;
-    steps.push(`2) النوع غير مبني على المساحة — Declared Load Method (§20، ص.27): الحمل المصرح من نموذج SEC-LD هو الأساس`);
-    steps.push(`3) الحد الأدنى (Table 8، ص.28): ${req.areaM2}م² × ${row?.va} VA/m² ÷ 1000 = ${minKva.toFixed(1)} kVA — الحمل المصرح يجب ألا يقل عنه`);
-    citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §20 Declared Load Method، ص.27]");
-    citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، Table 8، ص.28]");
-    const dl = minKva * df;
-    steps.push(`4) حمل الطلب الأدنى = ${minKva.toFixed(1)} × DF(${df}) = ${dl.toFixed(1)} kVA (Table 11)`);
-    citations.push(CIT_T11);
-    checks.push({ check: "minimum-load", pass: true, detail: `الحد الأدنى للحمل المتصل ${minKva.toFixed(1)} kVA عند ${req.areaM2}م²`, citation: "[SEC DPS-01، Table 8، ص.28]" });
+/** C18-C29 — Conventional Declared Load Method (§20) with the Table 8 minimum. */
+function declaredMinimumOutcome(req: SaudiLoadRequest, code: number, typeName: string, df: number, acc: SaudiAccum): SaudiLoadResult {
+  const t8 = SAUDI_DENSITY_TABLES.find((t) => t.id === "t8");
+  const row = t8?.rows.find((r) => r.code === `C${code}`);
+  if (!req.areaM2) {
     return {
-      ok: true, typeCode: code, typeName, method: "declared-minimum",
-      connectedKva: minKva, demandKva: dl, coincidentKva: null, cbAmp: null, df, cf: null,
-      steps, checks, citations: [...new Set(citations)], assumptions, warnings,
+      ok: false,
+      needInput: `النوع ${typeName} يُقدَّر بطريقة الحمل المصرح (Conventional Declared Load Method — §20): يلزم إقرار العميل بنموذج SEC-LD بأسماء وقدرات المعدات؛ ولتطبيق الحد الأدنى يعطينا المساحة المغطاة`,
+      ...acc,
     };
   }
-
-  // ── Area-based types ──
-  if (code >= 3) {
-    // density method — pick the density table by AC scenario
-    const scenario = req.acType === "district" ? "t9" : req.acType === "winter" ? "t10" : "t7";
-    const table = SAUDI_DENSITY_TABLES.find((t) => t.id === scenario);
-    const row = table?.rows.find((r) => r.code === `C${code}`);
-    if (!row || !req.areaM2) {
-      return {
-        ok: false,
-        needInput: req.areaM2 ? undefined : `يعطينا المساحة المغطاة (m²) للنوع ${typeName}`,
-        steps, checks, citations, assumptions, warnings,
-      };
-    }
-    const cl = (req.areaM2 * row.va) / 1000;
-    steps.push(`2) طريقة كثافة الحمل (${table?.label} — ص.${table?.page}): ${req.areaM2}م² × ${row.va} VA/m² ÷ 1000 = ${cl.toFixed(2)} kVA`);
-    citations.push(`[SEC DPS-01 — Estimation of Customer Load Guideline، Table ${scenario === "t9" ? 9 : scenario === "t10" ? 10 : 7}، ص.${table?.page}]`);
-    if (req.acType === "district") assumptions.push("المساحة مفترضة بلا تكييف (District Cooling — Table 9) بشرط اتفاق موقَّع مع مزود التبريد (§24)");
-    if (req.acType === "winter") assumptions.push("كثافات مناطق الذروة الشتوية Table 10 (تدفئة بدل تكييف)");
-    let clFinal = cl;
-    if (req.floorHeightM && req.floorHeightM > 3.5) {
-      const extra = (req.floorHeightM - 3.5) * req.areaM2 * 30 / 1000;
-      clFinal += extra;
-      steps.push(`3) ارتفاع غير معتاد ${req.floorHeightM}م > 3.5م (§17، ص.24): حجم إضافي × 30 VA/m³ = +${extra.toFixed(2)} kVA`);
-      citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §17 Abnormal Floor Height، ص.24]");
-    }
-    if (req.specialKva) {
-      clFinal += req.specialKva;
-      steps.push(`4) أحمال خاصة إضافية (§18، ص.25): +${req.specialKva} kVA`);
-      citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §18 Special Loads، ص.25]");
-    }
-    const dl = clFinal * df;
-    steps.push(`5) حمل الطلب = ${clFinal.toFixed(2)} × DF(C${code}=${df}) = ${dl.toFixed(2)} kVA (Table 11، ص.32)`);
-    citations.push(CIT_T11);
-    steps.push(`6) القاطع/العداد: أحجام القواطع مقننة من الشركة وتُحتسب على رتبة القاطع بالـKVA (§25، ص.31) — رتبة القاطع المقترحة تُختار من كتالوج المورد بما لا يقل عن ${dl.toFixed(1)} kVA`);
-    citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §25 CB & Meter Sizes، ص.31]");
-    checks.push({ check: "density-load", pass: true, detail: `الحمل المتصل ${clFinal.toFixed(2)} kVA / الطلب ${dl.toFixed(2)} kVA`, citation: `Table ${scenario === "t9" ? 9 : scenario === "t10" ? 10 : 7}` });
-    return {
-      ok: true, typeCode: code, typeName, method: "density",
-      connectedKva: clFinal, demandKva: dl, coincidentKva: null, cbAmp: null, df, cf: null,
-      steps, checks, citations: [...new Set(citations)], assumptions, warnings,
-    };
-  }
-
-  // ── C1 / C2 — area tables with §12 interpolation ──
-  const system = req.system ?? "230/400";
-  const table = SAUDI_AREA_TABLES.find((t) =>
-    code === 1 ? (system === "220" ? t.id === "t3" : t.id === "t4") : system === "220" ? t.id === "t5" : t.id === "t6"
+  const minKva = (req.areaM2 * (row?.va ?? 0)) / 1000;
+  acc.steps.push(
+    `2) النوع غير مبني على المساحة — Declared Load Method (§20، ص.27): الحمل المصرح من نموذج SEC-LD هو الأساس`,
+    `3) الحد الأدنى (Table 8، ص.28): ${req.areaM2}م² × ${row?.va} VA/m² ÷ 1000 = ${minKva.toFixed(1)} kVA — الحمل المصرح يجب ألا يقل عنه`
   );
-  if (!table) {
-    return { ok: false, needInput: "نظام الجهد (220 أو 230/400)", steps, checks, citations, assumptions, warnings };
-  }
-  citations.push(`[SEC DPS-01 — Estimation of Customer Load Guideline، ${table.label}، ص.${table.page}]`);
-  const citTable = table.id === "t3" ? CIT_T3 : table.id === "t4" ? CIT_T4 : table.id === "t5" ? CIT_T5 : CIT_T6;
+  acc.citations.push(
+    "[SEC DPS-01 — Estimation of Customer Load Guideline، §20 Declared Load Method، ص.27]",
+    "[SEC DPS-01 — Estimation of Customer Load Guideline، Table 8، ص.28]"
+  );
+  const dl = minKva * df;
+  acc.steps.push(`4) حمل الطلب الأدنى = ${minKva.toFixed(1)} × DF(${df}) = ${dl.toFixed(1)} kVA (Table 11)`);
+  acc.citations.push(CIT_T11);
+  acc.checks.push({ check: "minimum-load", pass: true, detail: `الحد الأدنى للحمل المتصل ${minKva.toFixed(1)} kVA عند ${req.areaM2}م²`, citation: "[SEC DPS-01، Table 8، ص.28]" });
+  return {
+    ok: true, typeCode: code, typeName, method: "declared-minimum",
+    connectedKva: minKva, demandKva: dl, coincidentKva: null, cbAmp: null, df, cf: null,
+    ...acc, citations: [...new Set(acc.citations)],
+  };
+}
 
+/** C3-C17 — load-density method (Table 7, or 9/10 by the AC scenario). */
+function densityOutcome(req: SaudiLoadRequest, code: number, typeName: string, df: number, acc: SaudiAccum): SaudiLoadResult {
+  const scenario = DENSITY_SCENARIO_TABLE[req.acType ?? ""] ?? "t7";
+  const table = SAUDI_DENSITY_TABLES.find((t) => t.id === scenario);
+  const row = table?.rows.find((r) => r.code === `C${code}`);
+  if (!row || !req.areaM2) {
+    return {
+      ok: false,
+      needInput: req.areaM2 ? undefined : `يعطينا المساحة المغطاة (m²) للنوع ${typeName}`,
+      ...acc,
+    };
+  }
+  const cl = (req.areaM2 * row.va) / 1000;
+  acc.steps.push(`2) طريقة كثافة الحمل (${table?.label} — ص.${table?.page}): ${req.areaM2}م² × ${row.va} VA/m² ÷ 1000 = ${cl.toFixed(2)} kVA`);
+  acc.citations.push(`[SEC DPS-01 — Estimation of Customer Load Guideline، Table ${DENSITY_TABLE_NUM[scenario]}، ص.${table?.page}]`);
+  if (req.acType === "district") acc.assumptions.push("المساحة مفترضة بلا تكييف (District Cooling — Table 9) بشرط اتفاق موقَّع مع مزود التبريد (§24)");
+  if (req.acType === "winter") acc.assumptions.push("كثافات مناطق الذروة الشتوية Table 10 (تدفئة بدل تكييف)");
+  let clFinal = cl;
+  if (req.floorHeightM && req.floorHeightM > 3.5) {
+    const extra = (req.floorHeightM - 3.5) * req.areaM2 * 30 / 1000;
+    clFinal += extra;
+    acc.steps.push(`3) ارتفاع غير معتاد ${req.floorHeightM}م > 3.5م (§17، ص.24): حجم إضافي × 30 VA/m³ = +${extra.toFixed(2)} kVA`);
+    acc.citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §17 Abnormal Floor Height، ص.24]");
+  }
+  if (req.specialKva) {
+    clFinal += req.specialKva;
+    acc.steps.push(`4) أحمال خاصة إضافية (§18، ص.25): +${req.specialKva} kVA`);
+    acc.citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §18 Special Loads، ص.25]");
+  }
+  const dl = clFinal * df;
+  acc.steps.push(`5) حمل الطلب = ${clFinal.toFixed(2)} × DF(C${code}=${df}) = ${dl.toFixed(2)} kVA (Table 11، ص.32)`);
+  acc.citations.push(CIT_T11);
+  acc.steps.push(`6) القاطع/العداد: أحجام القواطع مقننة من الشركة وتُحتسب على رتبة القاطع بالـKVA (§25، ص.31) — رتبة القاطع المقترحة تُختار من كتالوج المورد بما لا يقل عن ${dl.toFixed(1)} kVA`);
+  acc.citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §25 CB & Meter Sizes، ص.31]");
+  acc.checks.push({ check: "density-load", pass: true, detail: `الحمل المتصل ${clFinal.toFixed(2)} kVA / الطلب ${dl.toFixed(2)} kVA`, citation: `Table ${DENSITY_TABLE_NUM[scenario]}` });
+  return {
+    ok: true, typeCode: code, typeName, method: "density",
+    connectedKva: clFinal, demandKva: dl, coincidentKva: null, cbAmp: null, df, cf: null,
+    ...acc, citations: [...new Set(acc.citations)],
+  };
+}
+
+/** §16 minimum densities for areas beyond the printed table limits. */
+const MIN_DENSITIES: Record<string, number> = { "1": 145, "2": 215 };
+const DENSITY_SCENARIO_TABLE: Record<string, string> = { district: "t9", winter: "t10" };
+const DENSITY_TABLE_NUM: Record<string, number> = { t7: 7, t9: 9, t10: 10 };
+const AREA_TABLE_CITATION: Record<string, string> = { t3: CIT_T3, t4: CIT_T4, t5: CIT_T5, t6: CIT_T6 };
+
+/** Table id for C1/C2 by facility code and voltage system (DPS Tables 3-6). */
+function areaTableId(code: number, system: "220" | "230/400"): string {
+  if (code === 1) return system === "220" ? "t3" : "t4";
+  return system === "220" ? "t5" : "t6";
+}
+
+/** Mutable per-calculation state of the C1/C2 area-table path. */
+interface SaudiAreaState {
+  acc: SaudiAccum;
+  req: SaudiLoadRequest;
+  code: number;
+  system: "220" | "230/400";
+  areaM2: number;
+  table: SaudiAreaTable;
+  citTable: string;
+  maxArea: number;
+  clKva: number;
+  cbAmp: number | null;
+  usedBig: boolean;
+  lookup: ReturnType<typeof areaTableLookup>;
+  cf: number | null;
+  cdl: number | null;
+}
+
+/** Table/§12-interpolation/§16-beyond-limit connected load + slab breaker. */
+function applyAreaLookup(st: SaudiAreaState): void {
+  const lookup = st.lookup;
+  if (lookup) {
+    st.clKva = lookup.kva;
+    st.cbAmp = lookup.cb;
+    if (lookup.clampedMin) {
+      st.acc.assumptions.push(`المساحة ${st.areaM2}م² أصغر من أول شريحة مطبوعة (${lookup.rowArea}م²) — أُسندت إلى الحمل الأدنى للشريحة الأولى`);
+    } else if (lookup.interpolated) {
+      st.acc.steps.push(`2) ${st.table.label}: المساحة ${st.areaM2}م² وسيطة — استيفاء §12 (ص.21) ⇒ الحمل المتصل ${st.clKva} kVA والقاطع ${st.cbAmp}A`);
+      st.acc.citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §12 Intermediate Values، ص.21]");
+    } else {
+      st.acc.steps.push(`2) ${st.table.label}: قراءة مباشرة عند ${st.areaM2}م² ⇒ الحمل المتصل ${st.clKva} kVA والقاطع ${st.cbAmp}A`);
+    }
+    st.acc.steps.push(`   ${st.citTable}`);
+  } else if (st.areaM2 > st.maxArea) {
+    st.usedBig = true;
+    const dens = MIN_DENSITIES[String(st.code)];
+    st.clKva = (st.areaM2 * dens) / 1000;
+    st.acc.steps.push(`2) المساحة ${st.areaM2}م² تتجاوز حدود الجدول (${st.maxArea}م²) — §16 (ص.24): ${st.areaM2} × ${dens} VA/m² ÷ 1000 = ${st.clKva.toFixed(2)} kVA`);
+    st.acc.citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §16 Beyond Table Limits، ص.24]");
+    st.acc.assumptions.push(`كثافة §16 المستخدمة: ${dens} VA/m² (${st.code === 1 ? "سكني 145" : "تجاري 215"})`);
+  }
+}
+
+/** §13 combined C1 + C2 building (commercial part alongside the residential). */
+function applyCombinedCommercial(st: SaudiAreaState): void {
+  if (!st.req.commercialAreaM2 || st.code !== 1) return;
+  const comTable = SAUDI_AREA_TABLES.find((t) => (st.system === "220" ? t.id === "t5" : t.id === "t6"))!;
+  const comLookup = areaTableLookup(comTable, st.req.commercialAreaM2);
+  if (!comLookup) return;
+  const combinedCl = comLookup.kva;
+  st.acc.steps.push(
+    `3) جزء تجاري ${st.req.commercialAreaM2}م² (${comTable.label}): +${combinedCl} kVA`,
+    `   الحمل المتصل الكلي = ${st.clKva} + ${combinedCl} = ${st.clKva + combinedCl} kVA (§13 — ص.22)`
+  );
+  st.acc.citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §13 Combined Type Customer، ص.22]");
+  st.clKva += combinedCl;
+}
+
+/** §17 abnormal floor height (+30 VA/m³ of the extra volume). */
+function applyFloorHeight(st: SaudiAreaState): void {
+  const h = st.req.floorHeightM;
+  if (!h || h <= 3.5) return;
+  const extra = (h - 3.5) * st.areaM2 * 30 / 1000;
+  st.clKva += extra;
+  st.acc.steps.push(`4) ارتفاع ${h}م > 3.5م (§17، ص.24): +${extra.toFixed(2)} kVA`);
+  st.acc.citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §17 Abnormal Floor Height، ص.24]");
+}
+
+/** §14 central AC handling (declared load replaces the tabulated AC share). */
+function applyCentralAc(st: SaudiAreaState): void {
+  if (st.req.acType !== "central") return;
+  if (st.req.centralAcKva !== undefined) {
+    const unitAcKva = (st.areaM2 * (st.code === 1 ? 100 : 150)) / 1000;
+    if (st.req.centralAcKva > unitAcKva) {
+      st.clKva = st.clKva - unitAcKva + st.req.centralAcKva;
+      st.acc.steps.push(`5) تكييف مركزي (§14، ص.22): حمل AC المضمّن = ${unitAcKva.toFixed(2)} kVA (السكني 100/التجاري 150 VA/m²) — يُطرح ويُضاف المصرح ${st.req.centralAcKva} kVA ⇒ ${st.clKva.toFixed(2)} kVA`);
+      st.acc.citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §14 Central AC، ص.22]");
+    } else {
+      st.acc.steps.push(`5) تكييف مركزي مصرح (${st.req.centralAcKva} kVA) ≤ حمل AC المضمّن (${unitAcKva.toFixed(2)} kVA) — يُهمَل وفق §14`);
+      st.acc.citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §14 Central AC، ص.22]");
+    }
+  } else {
+    st.acc.assumptions.push("تكييف مركزي مذكور بلا حمل مصرح — الحمل المضمّن بالجداول يكفي (أعلن حمل AC المركزي لتطبيق §14 بدقة)");
+    st.acc.citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §14 Central AC، ص.22]");
+  }
+}
+
+/** Demand-current breaker check (§14/§15) + §16 ladder suggestion. */
+function applyBreakerSelection(st: SaudiAreaState, dl: number): void {
+  if (st.cbAmp !== null) {
+    // §14 compares the DEMAND CURRENT against the breaker rating (A vs A):
+    // 230/400V ⇒ 3φ at 400V line-line; the 220V tables are phase-phase 220V
+    const demandAmps = st.system === "230/400" ? (dl * 1000) / (Math.sqrt(3) * 400) : (dl * 1000) / 220;
+    if (demandAmps > st.cbAmp) {
+      const nextCb = nextHigherCb(st.table, st.cbAmp);
+      if (nextCb) {
+        st.acc.steps.push(`7) تيار الطلب ${demandAmps.toFixed(0)}A (${dl.toFixed(2)} kVA) > رتبة القاطع ${st.cbAmp}A — يُرفع للقاطع الأكبر التالي ${nextCb}A وفق §14/§15`);
+        st.cbAmp = nextCb;
+      } else {
+        st.acc.warnings.push(`تيار الطلب ${demandAmps.toFixed(0)}A يتجاوز أكبر قاطع بالجدول (${st.cbAmp}A) — يلزم تمديد من الجهد المتوسط أو أكثر من تغذية`);
+      }
+    } else {
+      st.acc.steps.push(`7) القاطع ${st.cbAmp}A كافٍ لتيار الطلب ${demandAmps.toFixed(0)}A (${dl.toFixed(2)} kVA) (§26: قاطع 30A يكفي عادة للخدمات العامة الصغيرة)`);
+    }
+    st.acc.checks.push({ check: "breaker-capacity", pass: true, detail: `رتبة القاطع ${st.cbAmp}A لتيار الطلب ${demandAmps.toFixed(0)}A (${dl.toFixed(2)} kVA)`, citation: st.citTable });
+  } else if (st.usedBig) {
+    const ladder = [...new Set(st.table.rows.map((r) => r.amp).filter((a): a is number => a !== null))].sort((a, b) => a - b);
+    const amps3 = (dl * 1000) / (Math.sqrt(3) * 400);
+    const suggested = ladder.find((a) => a >= amps3);
+    if (suggested) {
+      st.acc.steps.push(`7) الحمل ${amps3.toFixed(0)}A (3×400V) — رتبة القاطع القياسية المقترحة من سلّم الجدول: ${suggested}A`);
+      st.cbAmp = suggested;
+      st.acc.assumptions.push("رتبة القاطع المقترحة من سلّم رتب الجدول نفسه — الاعتماد النهائي وفق تقييس الشركة §25");
+    }
+  }
+}
+
+/** Multi-unit coincident demand (Table 12 + §29). */
+function applyCoincidentDemand(st: SaudiAreaState, dl: number): void {
+  if (!st.req.units || st.req.units <= 1) return;
+  const units = st.req.units;
+  const n = Math.min(Math.round(units), 99);
+  st.cf = SAUDI_COINCIDENCE[n] ?? SAUDI_COINCIDENCE[99] ?? null;
+  const tdl = dl * units;
+  st.cdl = st.cf !== null ? tdl * st.cf : null;
+  st.acc.steps.push(`8) ${units} وحدة/عدادات: TDL = ${dl.toFixed(2)} × ${units} = ${tdl.toFixed(1)} kVA؛ CF(${n}) = ${st.cf} (Table 12، ص.33) ⇒ CDL = ${st.cdl?.toFixed(1)} kVA`);
+  st.acc.citations.push(CIT_T12, "[SEC DPS-01 — Estimation of Customer Load Guideline، §29 Step-by-step CDL، ص.36]");
+  st.acc.checks.push({ check: "coincident-demand", pass: true, detail: `CDL = ${st.cdl?.toFixed(1)} kVA عند ${n} عداد`, citation: CIT_T12 });
+  if (units > 99) st.acc.warnings.push(`عدد العدادات ${units} > 99 — استُخدم CF(99) = ${SAUDI_COINCIDENCE[99]}`);
+}
+
+/** C1/C2 — area tables with §12 interpolation + §13/§14/§16/§17 adjustments. */
+function areaTableOutcome(req: SaudiLoadRequest, code: number, typeName: string, df: number, acc: SaudiAccum): SaudiLoadResult {
+  const system = req.system ?? "230/400";
+  const table = SAUDI_AREA_TABLES.find((t) => t.id === areaTableId(code, system));
+  if (!table) {
+    return { ok: false, needInput: "نظام الجهد (220 أو 230/400)", ...acc };
+  }
+  acc.citations.push(`[SEC DPS-01 — Estimation of Customer Load Guideline، ${table.label}، ص.${table.page}]`);
+  const citTable = AREA_TABLE_CITATION[table.id] ?? CIT_T6;
   if (!req.areaM2) {
     return {
       ok: false,
       needInput: `يعطينا المساحة المغطاة للوحدة (m²) للنوع ${typeName} — ونظام الجهد إن كان 220V`,
-      steps, checks, citations, assumptions, warnings,
+      ...acc,
     };
   }
-  const maxArea = table.rows[table.rows.length - 1].area;
-  const minDensities: Record<string, number> = { "1": 145, "2": 215 };
-
-  let clKva = 0;
-  let cbAmp: number | null = null;
-  let usedBig = false;
-  const lookup = areaTableLookup(table, req.areaM2);
-  if (lookup) {
-    clKva = lookup.kva;
-    cbAmp = lookup.cb;
-    if (lookup.clampedMin) {
-      assumptions.push(`المساحة ${req.areaM2}م² أصغر من أول شريحة مطبوعة (${lookup.rowArea}م²) — أُسندت إلى الحمل الأدنى للشريحة الأولى`);
-    } else if (lookup.interpolated) {
-      steps.push(`2) ${table.label}: المساحة ${req.areaM2}م² وسيطة — استيفاء §12 (ص.21) ⇒ الحمل المتصل ${clKva} kVA والقاطع ${cbAmp}A`);
-      citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §12 Intermediate Values، ص.21]");
-    } else {
-      steps.push(`2) ${table.label}: قراءة مباشرة عند ${req.areaM2}م² ⇒ الحمل المتصل ${clKva} kVA والقاطع ${cbAmp}A`);
-    }
-    steps.push(`   ${citTable}`);
-  } else if (req.areaM2 > maxArea) {
-    usedBig = true;
-    const dens = minDensities[String(code)];
-    clKva = (req.areaM2 * dens) / 1000;
-    steps.push(`2) المساحة ${req.areaM2}م² تتجاوز حدود الجدول (${maxArea}م²) — §16 (ص.24): ${req.areaM2} × ${dens} VA/m² ÷ 1000 = ${clKva.toFixed(2)} kVA`);
-    citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §16 Beyond Table Limits، ص.24]");
-    assumptions.push(`كثافة §16 المستخدمة: ${dens} VA/m² (${code === 1 ? "سكني 145" : "تجاري 215"})`);
-    cbAmp = null;
-  }
-
-  // §13 combined C1 + C2 building
-  let combinedCl = 0;
-  if (req.commercialAreaM2 && code === 1) {
-    const comTable = SAUDI_AREA_TABLES.find((t) => (system === "220" ? t.id === "t5" : t.id === "t6"))!;
-    const comLookup = areaTableLookup(comTable, req.commercialAreaM2);
-    if (comLookup) {
-      combinedCl = comLookup.kva;
-      steps.push(`3) جزء تجاري ${req.commercialAreaM2}م² (${comTable.label}): +${combinedCl} kVA`);
-      steps.push(`   الحمل المتصل الكلي = ${clKva} + ${combinedCl} = ${clKva + combinedCl} kVA (§13 — ص.22)`);
-      citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §13 Combined Type Customer، ص.22]");
-      clKva += combinedCl;
-    }
-  }
-
-  // §17 abnormal height (C1/C2 as well)
-  if (req.floorHeightM && req.floorHeightM > 3.5) {
-    const extra = (req.floorHeightM - 3.5) * req.areaM2 * 30 / 1000;
-    clKva += extra;
-    steps.push(`4) ارتفاع ${req.floorHeightM}م > 3.5م (§17، ص.24): +${extra.toFixed(2)} kVA`);
-    citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §17 Abnormal Floor Height، ص.24]");
-  }
-
-  // §14 central AC handling
-  if (req.acType === "central" || req.acType === "unit") {
-    if (req.acType === "central") {
-      if (req.centralAcKva !== undefined) {
-        const unitAcKva = (req.areaM2 * (code === 1 ? 100 : 150)) / 1000;
-        if (req.centralAcKva > unitAcKva) {
-          clKva = clKva - unitAcKva + req.centralAcKva;
-          steps.push(`5) تكييف مركزي (§14، ص.22): حمل AC المضمّن = ${unitAcKva.toFixed(2)} kVA (السكني 100/التجاري 150 VA/m²) — يُطرح ويُضاف المصرح ${req.centralAcKva} kVA ⇒ ${clKva.toFixed(2)} kVA`);
-          citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §14 Central AC، ص.22]");
-        } else {
-          steps.push(`5) تكييف مركزي مصرح (${req.centralAcKva} kVA) ≤ حمل AC المضمّن (${unitAcKva.toFixed(2)} kVA) — يُهمَل وفق §14`);
-          citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §14 Central AC، ص.22]");
-        }
-      } else {
-        assumptions.push("تكييف مركزي مذكور بلا حمل مصرح — الحمل المضمّن بالجداول يكفي (أعلن حمل AC المركزي لتطبيق §14 بدقة)");
-        citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §14 Central AC، ص.22]");
-      }
-    }
-  }
-
-  // Demand + CB
-  const dl = clKva * df;
-  steps.push(`6) حمل الطلب DL = ${clKva.toFixed(2)} × DF(C${code}=${df}) = ${dl.toFixed(2)} kVA (Table 11، ص.32)`);
-  citations.push(CIT_T11);
-
-  if (cbAmp !== null) {
-    // §14 compares the DEMAND CURRENT against the breaker rating (A vs A):
-    // 230/400V ⇒ 3φ at 400V line-line; the 220V tables are phase-phase 220V
-    const demandAmps = system === "230/400" ? (dl * 1000) / (Math.sqrt(3) * 400) : (dl * 1000) / 220;
-    if (demandAmps > cbAmp) {
-      const nextCb = nextHigherCb(table, cbAmp);
-      if (nextCb) {
-        steps.push(`7) تيار الطلب ${demandAmps.toFixed(0)}A (${dl.toFixed(2)} kVA) > رتبة القاطع ${cbAmp}A — يُرفع للقاطع الأكبر التالي ${nextCb}A وفق §14/§15`);
-        cbAmp = nextCb;
-      } else {
-        warnings.push(`تيار الطلب ${demandAmps.toFixed(0)}A يتجاوز أكبر قاطع بالجدول (${cbAmp}A) — يلزم تمديد من الجهد المتوسط أو أكثر من تغذية`);
-      }
-    } else {
-      steps.push(`7) القاطع ${cbAmp}A كافٍ لتيار الطلب ${demandAmps.toFixed(0)}A (${dl.toFixed(2)} kVA) (§26: قاطع 30A يكفي عادة للخدمات العامة الصغيرة)`);
-    }
-    checks.push({ check: "breaker-capacity", pass: true, detail: `رتبة القاطع ${cbAmp}A لتيار الطلب ${demandAmps.toFixed(0)}A (${dl.toFixed(2)} kVA)`, citation: citTable });
-  } else if (usedBig) {
-    const ladder = [...new Set(table.rows.map((r) => r.amp).filter((a): a is number => a !== null))].sort((a, b) => a - b);
-    const amps3 = (dl * 1000) / (Math.sqrt(3) * 400);
-    const suggested = ladder.find((a) => a >= amps3);
-    if (suggested) {
-      steps.push(`7) الحمل ${amps3.toFixed(0)}A (3×400V) — رتبة القاطع القياسية المقترحة من سلّم الجدول: ${suggested}A`);
-      cbAmp = suggested;
-      assumptions.push("رتبة القاطع المقترحة من سلّم رتب الجدول نفسه — الاعتماد النهائي وفق تقييس الشركة §25");
-    }
-  }
-
-  // Multi-unit coincident demand (Table 12 + §29)
-  let cf: number | null = null;
-  let cdl: number | null = null;
-  if (req.units && req.units > 1) {
-    const n = Math.min(Math.round(req.units), 99);
-    cf = SAUDI_COINCIDENCE[n] ?? SAUDI_COINCIDENCE[99] ?? null;
-    const tdl = dl * req.units;
-    cdl = cf !== null ? tdl * cf : null;
-    steps.push(`8) ${req.units} وحدة/عدادات: TDL = ${dl.toFixed(2)} × ${req.units} = ${tdl.toFixed(1)} kVA؛ CF(${n}) = ${cf} (Table 12، ص.33) ⇒ CDL = ${cdl?.toFixed(1)} kVA`);
-    citations.push(CIT_T12);
-    citations.push("[SEC DPS-01 — Estimation of Customer Load Guideline، §29 Step-by-step CDL، ص.36]");
-    checks.push({ check: "coincident-demand", pass: true, detail: `CDL = ${cdl?.toFixed(1)} kVA عند ${n} عداد`, citation: CIT_T12 });
-    if (req.units > 99) warnings.push(`عدد العدادات ${req.units} > 99 — استُخدم CF(99) = ${SAUDI_COINCIDENCE[99]}`);
-  }
-
-  steps.push(`✅ النتيجة: ${typeName} @ ${req.areaM2}م² (${system}V) — الحمل المتصل ${clKva.toFixed(2)} kVA، حمل الطلب ${dl.toFixed(2)} kVA${cdl !== null ? `، حمل التزامان ${cdl.toFixed(1)} kVA` : ""}${cbAmp ? `، قاطع ${cbAmp}A` : ""}`);
-  checks.unshift({ check: "connected-load", pass: true, detail: `CL = ${clKva.toFixed(2)} kVA (من ${lookup ? "الجداول/الاستيفاء" : "كثافة §16"})`, citation: citTable });
-  if (df === undefined) warnings.push("معامل الطلب مفقود");
-
+  const st: SaudiAreaState = {
+    acc, req, code, system, areaM2: req.areaM2, table, citTable,
+    maxArea: table.rows.at(-1)!.area,
+    clKva: 0, cbAmp: null, usedBig: false,
+    lookup: areaTableLookup(table, req.areaM2),
+    cf: null, cdl: null,
+  };
+  applyAreaLookup(st);
+  applyCombinedCommercial(st);
+  applyFloorHeight(st);
+  applyCentralAc(st);
+  const dl = st.clKva * df;
+  acc.steps.push(`6) حمل الطلب DL = ${st.clKva.toFixed(2)} × DF(C${code}=${df}) = ${dl.toFixed(2)} kVA (Table 11، ص.32)`);
+  acc.citations.push(CIT_T11);
+  applyBreakerSelection(st, dl);
+  applyCoincidentDemand(st, dl);
+  const cdlSuffix = st.cdl !== null ? `، حمل التزامان ${st.cdl.toFixed(1)} kVA` : "";
+  const cbSuffix = st.cbAmp ? `، قاطع ${st.cbAmp}A` : "";
+  acc.steps.push(`✅ النتيجة: ${typeName} @ ${st.areaM2}م² (${system}V) — الحمل المتصل ${st.clKva.toFixed(2)} kVA، حمل الطلب ${dl.toFixed(2)} kVA${cdlSuffix}${cbSuffix}`);
+  acc.checks.unshift({ check: "connected-load", pass: true, detail: `CL = ${st.clKva.toFixed(2)} kVA (من ${st.lookup ? "الجداول/الاستيفاء" : "كثافة §16"})`, citation: citTable });
   return {
-    ok: true, typeCode: code, typeName, method: lookup ? "area-tables" : "density",
-    connectedKva: clKva, demandKva: dl, coincidentKva: cdl, cbAmp, df, cf,
-    steps, checks, citations: [...new Set(citations)], assumptions, warnings,
+    ok: true, typeCode: code, typeName, method: st.lookup ? "area-tables" : "density",
+    connectedKva: st.clKva, demandKva: dl, coincidentKva: st.cdl, cbAmp: st.cbAmp, df, cf: st.cf,
+    ...acc, citations: [...new Set(acc.citations)],
   };
 }
 
@@ -938,24 +1033,40 @@ export interface AbbCandidate {
   flagged?: string;
 }
 
-export function parseAbbRequest(rawText: string): AbbRequest | null {
-  const text = normalizeRefsText(rawText);
-  if (text.length < 5) return null;
-  const req: AbbRequest = {};
-  const kva = text.match(new RegExp(`${NUM}\\s*(?:kva|ك\\.?ف\\.?ا|كيلو ?فولت ?امبير|كيلو فولت أمبير)`));
-  if (kva) req.kva = Number(kva[1]);
-  const kvPair = text.match(new RegExp(`${NUM}\\s*/\\s*${NUM}\\s*(?:kv|ك\\.?ف)`));
+const ABB_KVA_RE = new RegExp(String.raw`${NUM}\s*(?:kva|ك\.?ف\.?ا|كيلو ?فولت ?امبير|كيلو فولت أمبير)`);
+const ABB_KVPAIR_RE = new RegExp(String.raw`${NUM}\s*/\s*${NUM}\s*(?:kv|ك\.?ف)`);
+const ABB_KV_RE = new RegExp(String.raw`${NUM}\s*(?:kv|ك\.?ف(?!\.?ا))`);
+const ABB_LV_RE = new RegExp(String.raw`${NUM}\s*(?:فولت|volt)\b`);
+
+/** HV/LV voltage pair ("11/0.4kV") or standalone HV/LV figures. */
+function parseAbbVoltages(text: string, req: AbbRequest): void {
+  const kvPair = ABB_KVPAIR_RE.exec(text);
   if (kvPair) {
     req.hvKv = Number(kvPair[1]);
     req.lvV = Number(kvPair[2]) < 1.5 ? Number(kvPair[2]) * 1000 : Number(kvPair[2]);
   } else {
-    const kv = text.match(new RegExp(`${NUM}\\s*(?:kv|ك\\.?ف(?!\\.?ا))`));
+    const kv = ABB_KV_RE.exec(text);
     if (kv) req.hvKv = Number(kv[1]);
-    const lv = text.match(new RegExp(`${NUM}\\s*(?:فولت|volt)\\b`));
+    const lv = ABB_LV_RE.exec(text);
     if (lv && Number(lv[1]) >= 100 && Number(lv[1]) <= 1000) req.lvV = Number(lv[1]);
   }
-  if (/جافه|جافة|dry|cast|ريزين|resibloc/.test(text)) req.kind = /ريزين|resibloc/.test(text) ? "resibloc" : "dry";
-  else if (/زيتيه|زيتية|oil/.test(text)) req.kind = "oil";
+}
+
+function pickAbbKind(text: string): AbbRequest["kind"] {
+  if (/جافه|جافة|dry|cast|ريزين|resibloc/.test(text)) return /ريزين|resibloc/.test(text) ? "resibloc" : "dry";
+  if (/زيتيه|زيتية|oil/.test(text)) return "oil";
+  return undefined;
+}
+
+export function parseAbbRequest(rawText: string): AbbRequest | null {
+  const text = normalizeRefsText(rawText);
+  if (text.length < 5) return null;
+  const req: AbbRequest = {};
+  const kva = ABB_KVA_RE.exec(text);
+  if (kva) req.kva = Number(kva[1]);
+  parseAbbVoltages(text, req);
+  const kind = pickAbbKind(text);
+  if (kind) req.kind = kind;
   const hasSignal = req.kva !== undefined || (req.hvKv !== undefined && /محول|transformer|abb/.test(text));
   if (!hasSignal) return null;
   return req;
@@ -974,67 +1085,84 @@ function lvMatch(lv1: number, v: number | undefined): boolean {
   return Math.abs(lv1 - v) / v <= 0.03;
 }
 
+/** Voltage-system label of a dry/RESIBLOC loss table row. */
+function dryHvLabel(table: string): string {
+  if (table.includes("12 kV")) return "≤12 kV";
+  if (table.includes("24 kV")) return "≤24 kV";
+  return "≤36 kV";
+}
+
+function pushDryCandidates(out: AbbCandidate[], req: AbbRequest): void {
+  const wanted = req.kind === "resibloc" ? "resibloc" : undefined;
+  const rows = ABB_LOSS_ITEMS.filter((r) => (wanted ? r.section === wanted : true))
+    .filter((r) => (req.kva ? r.kva === req.kva : true));
+  for (const r of rows.slice(0, 6)) {
+    out.push({
+      kind: r.section === "resibloc" ? "resibloc-loss" : "dry-loss",
+      kva: r.kva,
+      hvLabel: dryHvLabel(r.table),
+      lvLabel: "— (جافة)",
+      zk: r.zk,
+      nllW: r.nllW,
+      llW: r.ll120W,
+      noiseDb: r.soundDb,
+      page: r.page,
+      table: r.table,
+      citation: `[ABB — Distribution Transformers Catalogue، ${r.table}، ص.${r.page}]`,
+      citationEn: `[ABB — Distribution Transformers Catalogue, ${r.table}, p.${r.page}]`,
+    });
+  }
+}
+
+function pushOilCandidates(out: AbbCandidate[], req: AbbRequest): void {
+  const exact = ABB_ITEMS.filter(
+    (it) => (req.kva ? it.kva === req.kva : true) && kvMatch(it.hv1, it.hv2, req.hvKv) && lvMatch(it.lv1, req.lvV)
+  );
+  const pool: AbbItem[] = exact.length ? exact : ABB_ITEMS.filter((it) => (req.kva ? Math.abs(it.kva - (req.kva ?? 0)) / (req.kva ?? 1) <= 0.15 : true) && kvMatch(it.hv1, it.hv2, req.hvKv) && lvMatch(it.lv1, req.lvV));
+  const ranked: AbbItem[] = [...pool].sort((a, b) => {
+    if (req.kva && a.kva !== b.kva) return Math.abs(a.kva - req.kva) - Math.abs(b.kva - req.kva);
+    if (req.hvKv) {
+      const da = Math.abs(a.hv1 - req.hvKv * 1000);
+      const db = Math.abs(b.hv1 - req.hvKv * 1000);
+      if (da !== db) return da - db;
+    }
+    return a.nllW - b.nllW;
+  });
+  for (const it of ranked.slice(0, 4)) {
+    const flag = ABB_FLAGS.find((f) => f.page === it.page && f.kva === it.kva && f.hv1 === it.hv1);
+    const sectionLabel = it.section === "small" ? "Small Distribution Transformers" : "Medium Distribution Transformers";
+    const hvSuffix = it.hv2 ? ` / ${it.hv2}` : "";
+    const wheelSuffix = it.wheelMm ? `، قاعدة عجلات ${it.wheelMm}مم` : "";
+    out.push({
+      kind: "oil",
+      kva: it.kva,
+      hvLabel: `${it.hv1}${hvSuffix} V`,
+      lvLabel: `${it.lv1} V`,
+      vector: it.vector,
+      zk: it.zk,
+      nllW: it.nllW,
+      llW: it.llW,
+      noiseDb: it.noiseDb,
+      tank: it.tank === "hermetic" ? "▲ مختومة (هرميتيك)" : "● موسّع زيت",
+      weightKg: it.totalKg,
+      dims: `${it.lenMm}×${it.widMm}×${it.heiMm}مم${wheelSuffix}`,
+      page: it.page,
+      table: sectionLabel,
+      citation: `[ABB — Distribution Transformers Catalogue، ${sectionLabel}، ص.${it.page}]`,
+      citationEn: `[ABB — Distribution Transformers Catalogue, ${sectionLabel}, p.${it.page}]`,
+      flagged: flag?.msg,
+    });
+  }
+}
+
 export function selectAbbTransformer(req: AbbRequest): AbbCandidate[] {
   const out: AbbCandidate[] = [];
   if (req.kind === "dry" || req.kind === "resibloc" || req.kind === "any") {
-    const wanted = req.kind === "resibloc" ? "resibloc" : undefined;
-    const rows = ABB_LOSS_ITEMS.filter((r) => (wanted ? r.section === wanted : true))
-      .filter((r) => (req.kva ? r.kva === req.kva : true));
-    for (const r of rows.slice(0, 6)) {
-      out.push({
-        kind: r.section === "resibloc" ? "resibloc-loss" : "dry-loss",
-        kva: r.kva,
-        hvLabel: r.table.includes("12 kV") ? "≤12 kV" : r.table.includes("24 kV") ? "≤24 kV" : "≤36 kV",
-        lvLabel: "— (جافة)",
-        zk: r.zk,
-        nllW: r.nllW,
-        llW: r.ll120W,
-        noiseDb: r.soundDb,
-        page: r.page,
-        table: r.table,
-        citation: `[ABB — Distribution Transformers Catalogue، ${r.table}، ص.${r.page}]`,
-        citationEn: `[ABB — Distribution Transformers Catalogue, ${r.table}, p.${r.page}]`,
-      });
-    }
+    pushDryCandidates(out, req);
     if (req.kind !== "any") return out;
   }
   if (req.kind === "oil" || req.kind === "any" || req.kind === undefined) {
-    const exact = ABB_ITEMS.filter(
-      (it) => (req.kva ? it.kva === req.kva : true) && kvMatch(it.hv1, it.hv2, req.hvKv) && lvMatch(it.lv1, req.lvV)
-    );
-    const pool: AbbItem[] = exact.length ? exact : ABB_ITEMS.filter((it) => (req.kva ? Math.abs(it.kva - (req.kva ?? 0)) / (req.kva ?? 1) <= 0.15 : true) && kvMatch(it.hv1, it.hv2, req.hvKv) && lvMatch(it.lv1, req.lvV));
-    const ranked: AbbItem[] = [...pool].sort((a, b) => {
-      if (req.kva && a.kva !== b.kva) return Math.abs(a.kva - req.kva) - Math.abs(b.kva - req.kva);
-      if (req.hvKv) {
-        const da = Math.abs(a.hv1 - req.hvKv * 1000);
-        const db = Math.abs(b.hv1 - req.hvKv * 1000);
-        if (da !== db) return da - db;
-      }
-      return a.nllW - b.nllW;
-    });
-    for (const it of ranked.slice(0, 4)) {
-      const flag = ABB_FLAGS.find((f) => f.page === it.page && f.kva === it.kva && f.hv1 === it.hv1);
-      const sectionLabel = it.section === "small" ? "Small Distribution Transformers" : "Medium Distribution Transformers";
-      out.push({
-        kind: "oil",
-        kva: it.kva,
-        hvLabel: `${it.hv1}${it.hv2 ? ` / ${it.hv2}` : ""} V`,
-        lvLabel: `${it.lv1} V`,
-        vector: it.vector,
-        zk: it.zk,
-        nllW: it.nllW,
-        llW: it.llW,
-        noiseDb: it.noiseDb,
-        tank: it.tank === "hermetic" ? "▲ مختومة (هرميتيك)" : "● موسّع زيت",
-        weightKg: it.totalKg,
-        dims: `${it.lenMm}×${it.widMm}×${it.heiMm}مم${it.wheelMm ? `، قاعدة عجلات ${it.wheelMm}مم` : ""}`,
-        page: it.page,
-        table: sectionLabel,
-        citation: `[ABB — Distribution Transformers Catalogue، ${sectionLabel}، ص.${it.page}]`,
-        citationEn: `[ABB — Distribution Transformers Catalogue, ${sectionLabel}, p.${it.page}]`,
-        flagged: flag?.msg,
-      });
-    }
+    pushOilCandidates(out, req);
   }
   return out;
 }
@@ -1060,10 +1188,13 @@ export function formatAbbSheet(cands: AbbCandidate[], req: AbbRequest): string {
       c.dims ?? "",
       c.weightKg ? `${c.weightKg}كجم` : "",
     ].filter(Boolean);
-    lines.push(`- [${i + 1}] ${parts.join(" | ")} — ${c.citation}${c.flagged ? ` ⛔ ${c.flagged}` : ""}`);
+    const flagSuffix = c.flagged ? ` ⛔ ${c.flagged}` : "";
+    lines.push(`- [${i + 1}] ${parts.join(" | ")} — ${c.citation}${flagSuffix}`);
   });
-  lines.push("- ملاحظة الكتالوج: الجداول تعرض عينة صغيرة من التصاميم والقدرات المتوفرة — التصاميم الأخرى تُصنع عند الطلب.");
-  lines.push(`- سطور الاستشهاد: ${cands.slice(0, 2).map((c) => c.citation).join(" ")}`);
+  lines.push(
+    "- ملاحظة الكتالوج: الجداول تعرض عينة صغيرة من التصاميم والقدرات المتوفرة — التصاميم الأخرى تُصنع عند الطلب.",
+    `- سطور الاستشهاد: ${cands.slice(0, 2).map((c) => c.citation).join(" ")}`
+  );
   if (req.hvKv && req.lvV) lines.push(`- نسبة التحويل المطلوبة ${req.hvKv}kV/${req.lvV}V — تحقق من مطابقة جهود البند أعلاه قبل الاعتماد.`);
   return lines.join("\n");
 }
@@ -1086,41 +1217,51 @@ const MTZ_RATING: Record<string, number> = {
   "20": 2000, "25": 2500, "32": 3200, "40": 4000,
 };
 
+const MTZ_REF_RE = /^(?:MTZ1|MTZ2)(\d{2})_/;
+const NW_REF_RE = /^(?:NT|NW|ENW1|ENW2)(\d{2})/;
+
 /** Mechanical decode of the printed Product-ID rating (verified against the
  *  description column "630 A" in the price list itself). */
 function itemRating(it: SchneiderItem): number | null {
   if (it.ratingA !== null) return it.ratingA;
-  const m = it.ref.match(/^(?:MTZ1|MTZ2)(\d{2})_/);
+  const m = MTZ_REF_RE.exec(it.ref);
   if (m && MTZ_RATING[m[1]]) return MTZ_RATING[m[1]];
-  const m2 = it.ref.match(/^(?:NT|NW|ENW1|ENW2)(\d{2})/);
+  const m2 = NW_REF_RE.exec(it.ref);
   if (m2 && MTZ_RATING[m2[1]]) return MTZ_RATING[m2[1]];
   return null;
 }
 
+/** Product-ID prefix → catalogue family (ordered, first match wins). */
+const ITEM_FAMILY_RULES: Array<[RegExp | string, string]> = [
+  ["MTZ1", "Masterpact MTZ1 Active"],
+  ["MTZ2", "Masterpact MTZ2 Active"],
+  [/^(TAB|TEB|TAC|TAD|TAE|TAF|TEC|TED|TEE|TEF)/, "Masterpact MTZ1 (MyPact)"],
+  [/^(WK|WA|WE)/, "Masterpact MTZ2 (MyPact)"],
+  ["NT", "Masterpact NT"],
+  ["NW", "Masterpact NW"],
+  ["ENW1", "Easypact NW1"],
+  ["ENW2", "Easypact NW2"],
+  ["MVS", "Easypact MVS"],
+  ["G12", "GoPact 125"],
+  ["G20", "GoPact 200"],
+  ["G25", "GoPact 250"],
+  ["G40", "GoPact 400"],
+  ["G80", "GoPact 800"],
+  ["R9R", "Resi9"],
+  ["A9", "Acti9"],
+  ["LC1D", "TeSys LC1D Contactor"],
+  ["LR2K", "TeSys LR2K Relay"],
+  ["GV2", "TeSys GV2 Starter"],
+  ["ATV", "Altivar ATV Drive"],
+  ["XB7", "Harmony XB7"],
+  ["TM3", "Modicon TM3"],
+  [/^DM[13]/, "GoLogic Meter"],
+];
+
 function itemFamily(it: SchneiderItem): string {
-  if (/^MTZ1/.test(it.ref)) return "Masterpact MTZ1 Active";
-  if (/^MTZ2/.test(it.ref)) return "Masterpact MTZ2 Active";
-  if (/^(TAB|TEB|TAC|TAD|TAE|TAF|TEC|TED|TEE|TEF)/.test(it.ref)) return "Masterpact MTZ1 (MyPact)";
-  if (/^(WK|WA|WE)/.test(it.ref)) return "Masterpact MTZ2 (MyPact)";
-  if (/^NT/.test(it.ref)) return "Masterpact NT";
-  if (/^NW/.test(it.ref)) return "Masterpact NW";
-  if (/^ENW1/.test(it.ref)) return "Easypact NW1";
-  if (/^ENW2/.test(it.ref)) return "Easypact NW2";
-  if (/^MVS/.test(it.ref)) return "Easypact MVS";
-  if (/^G12/.test(it.ref)) return "GoPact 125";
-  if (/^G20/.test(it.ref)) return "GoPact 200";
-  if (/^G25/.test(it.ref)) return "GoPact 250";
-  if (/^G40/.test(it.ref)) return "GoPact 400";
-  if (/^G80/.test(it.ref)) return "GoPact 800";
-  if (/^R9R/.test(it.ref)) return "Resi9";
-  if (/^A9/.test(it.ref)) return "Acti9";
-  if (/^LC1D/.test(it.ref)) return "TeSys LC1D Contactor";
-  if (/^LR2K/.test(it.ref)) return "TeSys LR2K Relay";
-  if (/^GV2/.test(it.ref)) return "TeSys GV2 Starter";
-  if (/^ATV/.test(it.ref)) return "Altivar ATV Drive";
-  if (/^XB7/.test(it.ref)) return "Harmony XB7";
-  if (/^TM3/.test(it.ref)) return "Modicon TM3";
-  if (/^DM[13]/.test(it.ref)) return "GoLogic Meter";
+  for (const [pat, fam] of ITEM_FAMILY_RULES) {
+    if (typeof pat === "string" ? it.ref.startsWith(pat) : pat.test(it.ref)) return fam;
+  }
   return it.part;
 }
 
@@ -1136,15 +1277,19 @@ function itemKind(it: SchneiderItem): BreakerRequest["kind"] {
   return "any";
 }
 
+const BRK_AMPS_RE = new RegExp(String.raw`${NUM}\s*(?:امبير|أمبير|amp\b|amps?\b|a\b)`);
+const BRK_ICU_RE = new RegExp(String.raw`${NUM}\s*(?:ka|كيلو امبير|كيلو أمبير|سعه قطع|قدرة قطع)`);
+const BRK_PRICE_RE = new RegExp(String.raw`(?:سعر|أقصى سعر|budget|max price)\D{0,8}${NUM}`);
+
 export function parseBreakerRequest(rawText: string): BreakerRequest | null {
   const text = normalizeRefsText(rawText);
   if (text.length < 4) return null;
   const req: BreakerRequest = {};
-  const amp = text.match(new RegExp(`${NUM}\\s*(?:امبير|أمبير|amp\\b|amps?\\b|a\\b)`));
+  const amp = BRK_AMPS_RE.exec(text);
   if (amp) req.amps = Number(amp[1]);
   if (/3\s*p|ثلاثي|ثلاث اطوار|ثلاثه اطوار/.test(text)) req.poles = 3;
   else if (/4\s*p|رباعي|رباعي الاطوار|اربع اطوار/.test(text)) req.poles = 4;
-  const icu = text.match(new RegExp(`${NUM}\\s*(?:ka|كيلو امبير|كيلو أمبير|سعه قطع|قدرة قطع)`));
+  const icu = BRK_ICU_RE.exec(text);
   if (icu) req.icuKa = Number(icu[1]);
   if (/هوائي|هوائية|acb|air circuit|ماستر|masterpact|mtz|nw\b|nt\b|enw|mvs/.test(text)) req.kind = "acb";
   else if (/مقولب|mccb|moulded|gopact|go pact|g12|g20|g25|g40|g80/.test(text)) req.kind = "mccb";
@@ -1153,7 +1298,7 @@ export function parseBreakerRequest(rawText: string): BreakerRequest | null {
   else if (/rcd|rccb|rcbo|resi9|تفريغ ارضي|تسريب/.test(text)) req.kind = "rccb";
   else if (/mcb|acti9|ic60|قاطع مصغره|مصغرة|قاطع حراري/.test(text)) req.kind = "mcb";
   else if (/ملحقات|accessor|منظوره|rotary|shunt|undervoltage|mn\b|mx\b|xf\b|mch/.test(text)) req.kind = "accessory";
-  const price = text.match(new RegExp(`(?:سعر|أقصى سعر|budget|max price)\\D{0,8}${NUM}`));
+  const price = BRK_PRICE_RE.exec(text);
   if (price) req.maxPrice = Number(price[1]);
   const hasSignal = req.amps !== undefined || req.icuKa !== undefined || req.kind !== undefined
     || /شنايدر|schneider|قاطع|breaker|قائمة اسعار|price list|contactor|انفرتر/.test(text);
@@ -1216,8 +1361,11 @@ export function formatBreakerSheet(cands: BreakerCandidate[], req: BreakerReques
     ].filter(Boolean).join(" | ");
     lines.push(`- [${i + 1}] Product ID: ${c.ref} — ${c.family} — السعر ${c.price.toLocaleString("en-US")} EGP (غير شامل الضريبة) — ص.${c.page} — ${specs}`);
   });
-  lines.push(`- سطور الاستشهاد: ${cands.slice(0, 2).map((c) => `[Schneider Electric Egypt — Breakers & Switches Price List 2026، ${c.part}، ص.${c.page}، Product ID: ${c.ref}]`).join(" ")}`);
-  lines.push("- ملاحظة القائمة: جميع الأسعار بالجنيه المصري غير شاملة الضرائب — قائمة Version 1 - Feb 2026؛ وتكوينات أخرى عبر myPact (config.schneider-electric.com).");
+  const citeLines = cands.slice(0, 2).map((c) => `[Schneider Electric Egypt — Breakers & Switches Price List 2026، ${c.part}، ص.${c.page}، Product ID: ${c.ref}]`).join(" ");
+  lines.push(
+    `- سطور الاستشهاد: ${citeLines}`,
+    "- ملاحظة القائمة: جميع الأسعار بالجنيه المصري غير شاملة الضرائب — قائمة Version 1 - Feb 2026؛ وتكوينات أخرى عبر myPact (config.schneider-electric.com)."
+  );
   if (req.amps !== undefined) lines.push(`- الاختيار مبني على تيار ${req.amps}A ⇒ أصغر رتبة قياسية تغطيه من القائمة`);
   return lines.join("\n");
 }
@@ -1251,10 +1399,12 @@ function collectNumbers(): Array<{ doc: string; value: number; ctx: string }> {
   for (const r of SAUDI_DEMAND_FACTORS) out.push({ doc: "saudi", value: r.df, ctx: `Table 11: ${r.code} DF=${r.df}` });
   for (let n = 1; n <= 99; n++) out.push({ doc: "saudi", value: SAUDI_COINCIDENCE[n] ?? 0, ctx: `Table 12: CF(${n})` });
   for (const it of ABB_ITEMS) {
-    out.push({ doc: "abb", value: it.nllW, ctx: `ABB ${it.kva}kVA ${it.hv1}V NLL` });
-    out.push({ doc: "abb", value: it.llW, ctx: `ABB ${it.kva}kVA ${it.hv1}V LL` });
-    out.push({ doc: "abb", value: it.zk, ctx: `ABB ${it.kva}kVA Zk%` });
-    out.push({ doc: "abb", value: it.totalKg, ctx: `ABB ${it.kva}kVA weight` });
+    out.push(
+      { doc: "abb", value: it.nllW, ctx: `ABB ${it.kva}kVA ${it.hv1}V NLL` },
+      { doc: "abb", value: it.llW, ctx: `ABB ${it.kva}kVA ${it.hv1}V LL` },
+      { doc: "abb", value: it.zk, ctx: `ABB ${it.kva}kVA Zk%` },
+      { doc: "abb", value: it.totalKg, ctx: `ABB ${it.kva}kVA weight` }
+    );
   }
   for (const it of SCHNEIDER_ITEMS) out.push({ doc: "schneider", value: it.price, ctx: `${it.ref} price` });
   return out;
@@ -1265,7 +1415,7 @@ let NUMBERS_CACHE: Array<{ doc: string; value: number; ctx: string }> | null = n
 export function verifyRefsNumber(claimed: number, tolerancePct = 0.5): RefsVerifyResult {
   const base: RefsVerifyResult = { claimed, matched: null, context: null, deviationPct: null, verified: null, tolerancePct };
   if (!Number.isFinite(claimed)) return base;
-  if (!NUMBERS_CACHE) NUMBERS_CACHE = collectNumbers();
+  NUMBERS_CACHE ??= collectNumbers();
   let best: { value: number; ctx: string } | null = null;
   for (const n of NUMBERS_CACHE) {
     const dist = Math.abs(n.value - claimed);
@@ -1397,6 +1547,67 @@ const REFS_INSTANT_BUDGET = 1900;
 const REFS_CONTEXT_RULES_AR = "قواعد استخدام هذا السياق: المقاطع أدناه نصوص أصلية من المراجع المفهرسة (DPS-01 السعودي، كتالوج ABB، قائمة أسعار شنايدر، الكود المصري، كتالوج السويدي، كتاب جيلاني) — اعتمد عليها في الأرقام والقواعد، واستشهد بالصيغة الإلزامية — سطر الاستشهاد إلزامي في نهاية الرد حرفيًا. ما لا يظهر في المقاطع لا تُنسبه للمراجع.";
 const REFS_CONTEXT_RULES_EN = "Context usage rules: the excerpts below are original text from the indexed references (Saudi DPS-01, ABB catalogue, Schneider price list, Egyptian Code, Elsewedy catalogue, Gilany book) — rely on them for numbers and rules, and cite with the mandatory format — the citation line is MANDATORY and must be the LAST line of the reply, verbatim. Never attribute anything not present in these excerpts to the references.";
 
+/** SAUDI-CALC sheet + breaker cross-link; returns the added context size. */
+function appendSaudiSheet(parts: string[], saudiReq: SaudiLoadRequest, instant: boolean): number {
+  let size = 0;
+  const result = computeSaudiLoad(saudiReq);
+  const sheet = formatSaudiSheet(result);
+  parts.push(`\n\n${sheet}`);
+  size += sheet.length;
+  // cross-link to the breaker catalogue
+  const amps = saudiDemandAmps(result);
+  if (amps !== null && amps >= 16) {
+    const kind = amps >= 630 ? "acb" : "mccb";
+    const cands = selectBreaker({ amps: Math.ceil(amps), kind, poles: 3 }, instant ? 1 : 2);
+    if (cands.length) {
+      const sheet2 = formatBreakerSheet(cands, { amps: Math.ceil(amps), kind, poles: 3 });
+      parts.push(`\n\n🔌 البند المقترح من قائمة شنايدر للحمل المحسوب:\n${sheet2}`);
+      size += sheet2.length;
+    }
+  }
+  return size;
+}
+
+/** ABB-SELECT sheet; returns the added context size. */
+function appendAbbSheet(parts: string[], abbReq: AbbRequest): number {
+  const cands = selectAbbTransformer(abbReq);
+  const sheet = formatAbbSheet(cands, abbReq);
+  parts.push(`\n\n${sheet}`);
+  return sheet.length;
+}
+
+/** BRK-SELECT sheet; returns the added context size. */
+function appendBrkSheet(parts: string[], brkReq: BreakerRequest, instant: boolean): number {
+  const cands = selectBreaker(brkReq, instant ? 1 : 4);
+  const sheet = formatBreakerSheet(cands, brkReq);
+  parts.push(`\n\n${sheet}`);
+  return sheet.length;
+}
+
+/** BM25 page excerpts (routed docs only) + the mandatory citation lines;
+ *  returns the added context size (0 when no hit matched). */
+function appendPageExcerpts(parts: string[], query: string, docs: string[], lang: RefsLang, instant: boolean, budget: number, size: number): number {
+  const k = instant ? 1 : 3;
+  const hits = retrieveRefPages(query, docs, k);
+  if (!hits.length) return 0;
+  let added = 0;
+  const header = lang === "ar"
+    ? "\n\n📚 REFS-PAGES — مقاطع أصلية مسترجعة بالفهرس من المراجع المفهرسة (نص المراجع الفعلي):"
+    : "\n\n📚 REFS-PAGES — original excerpts retrieved by the index from the indexed references (actual reference text):";
+  parts.push(header);
+  added += header.length + REFS_CONTEXT_RULES_AR.length;
+  hits.forEach((hit, i) => {
+    const head = `\n[${i + 1}] ${lang === "ar" ? hit.citation : hit.citationEn}\n«${hit.excerpt}»`;
+    if (size + added + head.length > budget && parts.length > 2) return;
+    parts.push(head);
+    added += head.length;
+  });
+  parts.push(`\n📌 ${lang === "ar" ? REFS_CONTEXT_RULES_AR : REFS_CONTEXT_RULES_EN}`);
+  const citeLines = hits.slice(0, instant ? 1 : 2).map((h) => (lang === "ar" ? h.citation : h.citationEn));
+  parts.push(`\n📌 سطور الاستشهاد الإلزامية — انسخها في نهاية الرد: ${citeLines.join(" ")}`);
+  return added;
+}
+
 /** Builds the dynamic context block: SAUDI-CALC / ABB-SELECT / BRK-SELECT
  *  sheets (when the query carries selection data) + BM25 page excerpts from
  *  the ROUTED documents only. Returns "" when there is no references intent. */
@@ -1415,70 +1626,58 @@ export function buildRefsContextBlock(
   const route = routeRefsQuery(query, opts.cablesIntentActive ?? false);
   if (route.docs.length === 0) return "";
 
-  // 1) Saudi load engine
+  // 1) Saudi load engine + breaker cross-link
   const saudiReq = route.saudi ? parseSaudiLoadRequest(query) : null;
-  let saudiResult: SaudiLoadResult | null = null;
-  if (saudiReq) {
-    saudiResult = computeSaudiLoad(saudiReq);
-    const sheet = formatSaudiSheet(saudiResult);
-    parts.push(`\n\n${sheet}`);
-    size += sheet.length;
-    // cross-link to the breaker catalogue
-    const amps = saudiDemandAmps(saudiResult);
-    if (amps !== null && amps >= 16) {
-      const kind = amps >= 630 ? "acb" : "mccb";
-      const cands = selectBreaker({ amps: Math.ceil(amps), kind, poles: 3 }, instant ? 1 : 2);
-      if (cands.length) {
-        const sheet2 = formatBreakerSheet(cands, { amps: Math.ceil(amps), kind, poles: 3 });
-        parts.push(`\n\n🔌 البند المقترح من قائمة شنايدر للحمل المحسوب:\n${sheet2}`);
-        size += sheet2.length;
-      }
-    }
-  }
+  if (saudiReq) size += appendSaudiSheet(parts, saudiReq, instant);
 
   // 2) ABB selection engine
   const abbReq = route.abb ? parseAbbRequest(query) : null;
-  if (abbReq) {
-    const cands = selectAbbTransformer(abbReq);
-    const sheet = formatAbbSheet(cands, abbReq);
-    parts.push(`\n\n${sheet}`);
-    size += sheet.length;
-  }
+  if (abbReq) size += appendAbbSheet(parts, abbReq);
 
-  // 3) Schneider breaker engine
-  const brkReq = route.schneider ? parseBreakerRequest(query) : null;
-  if (brkReq && !saudiReq) {
-    const cands = selectBreaker(brkReq, instant ? 1 : 4);
-    const sheet = formatBreakerSheet(cands, brkReq);
-    parts.push(`\n\n${sheet}`);
-    size += sheet.length;
-  }
+  // 3) Schneider breaker engine (skipped when SAUDI-CALC already serves it)
+  const brkReq = route.schneider && !saudiReq ? parseBreakerRequest(query) : null;
+  if (brkReq) size += appendBrkSheet(parts, brkReq, instant);
 
   // 4) BM25 page excerpts (routed docs only)
-  const k = instant ? 1 : 3;
-  const hits = retrieveRefPages(query, route.docs, k);
-  if (hits.length) {
-    const header = lang === "ar"
-      ? "\n\n📚 REFS-PAGES — مقاطع أصلية مسترجعة بالفهرس من المراجع المفهرسة (نص المراجع الفعلي):"
-      : "\n\n📚 REFS-PAGES — original excerpts retrieved by the index from the indexed references (actual reference text):";
-    parts.push(header);
-    size += header.length + REFS_CONTEXT_RULES_AR.length;
-    hits.forEach((hit, i) => {
-      const head = `\n[${i + 1}] ${lang === "ar" ? hit.citation : hit.citationEn}\n«${hit.excerpt}»`;
-      if (size + head.length > budget && parts.length > 2) return;
-      parts.push(head);
-      size += head.length;
-    });
-    parts.push(`\n📌 ${lang === "ar" ? REFS_CONTEXT_RULES_AR : REFS_CONTEXT_RULES_EN}`);
-    const citeLines = hits.slice(0, instant ? 1 : 2).map((h) => (lang === "ar" ? h.citation : h.citationEn));
-    parts.push(`\n📌 سطور الاستشهاد الإلزامية — انسخها في نهاية الرد: ${citeLines.join(" ")}`);
-  } else if (parts.length === 0) {
-    return "";
-  }
+  const pageAdded = appendPageExcerpts(parts, query, route.docs, lang, instant, budget, size);
+  if (pageAdded === 0 && parts.length === 0) return "";
   return parts.join("");
 }
 
 // ─── Server-side citation enforcement (same contract as Saadat/Cables) ──────
+
+/** Parses the three engines and appends their citation lines. Returns whether
+ *  a SAUDI-CALC request was parsed (the breaker engine then stands down). */
+function collectSaudiCitations(query: string, out: string[]): boolean {
+  const saudiReq = parseSaudiLoadRequest(query);
+  if (!saudiReq) return false;
+  const result = computeSaudiLoad(saudiReq);
+  if (result.ok && result.citations.length) out.push(...result.citations.slice(0, 3));
+  return true;
+}
+
+function collectAbbCitations(query: string, lang: RefsLang, out: string[]): void {
+  const abbReq = parseAbbRequest(query);
+  if (!abbReq) return;
+  for (const c of selectAbbTransformer(abbReq).slice(0, 2)) {
+    out.push(lang === "ar" ? c.citation : c.citationEn);
+  }
+}
+
+function collectBrkCitations(query: string, lang: RefsLang, out: string[]): void {
+  const brkReq = parseBreakerRequest(query);
+  if (!brkReq) return;
+  for (const c of selectBreaker(brkReq, 2)) {
+    out.push(lang === "ar"
+      ? `[Schneider Electric Egypt — Breakers & Switches Price List 2026، ${c.part}، ص.${c.page}، Product ID: ${c.ref}]`
+      : `[Schneider Electric Egypt — Breakers & Switches Price List 2026, ${c.part}, p.${c.page}, Product ID: ${c.ref}]`);
+  }
+}
+
+function collectPageCitations(query: string, docs: string[], lang: RefsLang, instant: boolean, out: string[]): void {
+  const hits = retrieveRefPages(query, docs, instant ? 1 : 2);
+  for (const h of hits) out.push(lang === "ar" ? h.citation : h.citationEn);
+}
 
 export function resolveRefsCitations(
   query: string,
@@ -1490,36 +1689,22 @@ export function resolveRefsCitations(
   const route = routeRefsQuery(query, opts.cablesIntentActive ?? false);
   if (route.docs.length === 0) return [];
   const out: string[] = [];
-  const saudiReq = route.saudi ? parseSaudiLoadRequest(query) : null;
-  if (saudiReq) {
-    const result = computeSaudiLoad(saudiReq);
-    if (result.ok && result.citations.length) out.push(...result.citations.slice(0, 3));
-  }
-  const abbReq = route.abb ? parseAbbRequest(query) : null;
-  if (abbReq) {
-    const cands = selectAbbTransformer(abbReq);
-    for (const c of cands.slice(0, 2)) out.push(lang === "ar" ? c.citation : c.citationEn);
-  }
-  const brkReq = route.schneider && !saudiReq ? parseBreakerRequest(query) : null;
-  if (brkReq) {
-    const cands = selectBreaker(brkReq, 2);
-    for (const c of cands) {
-      out.push(lang === "ar"
-        ? `[Schneider Electric Egypt — Breakers & Switches Price List 2026، ${c.part}، ص.${c.page}، Product ID: ${c.ref}]`
-        : `[Schneider Electric Egypt — Breakers & Switches Price List 2026, ${c.part}, p.${c.page}, Product ID: ${c.ref}]`);
-    }
-  }
-  if (!out.length) {
-    const hits = retrieveRefPages(query, route.docs, mode === "instant" ? 1 : 2);
-    for (const h of hits) out.push(lang === "ar" ? h.citation : h.citationEn);
-  }
+  const saudiParsed = route.saudi ? collectSaudiCitations(query, out) : false;
+  if (route.abb) collectAbbCitations(query, lang, out);
+  if (route.schneider && !saudiParsed) collectBrkCitations(query, lang, out);
+  if (!out.length) collectPageCitations(query, route.docs, lang, mode === "instant", out);
   return [...new Set(out)].slice(0, 3);
 }
+
+/** Emoji/whitespace preamble of a refusal reply (stripped before matching). */
+const REFUSAL_PREFIX_RE = /^(?:❌|⚠️|🚫|🔔|📌|\s)+/;
+const REFUSAL_PHRASE_RE = /^(?:لا\s+(?:أستطيع|يمكنني)|أعتذر|عذراً?|نأسف|I(?:'m)?\s+sorry|I\s+cannot|Sorry)/i;
 
 function isRefsRefusalReply(reply: string): boolean {
   const t = reply.trim();
   if (t.length < 60) return true;
-  return /^(?:❌|⚠️|🚫|🔔|📌|\s)*(?:لا\s+(?:أستطيع|يمكنني)|أعتذر|عذراً?|نأسف|I(?:'m)?\s+sorry|I\s+cannot|Sorry)/i.test(t.slice(0, 120));
+  const head = t.slice(0, 120).replace(REFUSAL_PREFIX_RE, "");
+  return REFUSAL_PHRASE_RE.test(head);
 }
 
 export function enforceRefsCitations(

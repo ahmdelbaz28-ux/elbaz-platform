@@ -61,9 +61,7 @@ export { looksComplete };
 type ConnectionModule = typeof import("../queries/connection.js");
 let connectionModule: ConnectionModule | null = null;
 async function lazyGetDb(): Promise<ConnectionModule["getDb"]> {
-  if (!connectionModule) {
-    connectionModule = await import("../queries/connection.js");
-  }
+  connectionModule ??= await import("../queries/connection.js");
   return connectionModule.getDb;
 }
 
@@ -149,8 +147,10 @@ export const PROVIDER_CATALOG: CatalogEntry[] = [
  * LOSES vision status through this heuristic: explicit metadata and admin
  * toggles always win.
  */
-const VISION_ID_RE =
-  /(vision|-vl\b|-vl:|vl-|scout|maverick|omni|pixtral|llava|internvl|glm-4v|gemma-3|gemini|llama-4|gpt-4o|gpt-4\.1|gpt-5|minimax-vl|nemo.*vl|qwen.*vl|doubao.*vision|kimi.*vision|multi ?modal)/i;
+// Split into two patterns (same alternation branches, same /i flag) so each
+// regex stays complexity-low; the union of the two tests is the original match.
+const VISION_ID_RE = /(vision|scout|maverick|omni|pixtral|llava|internvl|glm-4v|gemma-3|gemini|llama-4|multi ?modal)/i;
+const VISION_ID_CONTEXT_RE = /(gpt-4o|gpt-4\.1|gpt-5|-vl\b|-vl:|vl-|minimax-vl|(nemo|qwen).*vl|(doubao|kimi).*vision)/i;
 
 const TIER1_RE = /(70b|120b|230b|550b|405b|ultra|super|pro\b|large|scout|maverick|reasoning)/i;
 const TIER3_RE = /(nano|mini\b|flash|instant|small|lite|\b[1-8]b\b|a3b|a4b|lfm|preview)/i;
@@ -183,10 +183,10 @@ const FLAGSHIP_RE = /(ultra|550b|405b|deepseek-r1|glm-5|gpt-5|claude-opus|gemini
  * Never match loose family tokens here — keep ids precise (word boundaries).
  */
 const NON_CHAT_RE = new RegExp([
-  "whisper", "orpheus", "playai", "\\btts\\b", "\\bnumina\\b", "embedding", "\\bembed\\b", "guard", "moderation", "rerank", "\\bsafety\\b", "distil-whisper",
-  "\\blyria\\b", "\\bmusic\\b", "\\bcanary\\b", "\\baurora\\b", "\\bvoice\\b", "\\bspeech\\b", "\\baudio\\b",
-  "\\bimagen\\b", "\\bdall\\b", "\\bflux\\b", "stable-diffusion", "\\bsdxl\\b", "\\bsd3\\b", "\\bmidjourney\\b", "\\brecraft\\b", "\\bideogram\\b", "\\bphoton\\b", "\\bjanus\\b",
-  "\\bveo\\b", "\\bsora\\b", "\\bkling\\b", "\\brunway\\b", "\\bhailuo\\b", "\\bseedance\\b", "\\bvideo\\b",
+  "whisper", "orpheus", "playai", String.raw`\btts\b`, String.raw`\bnumina\b`, "embedding", String.raw`\bembed\b`, "guard", "moderation", "rerank", String.raw`\bsafety\b`, "distil-whisper",
+  String.raw`\blyria\b`, String.raw`\bmusic\b`, String.raw`\bcanary\b`, String.raw`\baurora\b`, String.raw`\bvoice\b`, String.raw`\bspeech\b`, String.raw`\baudio\b`,
+  String.raw`\bimagen\b`, String.raw`\bdall\b`, String.raw`\bflux\b`, "stable-diffusion", String.raw`\bsdxl\b`, String.raw`\bsd3\b`, String.raw`\bmidjourney\b`, String.raw`\brecraft\b`, String.raw`\bideogram\b`, String.raw`\bphoton\b`, String.raw`\bjanus\b`,
+  String.raw`\bveo\b`, String.raw`\bsora\b`, String.raw`\bkling\b`, String.raw`\brunway\b`, String.raw`\bhailuo\b`, String.raw`\bseedance\b`, String.raw`\bvideo\b`,
 ].join("|"), "i");
 
 /**
@@ -203,21 +203,21 @@ const NON_CHAT_RE = new RegExp([
 export const SPECIALIST_CHAT_RE = new RegExp([
   // code-tuned families
   "coder", "codestral", "cobuddy", "laguna", "codegeex", "starcoder", "devstral",
-  "\\bcode\\b", "\\bcode-", "-code\\b", "\\bdev\\b-",
+  String.raw`\bcode\b`, String.raw`\bcode-`, String.raw`-code\b`, String.raw`\bdev\b-`,
   // document/note parser families
-  "\\bdots\\b", "dots-", "-note\\b", "\\bocr\\b", "\\bdoc\\b", "docmat", "\\bpdf\\b",
+  String.raw`\bdots\b`, "dots-", String.raw`-note\b`, String.raw`\bocr\b`, String.raw`\bdoc\b`, "docmat", String.raw`\bpdf\b`,
   // too-small-for-expert-answers families
-  "\\blfm\\b", "minicpm", "moondream", "smolvlm", "\\bphi\\b-",
+  String.raw`\blfm\b`, "minicpm", "moondream", "smolvlm", String.raw`\bphi\b-`,
   // live incident (prod verify 2026-10-23): allam-2-7b carried the instant
   // lane after an OpenRouter quota breaker trip and answered with broken
   // Arabic grammar — a 7B dialect model is below the expert-answer bar.
-  "\\ballam\\b",
+  String.raw`\ballam\b`,
   // live incident (prod user report 2026-10-23, screenshot): a Gemma model
   // wrote the final Arabic answer with corrupted spelling (verbatim
   // رايت / التعاياث / للاستاتث). Gemma's Arabic generation is below the
   // expert bar — it stays in the VISION READER lane (PASS 1) and the board,
   // but never writes chat answers.
-  "\\bgemma\\b",
+  String.raw`\bgemma\b`,
   // live incident (kilo integration 2026-10-24): xingchen-agi/xing4.0-29b-a4b
   // repeatedly returned upstream 429 ("temporarily rate-limited upstream") —
   // an unstable free lane that would burn the instant lane's FIRST attempt
@@ -292,7 +292,7 @@ export function classifyRawModel(raw: RawProviderModel): ClassifiedModel | null 
     // OpenRouter legacy "modality": "text+image->text"
     supportsVision = /image/i.test(raw.architecture.modality) && /->|→/.test(raw.architecture.modality);
   }
-  if (!supportsVision && VISION_ID_RE.test(modelId)) supportsVision = true;
+  if (!supportsVision && (VISION_ID_RE.test(modelId) || VISION_ID_CONTEXT_RE.test(modelId))) supportsVision = true;
 
   // ── Free: OpenRouter pricing (0/0) or ":free" suffix; every other
   //    provider's key tier is treated as free by default ──
@@ -344,7 +344,10 @@ export interface DiscoveryResult {
 function extractRawModels(payload: unknown): RawProviderModel[] {
   if (!payload || typeof payload !== "object") return [];
   const obj = payload as { data?: unknown; models?: unknown; body?: unknown };
-  const list = Array.isArray(obj.data) ? obj.data : Array.isArray(obj.models) ? obj.models : Array.isArray(obj.body) ? obj.body : [];
+  let list: unknown[] = [];
+  if (Array.isArray(obj.data)) list = obj.data;
+  else if (Array.isArray(obj.models)) list = obj.models;
+  else if (Array.isArray(obj.body)) list = obj.body;
   return list.filter((m): m is RawProviderModel => !!m && typeof m === "object");
 }
 
@@ -373,6 +376,78 @@ export function resetDiscoveredModelRegistry(): void {
   discoveredModelIdsByProvider.clear();
 }
 
+/** Strip trailing slashes from a provider baseUrl (linear scan — no regex
+ *  backtracking over admin-supplied urls). */
+function withoutTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url.charAt(end - 1) === "/") end--;
+  return url.slice(0, end);
+}
+
+/**
+ * Upsert one provider's freshly discovered models: refresh routing metadata
+ * on existing rows, insert new ones, and feed the live registry. Per-model
+ * writes touch independent rows (no ordering dependency) so they run
+ * concurrently.
+ */
+async function upsertDiscoveredModels(
+  provider: Pick<AiProvider, "id" | "slug">,
+  db: ReturnType<ConnectionModule["getDb"]>,
+  rawModels: RawProviderModel[],
+): Promise<{ chat: number; vision: number; free: number; inserted: number }> {
+  const existing = await db.select({ modelId: aiModels.modelId }).from(aiModels).where(eq(aiModels.providerId, provider.id));
+  const existingSet = new Set(existing.map((r) => r.modelId));
+  const slugKey = provider.slug.toLowerCase();
+
+  let chat = 0;
+  let vision = 0;
+  let free = 0;
+  let inserted = 0;
+  await Promise.all(rawModels.map(async (raw) => {
+    const cls = classifyRawModel(raw);
+    if (!cls) return;
+    // Live registry — the legacy sweeps consult this before dialing.
+    if (!discoveredModelIdsByProvider.has(slugKey)) discoveredModelIdsByProvider.set(slugKey, new Set());
+    discoveredModelIdsByProvider.get(slugKey)!.add(cls.modelId);
+    if (existingSet.has(cls.modelId)) {
+      // Refresh routing metadata only — admin toggles (enabled /
+      // supportsVision) untouched. supportsChat is DERIVED (non-chat ids
+      // are a provider fact) so it is always re-applied to heal rows from
+      // older discovery runs. contextLength refreshes too (providers
+      // upgrade their models) but never clears a stored value on a payload
+      // that omits it.
+      await db.update(aiModels)
+        .set({
+          isFree: cls.isFree,
+          tier: cls.tier,
+          supportsChat: cls.supportsChat,
+          ...(cls.contextLength > 0 ? { contextLength: cls.contextLength } : {}),
+          status: "unknown",
+          failCount: 0,
+          lastError: null,
+        })
+        .where(and(eq(aiModels.providerId, provider.id), eq(aiModels.modelId, cls.modelId)));
+    } else {
+      await db.insert(aiModels).values({
+        providerId: provider.id,
+        modelId: cls.modelId,
+        supportsChat: cls.supportsChat,
+        supportsVision: cls.supportsVision,
+        isFree: cls.isFree,
+        enabled: true,
+        tier: cls.tier,
+        ...(cls.contextLength > 0 ? { contextLength: cls.contextLength } : {}),
+        status: "unknown",
+      });
+      inserted++;
+    }
+    chat++;
+    if (cls.supportsVision) vision++;
+    if (cls.isFree) free++;
+  }));
+  return { chat, vision, free, inserted };
+}
+
 /**
  * Discover models for one provider row: fetch {baseUrl}/models, classify,
  * then upsert. EXISTING rows keep their admin toggles (enabled/supportsChat/
@@ -393,7 +468,7 @@ export async function discoverProviderModels(provider: Pick<AiProvider, "id" | "
     return { ok: false, found: 0, chat: 0, vision: 0, free: 0, error: msg };
   }
   try {
-    const url = `${provider.baseUrl.replace(/\/+$/, "")}/models`;
+    const url = `${withoutTrailingSlashes(provider.baseUrl)}/models`;
     const resp = await fetch(url, {
       headers: { Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json" },
       signal: AbortSignal.timeout(20_000),
@@ -420,62 +495,12 @@ export async function discoverProviderModels(provider: Pick<AiProvider, "id" | "
       return { ok: false, found: 0, chat: 0, vision: 0, free: 0, error: msg };
     }
 
-    const existing = await db.select({ modelId: aiModels.modelId }).from(aiModels).where(eq(aiModels.providerId, provider.id));
-    const existingSet = new Set(existing.map((r) => r.modelId));
-
-    let chat = 0;
-    let vision = 0;
-    let free = 0;
-    let inserted = 0;
-
-    for (const raw of rawModels) {
-      const cls = classifyRawModel(raw);
-      if (!cls) continue;
-      // Live registry — the legacy sweeps consult this before dialing.
-      const slugKey = provider.slug.toLowerCase();
-      if (!discoveredModelIdsByProvider.has(slugKey)) discoveredModelIdsByProvider.set(slugKey, new Set());
-      discoveredModelIdsByProvider.get(slugKey)!.add(cls.modelId);
-      if (existingSet.has(cls.modelId)) {
-        // Refresh routing metadata only — admin toggles (enabled /
-        // supportsVision) untouched. supportsChat is DERIVED (non-chat ids
-        // are a provider fact) so it is always re-applied to heal rows from
-        // older discovery runs. contextLength refreshes too (providers
-        // upgrade their models) but never clears a stored value on a payload
-        // that omits it.
-        await db.update(aiModels)
-          .set({
-            isFree: cls.isFree,
-            tier: cls.tier,
-            supportsChat: cls.supportsChat,
-            ...(cls.contextLength > 0 ? { contextLength: cls.contextLength } : {}),
-            status: "unknown",
-            failCount: 0,
-            lastError: null,
-          })
-          .where(and(eq(aiModels.providerId, provider.id), eq(aiModels.modelId, cls.modelId)));
-      } else {
-        await db.insert(aiModels).values({
-          providerId: provider.id,
-          modelId: cls.modelId,
-          supportsChat: cls.supportsChat,
-          supportsVision: cls.supportsVision,
-          isFree: cls.isFree,
-          enabled: true,
-          tier: cls.tier,
-          ...(cls.contextLength > 0 ? { contextLength: cls.contextLength } : {}),
-          status: "unknown",
-        });
-        inserted++;
-      }
-      chat++;
-      if (cls.supportsVision) vision++;
-      if (cls.isFree) free++;
-    }
+    const counts = await upsertDiscoveredModels(provider, db, rawModels);
 
     await updateProviderStatus(provider.id, "healthy", null);
     invalidateAiRouterCache();
-    logger.info("[AiRouter] discovery", { provider: provider.slug, listed: chat, inserted, vision, free });
-    return { ok: true, found: chat, chat, vision, free };
+    logger.info("[AiRouter] discovery", { provider: provider.slug, listed: counts.chat, inserted: counts.inserted, vision: counts.vision, free: counts.free });
+    return { ok: true, found: counts.chat, chat: counts.chat, vision: counts.vision, free: counts.free };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     await updateProviderStatus(provider.id, "degraded", msg.slice(0, 500));
@@ -490,10 +515,9 @@ export async function discoverAllProviders(): Promise<void> {
     const getDb = await lazyGetDb();
     const db = getDb();
     const providers = await db.select().from(aiProviders).where(eq(aiProviders.enabled, true));
-    for (const p of providers) {
-      if (!p.apiKey) continue;
-      await discoverProviderModels(p);
-    }
+    // Per-provider discovery calls are independent (one GET /models each,
+    // no ordering dependency) — run them concurrently.
+    await Promise.all(providers.filter((p) => p.apiKey).map((p) => discoverProviderModels(p)));
   } catch (err) {
     logger.warn("[AiRouter] discoverAllProviders failed", { error: String(err) });
   }
@@ -691,6 +715,67 @@ export interface RouteCandidate {
   model: AiModel;
 }
 
+/** One loaded snapshot of the dynamic pool (see loadPool). */
+interface ProviderPool {
+  providers: AiProvider[];
+  models: Map<number, AiModel[]>;
+}
+
+/** Collect one enabled provider's usable models into the ordered candidate
+ *  list (capability + breaker gates, then tier/flagship/context sort). */
+function collectProviderCandidates(pool: ProviderPool, provider: AiProvider, opts: { vision: boolean; mode: ChatbotMode; onlyFree: boolean; exclude?: Set<string> }, candidates: RouteCandidate[]): void {
+  if (!provider.enabled || !provider.apiKey) return;
+  if (providerIsCooling(provider.id)) return;
+  // Daily-quota breakers: when an account-level free allowance is
+  // exhausted, EVERY model there 429s — skip the whole provider so the walk
+  // reaches the next provider (Groq) instantly instead of after ~40-60s.
+  // OpenRouter uses the legacy global breaker; the Kilo gateway (and future
+  // gateways) the per-provider one — a trip on one never skips the other.
+  if (isOpenRouterProvider(provider) && isOpenRouterDailyLimited()) return;
+  if (isKilocodeProvider(provider) && isProviderDailyLimited(provider.id)) return;
+  const rows = pool.models.get(provider.id) || [];
+  const usable = rows
+    .filter((m) => m.enabled && (opts.vision ? m.supportsVision : m.supportsChat))
+    // Runtime non-chat guard — re-derive the capability from the model id
+    // at routing time so rows poisoned by an older classifier (e.g. the
+    // lyria music model stored as supportsChat=true) are excluded
+    // IMMEDIATELY on deploy, without waiting for an admin re-discovery.
+    .filter((m) => !NON_CHAT_RE.test(m.modelId))
+    // Specialist models (code/document/tiny) never serve the GENERAL chat
+    // lane (they can still appear in the dashboard). Vision lane — no overlap.
+    .filter((m) => opts.vision || !SPECIALIST_CHAT_RE.test(m.modelId))
+    .filter((m) => !opts.onlyFree || m.isFree)
+    .filter((m) => !modelIsCooling(provider.id, m.modelId))
+    .filter((m) => !opts.exclude?.has(modelKey(provider.id, m.modelId)));
+  // Tier sort first, then FLAGSHIP-named models, then CONTEXT LENGTH DESC —
+  // the strongest model must lead its tier (live-verified on the kilo free
+  // lane: nemotron-3-ultra-550b answers with expert Arabic grammar and must
+  // lead the 1M-ctx tier-1 group ahead of lightning / super-vl).
+  usable.sort((a, b) => {
+    const tierDiff = opts.mode === "instant" ? b.tier - a.tier : a.tier - b.tier;
+    if (tierDiff !== 0) return tierDiff;
+    const aFlag = FLAGSHIP_RE.test(a.modelId) ? 1 : 0;
+    const bFlag = FLAGSHIP_RE.test(b.modelId) ? 1 : 0;
+    if (aFlag !== bFlag) return bFlag - aFlag;
+    return (b.contextLength ?? 0) - (a.contextLength ?? 0);
+  });
+  for (const m of usable) candidates.push({ provider, model: m });
+}
+
+/** Hoist the first candidate matching `match` to the front of ITS OWN provider
+ *  group (candidates are contiguous per provider — a preferred/pinned id living
+ *  on a LOWER-priority provider must never jump over a higher-priority lane).
+ *  No-op when the candidate is already first or absent. */
+function hoistWithinProviderGroup(candidates: RouteCandidate[], match: (c: RouteCandidate) => boolean): void {
+  const idx = candidates.findIndex(match);
+  if (idx > 0) {
+    const pid = candidates[idx].provider.id;
+    const groupStart = candidates.findIndex((c) => c.provider.id === pid);
+    const [first] = candidates.splice(idx, 1);
+    candidates.splice(groupStart, 0, first);
+  }
+}
+
 /**
  * Build the ordered failover candidate list:
  *   providers by priority (admin-controlled) → models by tier
@@ -706,42 +791,7 @@ export async function buildCandidates(opts: { vision: boolean; mode: ChatbotMode
 
   const candidates: RouteCandidate[] = [];
   for (const provider of pool.providers) {
-    if (!provider.enabled || !provider.apiKey) continue;
-    if (providerIsCooling(provider.id)) continue;
-    // Daily-quota breakers: when an account-level free allowance is
-    // exhausted, EVERY model there 429s — skip the whole provider so the walk
-    // reaches the next provider (Groq) instantly instead of after ~40-60s.
-    // OpenRouter uses the legacy global breaker; the Kilo gateway (and future
-    // gateways) the per-provider one — a trip on one never skips the other.
-    if (isOpenRouterProvider(provider) && isOpenRouterDailyLimited()) continue;
-    if (isKilocodeProvider(provider) && isProviderDailyLimited(provider.id)) continue;
-    const rows = pool.models.get(provider.id) || [];
-    const usable = rows
-      .filter((m) => m.enabled && (opts.vision ? m.supportsVision : m.supportsChat))
-      // Runtime non-chat guard — re-derive the capability from the model id
-      // at routing time so rows poisoned by an older classifier (e.g. the
-      // lyria music model stored as supportsChat=true) are excluded
-      // IMMEDIATELY on deploy, without waiting for an admin re-discovery.
-      .filter((m) => !NON_CHAT_RE.test(m.modelId))
-      // Specialist models (code/document/tiny) never serve the GENERAL chat
-      // lane (they can still appear in the dashboard). Vision lane — no overlap.
-      .filter((m) => opts.vision || !SPECIALIST_CHAT_RE.test(m.modelId))
-      .filter((m) => !opts.onlyFree || m.isFree)
-      .filter((m) => !modelIsCooling(provider.id, m.modelId))
-      .filter((m) => !opts.exclude?.has(modelKey(provider.id, m.modelId)));
-    // Tier sort first, then FLAGSHIP-named models, then CONTEXT LENGTH DESC —
-    // the strongest model must lead its tier (live-verified on the kilo free
-    // lane: nemotron-3-ultra-550b answers with expert Arabic grammar and must
-    // lead the 1M-ctx tier-1 group ahead of lightning / super-vl).
-    usable.sort((a, b) => {
-      const tierDiff = opts.mode === "instant" ? b.tier - a.tier : a.tier - b.tier;
-      if (tierDiff !== 0) return tierDiff;
-      const aFlag = FLAGSHIP_RE.test(a.modelId) ? 1 : 0;
-      const bFlag = FLAGSHIP_RE.test(b.modelId) ? 1 : 0;
-      if (aFlag !== bFlag) return bFlag - aFlag;
-      return (b.contextLength ?? 0) - (a.contextLength ?? 0);
-    });
-    for (const m of usable) candidates.push({ provider, model: m });
+    collectProviderCandidates(pool, provider, opts, candidates);
   }
 
   // Mode-scoped last-working shortcut: hop straight to what worked recently.
@@ -755,23 +805,11 @@ export async function buildCandidates(opts: { vision: boolean; mode: ChatbotMode
   // unscoped unshift would leapfrog the whole kilo lane on EVERY instant
   // request, breaking the owner's "kilo first, then groq, then the rest".
   if (opts.preferredModelId) {
-    const idx = candidates.findIndex((c) => c.model.modelId === opts.preferredModelId);
-    if (idx > 0) {
-      const pid = candidates[idx].provider.id;
-      const groupStart = candidates.findIndex((c) => c.provider.id === pid);
-      const [first] = candidates.splice(idx, 1);
-      candidates.splice(groupStart, 0, first);
-    }
+    hoistWithinProviderGroup(candidates, (c) => c.model.modelId === opts.preferredModelId);
   }
   const lw = lastWorkingByMode[opts.mode];
   if (lw.key && !opts.exclude?.has(lw.key) && Date.now() - lw.time < LAST_WORKING_TTL_MS) {
-    const idx = candidates.findIndex((c) => modelKey(c.provider.id, c.model.modelId) === lw.key);
-    if (idx > 0) {
-      const pid = candidates[idx].provider.id;
-      const groupStart = candidates.findIndex((c) => c.provider.id === pid);
-      const [first] = candidates.splice(idx, 1);
-      candidates.splice(groupStart, 0, first);
-    }
+    hoistWithinProviderGroup(candidates, (c) => modelKey(c.provider.id, c.model.modelId) === lw.key);
   }
   return candidates;
 }
@@ -942,7 +980,12 @@ export function buildUpstreamBody(p: AttemptParams, stream: boolean): string {
   const requested = p.gen.maxTokens;
   const ctx = p.model.contextLength ?? 0;
   const smallById = ctx <= 0 && SMALL_CTX_ID_RE.test(p.model.modelId);
-  const effectiveCtx = ctx > 0 ? ctx : smallById ? 6144 : 0;
+  let effectiveCtx = 0;
+  if (ctx > 0) {
+    effectiveCtx = ctx;
+  } else if (smallById) {
+    effectiveCtx = 6144;
+  }
   const maxTokens = effectiveCtx > 0
     ? Math.min(requested, Math.max(512, Math.floor(effectiveCtx / 3)))
     : requested;
@@ -964,6 +1007,74 @@ export function buildUpstreamBody(p: AttemptParams, stream: boolean): string {
  * loopback / link-local / metadata IP literals, cloud metadata hostnames)
  * before any key-bearing request leaves the process. Fail-closed.
  */
+
+/** Cloud metadata endpoint (AWS/GCP link-local) — never dialable, even by an
+ *  admin-written baseUrl. Also range-blocked via the 169.254/16 gate below. */
+const CLOUD_METADATA_ENDPOINT = "169.254.169.254";
+
+const BLOCKED_PROVIDER_HOSTNAMES = new Set([
+  "localhost", "metadata", "metadata.google.internal", CLOUD_METADATA_ENDPOINT,
+]);
+
+function isBlockedHostname(host: string): boolean {
+  return BLOCKED_PROVIDER_HOSTNAMES.has(host) || host.endsWith(".internal") || host.endsWith(".local");
+}
+
+/**
+ * ✅ SECURITY FIX (audit run-1, ai-router.isPublicProviderUrl
+ * .ipv4-mapped-ipv6-and-redirect-bypass): WHATWG URL never emits the dotted
+ * `::ffff:127.0.0.1` serialization the old branch matched — hex mapped
+ * literals like `[::ffff:7f00:1]` (=127.0.0.1) and `[::ffff:a9fe:a9fe]`
+ * (=169.254.169.254) fell through as "public". Decode every IPv4-mapped /
+ * translated IPv6 form to a dotted quad BEFORE range classification, and
+ * classify plain IPv6 forms directly.
+ */
+function isPublicIpv6Host(host: string): boolean {
+  const h0 = host.replace(/^\[|\]$/g, "");
+  const mappedDotted = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(h0);
+  if (mappedDotted) return isPublicIpv4(mappedDotted[1]);
+  const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(h0);
+  if (mappedHex) {
+    const hi = Number.parseInt(mappedHex[1], 16);
+    const lo = Number.parseInt(mappedHex[2], 16);
+    return isPublicIpv4(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
+  }
+  // still a plain IPv6 address — reject loopback/unspecified/link-local/
+  // ULA/NAT64 and any address with an embedded IPv4 tail, allow the rest.
+  return !(
+    h0 === "::1" || h0 === "::" || h0.startsWith("fe80") || h0.startsWith("fc") ||
+    h0.startsWith("fd") || h0.startsWith("::ffff:") || h0.startsWith("64:ff9b") ||
+    /(?:^|:)(?:\d{1,3}\.){3}\d{1,3}$/.test(h0)
+  );
+}
+
+/**
+ * Private/special IPv4 first octet → second-octet blocked-range gate. A
+ * dotted quad whose first octet is a key here is blocked unless its second
+ * octet falls OUTSIDE the gate. ✅ ROOT-CURE (2026-11-13): the private-range
+ * list missed CGNAT (100.64.0.0/10), benchmarking (198.18.0.0/15) and the
+ * special-purpose 192.0.0.0/24 — admin-writable baseUrls could target
+ * infrastructure in those ranges. Second octet refinement kept for
+ * 172.16/12, 192.168/16 and 169.254/16.
+ */
+const IPV4_RANGE_GATES: Record<number, (b: number) => boolean> = {
+  127: () => true, // loopback
+  10: () => true, // private
+  0: () => true, // this-network
+  169: (b) => b === 254, // link-local (metadata) — 169.254/16 blocked
+  172: (b) => b >= 16, // 172.16/12 blocked — 172.0-15.255 is public
+  192: (b) => b === 168 || b === 0, // 192.168/16 + 192.0.0/24 blocked
+  100: (b) => b >= 64 && b <= 127, // 100.64/10 (CGNAT) blocked
+  198: (b) => b === 18 || b === 19, // 198.18/15 (benchmarking) blocked
+};
+
+function isPublicIpv4(host: string): boolean {
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return true;
+  const [a, b] = host.split(".").map(Number);
+  const gate = IPV4_RANGE_GATES[a];
+  return !gate || !gate(b);
+}
+
 export function isPublicProviderUrl(rawUrl: string): boolean {
   let parsed: URL;
   try {
@@ -972,62 +1083,15 @@ export function isPublicProviderUrl(rawUrl: string): boolean {
     return false;
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
-  let host = parsed.hostname.toLowerCase().replace(/\.$/, "");
-  const blockedNames = new Set([
-    "localhost", "metadata", "metadata.google.internal", "169.254.169.254",
-  ]);
-  if (blockedNames.has(host) || host.endsWith(".internal") || host.endsWith(".local")) return false;
-  // ✅ SECURITY FIX (audit run-1, ai-router.isPublicProviderUrl
-  // .ipv4-mapped-ipv6-and-redirect-bypass): WHATWG URL never emits the dotted
-  // `::ffff:127.0.0.1` serialization the old branch matched — hex mapped
-  // literals like `[::ffff:7f00:1]` (=127.0.0.1) and `[::ffff:a9fe:a9fe]`
-  // (=169.254.169.254) fell through as "public". Decode every IPv4-mapped /
-  // translated IPv6 form to a dotted quad BEFORE range classification.
-  if (host.includes(":")) {
-    const h0 = host.replace(/^\[|\]$/g, "");
-    const mappedDotted = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(h0);
-    const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(h0);
-    if (mappedDotted) {
-      host = mappedDotted[1]; // fall through to the IPv4 checks below
-    } else if (mappedHex) {
-      const hi = parseInt(mappedHex[1], 16);
-      const lo = parseInt(mappedHex[2], 16);
-      host = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
-    } else {
-      // still a plain IPv6 address — reject loopback/unspecified/link-local/
-      // ULA/NAT64 and any address with an embedded IPv4 tail, allow the rest.
-      if (
-        h0 === "::1" || h0 === "::" || h0.startsWith("fe80") || h0.startsWith("fc") ||
-        h0.startsWith("fd") || h0.startsWith("::ffff:") || h0.startsWith("64:ff9b") ||
-        /(?:^|:)(?:\d{1,3}\.){3}\d{1,3}$/.test(h0)
-      ) {
-        return false;
-      }
-      return true;
-    }
-  }
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
-    const [a, b] = host.split(".").map(Number);
-    // ✅ ROOT-CURE (2026-11-13): the private-range list missed CGNAT
-    // (100.64.0.0/10), benchmarking (198.18.0.0/15) and the special-purpose
-    // 192.0.0.0/24 — admin-writable baseUrls could target infrastructure in
-    // those ranges. Second octet refinement kept for 172.16/12, 192.168/16
-    // and 169.254/16.
-    if (a === 127 || a === 10 || a === 0 || a === 169 || a === 172 || a === 192 || a === 100 || a === 198) {
-      if (a === 172 && b < 16) return true;
-      if (a === 192 && (b !== 168 && b !== 0)) return true;
-      if (a === 169 && b !== 254) return true;
-      if (a === 100 && (b < 64 || b > 127)) return true;
-      if (a === 198 && (b < 18 || b > 19)) return true;
-      return false;
-    }
-  }
-  return true;
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  if (isBlockedHostname(host)) return false;
+  if (host.includes(":")) return isPublicIpv6Host(host);
+  return isPublicIpv4(host);
 }
 
 async function rawUpstreamFetch(p: AttemptParams): Promise<{ ok: true; response: Response; latencyMs: number } | { ok: false; failure: AttemptFailure }> {
   const started = Date.now();
-  const url = `${p.provider.baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const url = `${withoutTrailingSlashes(p.provider.baseUrl)}/chat/completions`;
   if (!isPublicProviderUrl(url)) {
     return { ok: false, failure: { kind: "fail", detail: "blocked non-public provider baseUrl" } };
   }
@@ -1156,7 +1220,7 @@ async function readNonStreamReply(response: Response, allowReasoningFallback = f
     const choice = data.choices?.[0];
     const msg = choice?.message;
     const reply = stripThinkBlocks(msg?.content ?? "");
-    if (reply && reply.trim()) return { ok: true, reply: reply.trim(), finish: choice?.finish_reason ?? undefined, usage: data.usage };
+    if (reply?.trim()) return { ok: true, reply: reply.trim(), finish: choice?.finish_reason ?? undefined, usage: data.usage };
     // Reasoning-fallback (vision READ pass only): a reasoning-token model can
     // burn the whole token budget inside message.reasoning and still emit a
     // valid image extraction — live-verified on the Kilo gateway
@@ -1198,6 +1262,17 @@ export function buildUpstreamSSETransform(encoder: TextEncoder, onUsage?: (usage
       onUsage(u);
     }
   };
+  /** Parse one upstream data: line payload and forward its content delta
+   *  through the think filter + sanitizer (shared by transform and flush). */
+  const forwardDelta = (controller: TransformStreamDefaultController<Uint8Array>, raw: string): void => {
+    const parsed = JSON.parse(raw) as { choices?: { delta?: { content?: string } }[]; usage?: unknown };
+    checkUsage(parsed);
+    const content = parsed.choices?.[0]?.delta?.content;
+    if (!content) return;
+    const safe = think.push(content);
+    if (!safe) return;
+    try { controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: sanitizeReplyOutput(safe) })}\n\n`)); } catch { /* closed */ }
+  };
   return new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       buffer += decoder.decode(chunk, { stream: true });
@@ -1207,15 +1282,7 @@ export function buildUpstreamSSETransform(encoder: TextEncoder, onUsage?: (usage
         const trimmed = line.trim();
         if (!trimmed || trimmed === "data: [DONE]" || !trimmed.startsWith("data: ")) continue;
         try {
-          const parsed = JSON.parse(trimmed.slice(6)) as { choices?: { delta?: { content?: string } }[]; usage?: unknown };
-          checkUsage(parsed);
-          const content = parsed.choices?.[0]?.delta?.content;
-          if (content) {
-            const safe = think.push(content);
-            if (safe) {
-              try { controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: sanitizeReplyOutput(safe) })}\n\n`)); } catch { /* closed */ }
-            }
-          }
+          forwardDelta(controller, trimmed.slice(6));
         } catch { /* skip malformed chunk */ }
       }
     },
@@ -1223,15 +1290,7 @@ export function buildUpstreamSSETransform(encoder: TextEncoder, onUsage?: (usage
       const rest = buffer.trim();
       if (rest.startsWith("data: ") && rest.slice(6).trim() !== "[DONE]") {
         try {
-          const parsed = JSON.parse(rest.slice(6)) as { choices?: { delta?: { content?: string } }[]; usage?: unknown };
-          checkUsage(parsed);
-          const content = parsed.choices?.[0]?.delta?.content;
-          if (content) {
-            const safe = think.push(content);
-            if (safe) {
-              try { controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: sanitizeReplyOutput(safe) })}\n\n`)); } catch { /* closed */ }
-            }
-          }
+          forwardDelta(controller, rest.slice(6));
         } catch { /* skip */ }
       }
       // Emit any tail the filter held back; an unclosed <think> flushes "".
@@ -1287,6 +1346,50 @@ export interface RouteRequest {
 const MAX_WALK_CANDIDATES = 12;
 
 /**
+ * Run one non-streaming candidate end-to-end: upstream attempt → reply read →
+ * truncation rescue → breaker bookkeeping. Returns the routed reply, or null
+ * when the candidate failed (failure already recorded — the walk continues
+ * with the next one).
+ */
+async function runNonStreamCandidate(req: RouteRequest, provider: AiProvider, model: AiModel, useWeb: boolean, attempted: number): Promise<RoutedReply | null> {
+  const attempt = await attemptUpstream({ provider, model, systemPrompt: req.systemPrompt, messages: req.messages, gen: req.gen, stream: false, webSearch: useWeb, abortSignal: req.abortSignal });
+  if (!attempt.ok) {
+    recordFailure(provider, model, attempt.failure.kind, attempt.failure.detail);
+    // Per-candidate failure line — the walk used to fail SILENTLY (breaker
+    // state only), which is exactly why the prod vision blackout was
+    // undiagnosable from logs alone.
+    logger.info(`[AiRouter] candidate failed — ${provider.slug}/${model.modelId} (${attempt.failure.kind}) ${String(attempt.failure.detail).slice(0, 140)}`);
+    return null;
+  }
+  const reply = await readNonStreamReply(attempt.response, req.allowReasoningText === true);
+  if (!reply.ok) {
+    recordFailure(provider, model, "fail", reply.detail);
+    logger.info(`[AiRouter] candidate empty reply — ${provider.slug}/${model.modelId}: ${reply.detail.slice(0, 140)}`);
+    return null;
+  }
+  // ✅ TOKEN OPTIMIZATION (v3.6.0): every dynamic-router non-stream call
+  // reports its billed tokens.
+  reportTokenUsage("ai-router", `${provider.slug}/${model.modelId}`, reply.usage);
+
+  let finalReply = reply.reply;
+  // ✅ ARCH-AUDIT FIX (non-stream replies had NO truncation rescue): a reply
+  // whose finish_reason is "length" was silently cut by the token cap and
+  // shipped mid-sentence. ONE explicit, bounded continuation attempt
+  // (assistant prefill + continuation instruction on the NEXT candidate —
+  // the same contract as the stream-side rescue) repairs it. The rescue
+  // itself is never rescue-capable (rescueDepth gate) and the deterministic
+  // sentence-trim in finalize-reply.ts remains the final backstop.
+  if (reply.finish === "length" && (req.rescueDepth ?? 0) === 0) {
+    const cont = await rescueRound(req, modelKey(provider.id, model.modelId), finalReply);
+    if (cont) finalReply = `${finalReply} ${cont}`.trim();
+  }
+
+  recordSuccess(provider, model, attempt.latencyMs, req.mode);
+  logger.info(`[AiRouter] served by ${provider.slug}/${model.modelId} (attempt ${attempted}, ${Math.round(attempt.latencyMs)}ms)`);
+  return { reply: finalReply, model: `${provider.slug}/${model.modelId}`, providerId: provider.id, aiModelId: model.id };
+}
+
+/**
  * Non-streaming failover walk. Returns null when the dynamic pool cannot
  * serve the request — callers MUST fall back to the legacy cascade.
  */
@@ -1309,44 +1412,8 @@ export async function routeChatCompletion(req: RouteRequest): Promise<RoutingOut
 
     const useWeb = webBudget > 0 && isOpenRouterProvider(provider);
     if (useWeb) webBudget--;
-    const attempt = await attemptUpstream({ provider, model, systemPrompt: req.systemPrompt, messages: req.messages, gen: req.gen, stream: false, webSearch: useWeb, abortSignal: req.abortSignal });
-    if (!attempt.ok) {
-      recordFailure(provider, model, attempt.failure.kind, attempt.failure.detail);
-      // Per-candidate failure line — the walk used to fail SILENTLY (breaker
-      // state only), which is exactly why the prod vision blackout was
-      // undiagnosable from logs alone.
-      logger.info(`[AiRouter] candidate failed — ${provider.slug}/${model.modelId} (${attempt.failure.kind}) ${String(attempt.failure.detail).slice(0, 140)}`);
-      continue;
-    }
-    const reply = await readNonStreamReply(attempt.response, req.allowReasoningText === true);
-    if (!reply.ok) {
-      recordFailure(provider, model, "fail", reply.detail);
-      logger.info(`[AiRouter] candidate empty reply — ${provider.slug}/${model.modelId}: ${reply.detail.slice(0, 140)}`);
-      continue;
-    }
-    // ✅ TOKEN OPTIMIZATION (v3.6.0): every dynamic-router non-stream call
-    // reports its billed tokens.
-    reportTokenUsage("ai-router", `${provider.slug}/${model.modelId}`, reply.usage);
-
-    let finalReply = reply.reply;
-    // ✅ ARCH-AUDIT FIX (non-stream replies had NO truncation rescue): a reply
-    // whose finish_reason is "length" was silently cut by the token cap and
-    // shipped mid-sentence. ONE explicit, bounded continuation attempt
-    // (assistant prefill + continuation instruction on the NEXT candidate —
-    // the same contract as the stream-side rescue) repairs it. The rescue
-    // itself is never rescue-capable (rescueDepth gate) and the deterministic
-    // sentence-trim in finalize-reply.ts remains the final backstop.
-    if (reply.finish === "length" && (req.rescueDepth ?? 0) === 0) {
-      const cont = await rescueRound(req, modelKey(provider.id, model.modelId), finalReply);
-      if (cont) finalReply = `${finalReply} ${cont}`.trim();
-    }
-
-    recordSuccess(provider, model, attempt.latencyMs, req.mode);
-    logger.info(`[AiRouter] served by ${provider.slug}/${model.modelId} (attempt ${attempted}, ${Math.round(attempt.latencyMs)}ms)`);
-    return {
-      ok: true,
-      result: { reply: finalReply, model: `${provider.slug}/${model.modelId}`, providerId: provider.id, aiModelId: model.id },
-    };
+    const served = await runNonStreamCandidate(req, provider, model, useWeb, attempted);
+    if (served) return { ok: true, result: served };
   }
 
   logger.info(`[AiRouter] no dynamic candidate answered (${attempted} tried) — caller falls back to legacy cascade`);
@@ -1375,6 +1442,32 @@ interface UpstreamEvent {
   usage?: unknown;
 }
 
+/** One upstream choice object (delta + finish marker) inside an SSE chunk. */
+interface UpstreamSseChoice {
+  delta?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown };
+  finish_reason?: unknown;
+}
+
+/** Usage-only terminal chunk (`choices: []` + usage) — surfaced for billing. */
+function usageOnlyEvent(usage: unknown): UpstreamEvent | null {
+  if (!usage || typeof usage !== "object") return null;
+  const hasTokens = (usage as { prompt_tokens?: unknown }).prompt_tokens !== undefined
+    || (usage as { completion_tokens?: unknown }).completion_tokens !== undefined;
+  return hasTokens ? { usage } : null;
+}
+
+/** Build the typed event from the first choice — null when it carries nothing
+ *  meaningful (no text / reasoning / finish marker). */
+function eventFromChoice(choice: UpstreamSseChoice): UpstreamEvent | null {
+  const ev: UpstreamEvent = {};
+  const content = choice.delta?.content;
+  if (typeof content === "string" && content) ev.text = content;
+  const rs = choice.delta?.reasoning_content ?? choice.delta?.reasoning;
+  if (typeof rs === "string" && rs) ev.reasoning = true;
+  if (typeof choice.finish_reason === "string" && choice.finish_reason) ev.finish = choice.finish_reason;
+  return ev.text || ev.reasoning || ev.finish ? ev : null;
+}
+
 /** Parse one upstream SSE line into a typed event (null when ignorable). */
 export function parseUpstreamSseLine(line: string): UpstreamEvent | null {
   const s = line.trim();
@@ -1383,31 +1476,17 @@ export function parseUpstreamSseLine(line: string): UpstreamEvent | null {
   if (raw === "[DONE]") return { done: true };
   if (!raw || raw.startsWith(":")) return null; // keep-alive comment
   try {
-    const parsed = JSON.parse(raw) as {
-      error?: unknown;
-      choices?: { delta?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown }; finish_reason?: unknown }[];
-      usage?: unknown;
-    };
+    const parsed = JSON.parse(raw) as { error?: unknown; choices?: UpstreamSseChoice[]; usage?: unknown };
     if (parsed.error) {
       return { error: typeof parsed.error === "string" ? parsed.error : JSON.stringify(parsed.error).slice(0, 200) };
     }
     // ✅ TOKEN OPTIMIZATION (v3.6.0): the usage-only terminal chunk carries
     // `choices: []` — extract it BEFORE the choice gate so it is not dropped.
-    if (parsed.usage && typeof parsed.usage === "object") {
-      const hasTokens = (parsed.usage as { prompt_tokens?: unknown }).prompt_tokens !== undefined
-        || (parsed.usage as { completion_tokens?: unknown }).completion_tokens !== undefined;
-      if (hasTokens) return { usage: parsed.usage };
-    }
+    const usageEvent = usageOnlyEvent(parsed.usage);
+    if (usageEvent) return usageEvent;
     const choice = parsed.choices?.[0];
     if (!choice) return null;
-    const ev: UpstreamEvent = {};
-    const content = choice.delta?.content;
-    if (typeof content === "string" && content) ev.text = content;
-    const rs = choice.delta?.reasoning_content ?? choice.delta?.reasoning;
-    if (typeof rs === "string" && rs) ev.reasoning = true;
-    if (typeof choice.finish_reason === "string" && choice.finish_reason) ev.finish = choice.finish_reason;
-    if (!ev.text && !ev.reasoning && !ev.finish) return null;
-    return ev;
+    return eventFromChoice(choice);
   } catch {
     return null;
   }
@@ -1424,6 +1503,44 @@ interface PeekOk {
   headText: string;
 }
 
+/** Outcome of scanning one decoded chunk for the FIRST meaningful event. */
+type FirstEventScan =
+  | { kind: "text"; text: string }
+  | { kind: "reasoning" }
+  | { kind: "error"; detail: string };
+
+/** Scan the decoded lines for the FIRST meaningful upstream event (null when
+ *  the chunk carried none — keep reading). */
+function firstMeaningfulEvent(lines: string[]): FirstEventScan | null {
+  for (const line of lines) {
+    const ev = parseUpstreamSseLine(line);
+    if (!ev) continue;
+    if (ev.error) return { kind: "error", detail: `upstream error event: ${ev.error}` };
+    if (ev.text) return { kind: "text", text: ev.text };
+    if (ev.reasoning) return { kind: "reasoning" };
+    if (ev.finish || ev.done) return { kind: "error", detail: "upstream finished without any content" };
+  }
+  return null;
+}
+
+/** Read one chunk from the upstream reader, bounded by the peek deadline.
+ *  Rejects on timeout or reader failure (the caller cancels the reader). */
+async function readChunkWithin(reader: ReadableStreamDefaultReader<Uint8Array>, deadline: number): Promise<Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>> {
+  const readPromise = reader.read();
+  readPromise.catch(() => { /* settled via cancel below — never unhandled */ });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      readPromise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("no first SSE event before timeout")), Math.max(250, deadline - Date.now()));
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Read the upstream just past its FIRST meaningful SSE event (content or
  * reasoning delta). A candidate that cannot produce one within the timeout
@@ -1435,26 +1552,15 @@ async function peekUpstreamLiveness(body: ReadableStream<Uint8Array>, timeoutMs:
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-  let headText = "";
   const deadline = Date.now() + timeoutMs;
 
   while (Date.now() < deadline) {
     let chunk: Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const readPromise = reader.read();
-    readPromise.catch(() => { /* settled via cancel below — never unhandled */ });
     try {
-      chunk = await Promise.race([
-        readPromise,
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error("no first SSE event before timeout")), Math.max(250, deadline - Date.now()));
-        }),
-      ]);
+      chunk = await readChunkWithin(reader, deadline);
     } catch (err) {
       try { await reader.cancel(); } catch { /* already dead */ }
       return { ok: false, detail: err instanceof Error ? err.message : String(err) };
-    } finally {
-      clearTimeout(timer);
     }
 
     if (chunk.done) {
@@ -1463,26 +1569,18 @@ async function peekUpstreamLiveness(body: ReadableStream<Uint8Array>, timeoutMs:
     buffer += decoder.decode(chunk.value, { stream: true });
     const lines = buffer.split("\n");
     buffer = lines.pop() || "";
-    for (const line of lines) {
-      const ev = parseUpstreamSseLine(line);
-      if (!ev) continue;
-      if (ev.error) {
-        try { await reader.cancel(); } catch { /* already dead */ }
-        return { ok: false, detail: `upstream error event: ${ev.error}` };
-      }
-      if (ev.text) {
-        headText += ev.text;
-        return { ok: true, reader, decoder, buffer, headText };
-      }
-      if (ev.reasoning) {
-        // Model is alive and thinking — accept; the wrapper's rescue covers
-        // the rare case where it finishes without ever emitting content.
-        return { ok: true, reader, decoder, buffer, headText: "" };
-      }
-      if (ev.finish || ev.done) {
-        try { await reader.cancel(); } catch { /* already dead */ }
-        return { ok: false, detail: "upstream finished without any content" };
-      }
+    const first = firstMeaningfulEvent(lines);
+    if (first?.kind === "error") {
+      try { await reader.cancel(); } catch { /* already dead */ }
+      return { ok: false, detail: first.detail };
+    }
+    if (first?.kind === "text") {
+      return { ok: true, reader, decoder, buffer, headText: first.text };
+    }
+    if (first?.kind === "reasoning") {
+      // Model is alive and thinking — accept; the wrapper's rescue covers
+      // the rare case where it finishes without ever emitting content.
+      return { ok: true, reader, decoder, buffer, headText: "" };
     }
   }
   try { await reader.cancel(); } catch { /* already dead */ }
@@ -1537,6 +1635,35 @@ function parseNormalizedTextLine(line: string): string | null {
 }
 
 /**
+ * Pump a rescue stream and feed each normalized text delta to `handleDelta`
+ * (false = stop pumping: degenerate restart). Resolves when the stream ends,
+ * errors or the restart is detected; the reader is always cancelled.
+ */
+async function pumpRescueDeltas(reader: ReadableStreamDefaultReader<Uint8Array>, handleDelta: (t: string) => boolean, isAborted: () => boolean): Promise<void> {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (!isAborted()) {
+      const { done, value } = await reader.read();
+      if (done || isAborted()) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+      let stop = false;
+      for (const line of lines) {
+        const text = parseNormalizedTextLine(line);
+        if (text && !handleDelta(text)) {
+          stop = true;
+          break;
+        }
+      }
+      if (stop) break;
+    }
+  } catch { /* dead rescue stream — deliver what we already emitted */ }
+  try { await reader.cancel(); } catch { /* already dead */ }
+}
+
+/**
  * STREAMING rescue for a mid-stream death: continues the partial answer on
  * the NEXT healthy candidate and pipes its deltas through `emit` LIVE, so a
  * repaired answer types itself out instead of landing as one block (the
@@ -1562,6 +1689,9 @@ async function rescueStreamRound(req: RouteRequest, deadKey: string, partial: st
   let held = "";
   let emittedAny = false;
   let aborted = false;
+  /** Degenerate-restart guard: the rescue model repeated the answer from the
+   *  beginning instead of continuing — emitting it would duplicate text. */
+  const isDegenerateRestart = (text: string): boolean => !!head && text.startsWith(head);
 
   const handleDelta = (t: string): boolean => {
     if (checked) {
@@ -1571,7 +1701,7 @@ async function rescueStreamRound(req: RouteRequest, deadKey: string, partial: st
     }
     held += t;
     if (held.length < 48) return true; // keep holding until the check is decidable
-    if (head && held.startsWith(head)) {
+    if (isDegenerateRestart(held)) {
       aborted = true; // degenerate restart — cancel, caller falls back
       return false;
     }
@@ -1582,35 +1712,103 @@ async function rescueStreamRound(req: RouteRequest, deadKey: string, partial: st
     return true;
   };
 
-  const reader = rescued.result.stream.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done || aborted) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
-      for (const line of lines) {
-        const text = parseNormalizedTextLine(line);
-        if (text && !handleDelta(text)) break;
-      }
-      if (aborted) break;
-    }
-  } catch { /* dead rescue stream — deliver what we already emitted */ }
-  try { await reader.cancel(); } catch { /* already dead */ }
+  await pumpRescueDeltas(rescued.result.stream.getReader(), handleDelta, () => aborted);
 
   // Stream ended while still holding < 48 chars: flush the held text unless
   // it is a degenerate restart.
-  if (!checked && !aborted) {
-    if (!(head && held.startsWith(head))) {
-      checked = true;
-      emit(held);
-      emittedAny = held.length > 0;
-    }
+  if (!checked && !aborted && !isDegenerateRestart(held)) {
+    checked = true;
+    emit(held);
+    emittedAny = held.length > 0;
   }
   return emittedAny;
+}
+
+/**
+ * Pump the winning candidate's upstream SSE until end/error/stall, feeding
+ * every parsed event to `onEvent` (which emits visible deltas). Returns the
+ * stream outcome: the finish marker (if any), whether [DONE] arrived and the
+ * terminal error message (null when the upstream ended cleanly).
+ */
+async function pumpWinnerStream(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  decoder: TextDecoder,
+  initialBuffer: string,
+  idleTimeoutMs: number,
+  onEvent: (ev: UpstreamEvent) => void,
+): Promise<{ finish: string | null; sawDone: boolean; streamError: string | null }> {
+  let buffer = initialBuffer;
+  let finish: string | null = null;
+  let sawDone = false;
+  let streamError: string | null = null;
+  try {
+    while (true) {
+      let chunk: Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const readPromise = reader.read();
+      readPromise.catch(() => { /* settled via cancel — never unhandled */ });
+      try {
+        chunk = await Promise.race([
+          readPromise,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error("upstream stalled mid-stream")), idleTimeoutMs);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+      let fatal = false;
+      for (const line of lines) {
+        const ev = parseUpstreamSseLine(line);
+        if (!ev) continue;
+        if (ev.error) { streamError = ev.error; fatal = true; break; }
+        onEvent(ev);
+        if (ev.finish) finish = ev.finish;
+        if (ev.done) sawDone = true;
+      }
+      if (fatal) break;
+    }
+  } catch (err) {
+    streamError = err instanceof Error ? err.message : String(err);
+  } finally {
+    try { reader.releaseLock(); } catch { /* already released */ }
+  }
+  return { finish, sawDone, streamError };
+}
+
+/**
+ * Repair a stream that died mid-way: preferred STREAMING rescue first (the
+ * continuation types itself out live on the next candidate), then the
+ * non-streaming rescue as fallback. Repair passes are never rescue-capable
+ * themselves (hidden repair loop depth cap — a rescue walk that dies mid-way
+ * is recorded and closed, never nested).
+ */
+async function repairPrematureStream(req: RouteRequest, deadKey: string, visible: string, emit: (t: string) => void): Promise<void> {
+  if ((req.rescueDepth ?? 0) !== 0) {
+    logger.warn("[AiRouter] rescue-depth stream died mid-way — no nested repair (depth cap)", { depth: req.rescueDepth });
+    return;
+  }
+  // ✅ ROOT-CURE (2026-11-13): emit() alone — it already filters
+  // (think filter), adds to `total` and sanitizes. The previous
+  // `total += t` before emit double-counted the rescue text and
+  // polluted the visible-only total with RAW (unfiltered) deltas.
+  let rescuedAny = false;
+  try {
+    rescuedAny = await rescueStreamRound(req, deadKey, visible, (t) => {
+      emit(t);
+    });
+  } catch { /* streaming rescue failed — non-streaming rescue below */ }
+  // Fallback: the non-streaming rescue (single emit — the client's
+  // reveal queue still renders it as progressive typing).
+  if (rescuedAny) return;
+  try {
+    const rescued = await rescueRound(req, deadKey, visible);
+    if (rescued) emit(rescued);
+  } catch { /* rescue failed — emit what we have (never worse than before) */ }
 }
 
 /**
@@ -1639,11 +1837,7 @@ function buildResilientUpstreamStream(params: {
         // <think> blocks never reach the client and `total` (used for the
         // completion heuristics + rescue prefill) is the VISIBLE text only.
         const think = new ThinkStreamFilter();
-        let buffer = params.buffer;
         let total = "";
-        let finish: string | null = null;
-        let sawDone = false;
-        let streamError: string | null = null;
 
         const emit = (text: string) => {
           if (!text) return;
@@ -1654,49 +1848,22 @@ function buildResilientUpstreamStream(params: {
         };
         emit(params.headText);
 
-        try {
-          while (true) {
-            let chunk: Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>;
-            let timer: ReturnType<typeof setTimeout> | undefined;
-            const readPromise = params.reader.read();
-            readPromise.catch(() => { /* settled via cancel — never unhandled */ });
-            try {
-              chunk = await Promise.race([
-                readPromise,
-                new Promise<never>((_, reject) => {
-                  timer = setTimeout(() => reject(new Error("upstream stalled mid-stream")), params.idleTimeoutMs);
-                }),
-              ]);
-            } finally {
-              clearTimeout(timer);
-            }
-            if (chunk.done) break;
-            buffer += params.decoder.decode(chunk.value, { stream: true });
-            const lines = buffer.split("\n");
-            buffer = lines.pop() || "";
-            let fatal = false;
-            for (const line of lines) {
-              const ev = parseUpstreamSseLine(line);
-              if (!ev) continue;
-              if (ev.error) { streamError = ev.error; fatal = true; break; }
-              // ✅ TOKEN OPTIMIZATION (v3.6.0): the winner's billed tokens are
-              // now observable (usage-only terminal chunk).
-              if (ev.usage !== undefined) reportTokenUsage("ai-router-stream", `${provider.slug}/${model.modelId}`, ev.usage);
-              // ✅ AUDIT RUN-2 FIX (hunter-2f): emit() already adds the
-              // FILTERED text to `total` — adding the RAW delta here
-              // double-counted and polluted the visible-only total with
-              // think-block content, skewing looksComplete/rescue-prefill.
-              if (ev.text) emit(ev.text);
-              if (ev.finish) finish = ev.finish;
-              if (ev.done) sawDone = true;
-            }
-            if (fatal) break;
-          }
-        } catch (err) {
-          streamError = err instanceof Error ? err.message : String(err);
-        } finally {
-          try { params.reader.releaseLock(); } catch { /* already released */ }
-        }
+        const { finish, sawDone, streamError } = await pumpWinnerStream(
+          params.reader,
+          params.decoder,
+          params.buffer,
+          params.idleTimeoutMs,
+          (ev) => {
+            // ✅ TOKEN OPTIMIZATION (v3.6.0): the winner's billed tokens are
+            // now observable (usage-only terminal chunk).
+            if (ev.usage !== undefined) reportTokenUsage("ai-router-stream", `${provider.slug}/${model.modelId}`, ev.usage);
+            // ✅ AUDIT RUN-2 FIX (hunter-2f): emit() already adds the
+            // FILTERED text to `total` — adding the RAW delta here
+            // double-counted and polluted the visible-only total with
+            // think-block content, skewing looksComplete/rescue-prefill.
+            if (ev.text) emit(ev.text);
+          },
+        );
 
         const premature = !finish && !sawDone;
 
@@ -1719,38 +1886,7 @@ function buildResilientUpstreamStream(params: {
           // Content-then-death / stall / reasoning-only death / finished with
           // ZERO visible content (reasoning burn) — repair live.
           recordFailure(provider, model, "fail", `midstream death: ${String(streamError || "no finish marker").slice(0, 120)}`);
-          // ✅ ARCH-AUDIT FIX (hidden repair loop depth cap): the repair pass
-          // runs only from a TOP-LEVEL stream (rescueDepth 0). A rescue walk
-          // that dies mid-way is recorded and closed — it never nests another
-          // repair pass, so one user request can never stack unbounded
-          // hidden repair loops.
-          if ((params.req.rescueDepth ?? 0) === 0) {
-            // Preferred: STREAMING rescue — the continuation types itself out
-            // live on the next candidate (never one dead block).
-            let rescuedAny = false;
-            try {
-              // ✅ ROOT-CURE (2026-11-13): emit() alone — it already filters
-              // (think filter), adds to `total` and sanitizes. The previous
-              // `total += t` before emit double-counted the rescue text and
-              // polluted the visible-only total with RAW (unfiltered) deltas.
-              rescuedAny = await rescueStreamRound(params.req, key, visible, (t) => {
-                emit(t);
-              });
-            } catch { /* streaming rescue failed — non-streaming rescue below */ }
-            // Fallback: the non-streaming rescue (single emit — the client's
-            // reveal queue still renders it as progressive typing).
-            if (!rescuedAny) {
-              try {
-                const rescued = await rescueRound(params.req, key, visible);
-                if (rescued) {
-                  total += rescued;
-                  emit(rescued);
-                }
-              } catch { /* rescue failed — emit what we have (never worse than before) */ }
-            }
-          } else {
-            logger.warn("[AiRouter] rescue-depth stream died mid-way — no nested repair (depth cap)", { depth: params.req.rescueDepth });
-          }
+          await repairPrematureStream(params.req, key, visible, emit);
         }
 
         try { controller.enqueue(params.encoder.encode("data: [DONE]\n\n")); } catch { /* client gone */ }
@@ -1763,6 +1899,30 @@ function buildResilientUpstreamStream(params: {
       params.reader.cancel().catch(() => { /* already dead */ });
     },
   });
+}
+
+/**
+ * Open one streaming candidate and gate it on first-event liveness. Returns
+ * the peeked reader/decoder/buffer/head plus the attempt latency, or null
+ * when the candidate failed (failure already recorded — the walk continues
+ * with the next one).
+ */
+async function openStreamingCandidate(req: RouteRequest, provider: AiProvider, model: AiModel, useWeb: boolean, peekBudget: number): Promise<{ peek: PeekOk; latencyMs: number } | null> {
+  const attempt = await attemptUpstream({ provider, model, systemPrompt: req.systemPrompt, messages: req.messages, gen: req.gen, stream: true, webSearch: useWeb, abortSignal: req.abortSignal });
+  if (!attempt.ok) {
+    recordFailure(provider, model, attempt.failure.kind, attempt.failure.detail);
+    return null;
+  }
+  if (!attempt.response.body) {
+    recordFailure(provider, model, "fail", "empty stream body");
+    return null;
+  }
+  const peek = await peekUpstreamLiveness(attempt.response.body, peekBudget);
+  if (!peek.ok) {
+    recordFailure(provider, model, "fail", peek.detail);
+    return null;
+  }
+  return { peek, latencyMs: attempt.latencyMs };
 }
 
 /**
@@ -1791,22 +1951,10 @@ export async function routeChatStream(req: RouteRequest): Promise<RoutingOutcome
 
     const useWeb = webBudget > 0 && isOpenRouterProvider(provider);
     if (useWeb) webBudget--;
-    const attempt = await attemptUpstream({ provider, model, systemPrompt: req.systemPrompt, messages: req.messages, gen: req.gen, stream: true, webSearch: useWeb, abortSignal: req.abortSignal });
-    if (!attempt.ok) {
-      recordFailure(provider, model, attempt.failure.kind, attempt.failure.detail);
-      continue;
-    }
-    if (!attempt.response.body) {
-      recordFailure(provider, model, "fail", "empty stream body");
-      continue;
-    }
-
     const peekBudget = Math.min(firstEventTimeoutMs, Math.max(2_000, deadline - Date.now()));
-    const peek = await peekUpstreamLiveness(attempt.response.body, peekBudget);
-    if (!peek.ok) {
-      recordFailure(provider, model, "fail", peek.detail);
-      continue;
-    }
+    const opened = await openStreamingCandidate(req, provider, model, useWeb, peekBudget);
+    if (!opened) continue;
+    const { peek, latencyMs } = opened;
 
     const modelTag = `${provider.slug}/${model.modelId}`;
     logger.info(`[AiRouter] streaming via ${modelTag} (attempt ${attempted}, first event peeked)`);
@@ -1814,7 +1962,7 @@ export async function routeChatStream(req: RouteRequest): Promise<RoutingOutcome
       ok: true,
       result: {
         stream: buildResilientUpstreamStream({
-          winner: { provider, model, key: modelKey(provider.id, model.modelId), latencyMs: attempt.latencyMs },
+          winner: { provider, model, key: modelKey(provider.id, model.modelId), latencyMs },
           reader: peek.reader,
           decoder: peek.decoder,
           buffer: peek.buffer,

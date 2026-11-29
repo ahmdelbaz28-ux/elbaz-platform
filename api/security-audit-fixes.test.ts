@@ -288,7 +288,10 @@ describe("audit run-1 fixes: source pins (revert guards)", () => {
   it("chatbot vision quota: reserve in preflight, refund on every failure path, no post-dispatch increment", () => {
     const src = repo("./chatbot-router.ts");
     expect(src).toContain("tryConsumeImageQuota(quotaLane.key, imageCount, quotaLane.limit)");
-    expect(src.match(/refundImageQuota\(/g)?.length).toBeGreaterThanOrEqual(5);
+    // refund sites: the shared guarded helper plus the direct stream/non-stream
+    // failure-path refunds (2026-11-29 refactor centralized the preflight-path
+    // refunds into refundIfHeld - the every-path-refunds invariant is unchanged).
+    expect(src.match(/await refundImageQuota\(|await refundIfHeld\(\)/g)?.length).toBeGreaterThanOrEqual(5);
     expect(src).not.toContain("incrementImageQuota(");
     expect(src).not.toContain("getImageQuotaUsed(");
   });
@@ -348,11 +351,17 @@ describe("owner directives 2026-11-25 (revert guards)", () => {
   it("the chatbot admission gate answers guests 401 before any quota or dispatch", () => {
     const src = repo("./chatbot-router.ts");
     expect(src).toContain('if (!chatUser) {\n    return { error: errorResponse(c, "UNAUTHORIZED"');
-    // the gate sits BEFORE the vision reservation in the preflight
+    // the gate sits BEFORE the vision reservation call in the preflight (the
+    // atomic reservation itself lives inside the shared reserveVisionQuota
+    // helper, which the preflight invokes only after the gate - 2026-11-29
+    // refactor; runtime ordering unchanged).
     const gateIdx = src.indexOf('if (!chatUser) {');
-    const reserveIdx = src.indexOf("tryConsumeImageQuota(quotaLane.key, imageCount, quotaLane.limit)");
+    const reserveCallIdx = src.indexOf("await reserveVisionQuota(");
     expect(gateIdx).toBeGreaterThan(-1);
-    expect(reserveIdx).toBeGreaterThan(gateIdx);
+    expect(reserveCallIdx).toBeGreaterThan(gateIdx);
+    const helperIdx = src.indexOf("reserveVisionQuota");
+    const consumeIdx = src.indexOf("tryConsumeImageQuota(quotaLane.key, imageCount, quotaLane.limit)");
+    expect(consumeIdx).toBeGreaterThan(helperIdx);
   });
 
   it("chatbot feedback votes require a session too", () => {

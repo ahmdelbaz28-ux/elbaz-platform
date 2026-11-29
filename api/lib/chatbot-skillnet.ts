@@ -140,10 +140,10 @@ export function normalizeSignalText(text: string): string {
     .toLowerCase()
     .replace(/[\u064B-\u065F\u0670\u0640]/g, "") // harakat + tatweel
     .replace(/[\u0623\u0625\u0622\u0671]/g, "\u0627") // أ إ آ ٱ → ا
-    .replace(/\u0649/g, "\u064A") // ى → ي
-    .replace(/\u0629/g, "\u0647") // ة → ه
-    .replace(/\u0624/g, "\u0648") // ؤ → و
-    .replace(/\u0626/g, "\u064A") // ئ → ي
+    .replaceAll("\u0649", "\u064A") // ى → ي
+    .replaceAll("\u0629", "\u0647") // ة → ه
+    .replaceAll("\u0624", "\u0648") // ؤ → و
+    .replaceAll("\u0626", "\u064A") // ئ → ي
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -152,7 +152,7 @@ export function normalizeSignalText(text: string): string {
  *  "network"); ≥5-char tokens and Arabic tokens may include-match safely. */
 function keywordMatcher(keyword: string): (s: string) => boolean {
   if (/^[a-z0-9*+#.]{1,4}$/.test(keyword)) {
-    const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
     const re = new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`);
     return (s) => re.test(s);
   }
@@ -362,7 +362,10 @@ export const SKILL_REGISTRY: SkillDefinition[] = [
     // savings matter most. Not an identity core, but always-on for the same
     // mechanical reason: every lane must carry it.
     alwaysOn: true,
-    build: (lang, mode) => (lang === "ar" ? (mode === "instant" ? cavemanQuickAr : cavemanPackAr) : (mode === "instant" ? cavemanQuickEn : cavemanPackEn)),
+    build: (lang, mode) => {
+      if (lang === "ar") return mode === "instant" ? cavemanQuickAr : cavemanPackAr;
+      return mode === "instant" ? cavemanQuickEn : cavemanPackEn;
+    },
   },
   {
     id: "powerfactory-core",
@@ -622,7 +625,10 @@ export const SKILL_REGISTRY: SkillDefinition[] = [
     keywords: ["1584", "70e", "ppe", "ملصق", "ملصقات", "cal/cm", "flash"],
     softwareAffinity: [/arc ?flash/i, /اريك فلاش/, /ارك فلاش/],
     modes: ["thinking", "instant"],
-    build: (lang, mode) => (lang === "ar" ? (mode === "instant" ? arcFlashQuickAr : arcFlashPackAr) : (mode === "instant" ? arcFlashQuickEn : arcFlashPackEn)),
+    build: (lang, mode) => {
+      if (lang === "ar") return mode === "instant" ? arcFlashQuickAr : arcFlashPackAr;
+      return mode === "instant" ? arcFlashQuickEn : arcFlashPackEn;
+    },
   },
   {
     id: "protection-coordination-pack",
@@ -638,7 +644,10 @@ export const SKILL_REGISTRY: SkillDefinition[] = [
     keywords: ["tcc", "cti", "pickup", "relay", "ريليه", "ريلاي", "تنسيق", "انتقائية", "مرحل"],
     softwareAffinity: [/coordination/i, /تنسيق/],
     modes: ["thinking", "instant"],
-    build: (lang, mode) => (lang === "ar" ? (mode === "instant" ? protectionQuickAr : protectionPackAr) : (mode === "instant" ? protectionQuickEn : protectionPackEn)),
+    build: (lang, mode) => {
+      if (lang === "ar") return mode === "instant" ? protectionQuickAr : protectionPackAr;
+      return mode === "instant" ? protectionQuickEn : protectionPackEn;
+    },
   },
   {
     id: "load-flow-pack",
@@ -654,7 +663,10 @@ export const SKILL_REGISTRY: SkillDefinition[] = [
     keywords: ["slack", "convergence", "vd", "kvar", "capacitor", "مكثف", "مكثفات", "انحراف الجهد"],
     softwareAffinity: [/load ?flow/i, /تدفق/],
     modes: ["thinking", "instant"],
-    build: (lang, mode) => (lang === "ar" ? (mode === "instant" ? loadFlowQuickAr : loadFlowPackAr) : (mode === "instant" ? loadFlowQuickEn : loadFlowPackEn)),
+    build: (lang, mode) => {
+      if (lang === "ar") return mode === "instant" ? loadFlowQuickAr : loadFlowPackAr;
+      return mode === "instant" ? loadFlowQuickEn : loadFlowPackEn;
+    },
   },
   {
     id: "solar-pv-pack",
@@ -670,7 +682,10 @@ export const SKILL_REGISTRY: SkillDefinition[] = [
     keywords: ["solar", "pv", "inverter", "string", "شمسي", "شمسيه", "انفرتر", "انفرتار", "سلسلة", "سلاسل", "clipping", "1547"],
     softwareAffinity: [/solar/i, /pv/i, /شمسي/],
     modes: ["thinking", "instant"],
-    build: (lang, mode) => (lang === "ar" ? (mode === "instant" ? solarQuickAr : solarPackAr) : (mode === "instant" ? solarQuickEn : solarPackEn)),
+    build: (lang, mode) => {
+      if (lang === "ar") return mode === "instant" ? solarQuickAr : solarPackAr;
+      return mode === "instant" ? solarQuickEn : solarPackEn;
+    },
   },
   {
     id: "find-skills-discovery",
@@ -690,7 +705,10 @@ export const SKILL_REGISTRY: SkillDefinition[] = [
     ],
     softwareAffinity: [],
     modes: ["thinking", "instant"],
-    build: (lang, mode) => (lang === "ar" ? (mode === "instant" ? findSkillsQuickAr : findSkillsPackAr) : (mode === "instant" ? findSkillsQuickEn : findSkillsPackEn)),
+    build: (lang, mode) => {
+      if (lang === "ar") return mode === "instant" ? findSkillsQuickAr : findSkillsPackAr;
+      return mode === "instant" ? findSkillsQuickEn : findSkillsPackEn;
+    },
   },
   {
     id: "docgen-file-export",
@@ -710,7 +728,10 @@ export const SKILL_REGISTRY: SkillDefinition[] = [
     keywords: ["pdf", "docx", "export", "تصدير", "وورد", "markdown", "مارك داون"],
     softwareAffinity: [],
     modes: ["thinking", "instant"],
-    build: (lang, mode) => (lang === "ar" ? (mode === "instant" ? docgenQuickAr : docgenSkillAr) : (mode === "instant" ? docgenQuickEn : docgenSkillEn)),
+    build: (lang, mode) => {
+      if (lang === "ar") return mode === "instant" ? docgenQuickAr : docgenSkillAr;
+      return mode === "instant" ? docgenQuickEn : docgenSkillEn;
+    },
   },
   {
     id: "sld-drawing-skill",
@@ -725,7 +746,10 @@ export const SKILL_REGISTRY: SkillDefinition[] = [
     keywords: ["sld", "draw", "drawing", "ارسم", "ارسمي", "رسم", "مخطط", "مخططات", "لوحة"],
     softwareAffinity: [],
     modes: ["thinking"],
-    build: (lang, mode) => (mode === "thinking" ? (lang === "ar" ? sldSkillAr : sldSkillEn) : ""),
+    build: (lang, mode) => {
+      if (mode !== "thinking") return "";
+      return lang === "ar" ? sldSkillAr : sldSkillEn;
+    },
   },
 ];
 
@@ -774,6 +798,13 @@ export interface SkillRoutingInput {
 }
 
 const CHAR_PER_TOKEN = 4; // rough Arabic/English mixed-code estimate
+
+/** Technical-floor boost reason per lane (screen/vision combinations). */
+function floorLaneReason(screenCapture: boolean, vision: boolean): string {
+  if (screenCapture && vision) return "live screen + vision lane (technical floor)";
+  if (screenCapture) return "live screen lane (technical floor)";
+  return "vision lane (technical floor)";
+}
 
 /**
  * Deterministic skill router (SkillNet "routing with selection reasons").
@@ -842,9 +873,9 @@ export function routeSkills(input: SkillRoutingInput): SkillRoutingDecision {
     // The two floor ids are alwaysOn identity cores — already guaranteed.
     // This loop stays as a defensive no-op guard for future re-classification.
     const hit = scored.find((x) => x.def.id === id);
-    if (hit && hit.score === 0) {
+    if (hit?.score === 0) {
       hit.score += 2;
-      hit.reasons.push(screenCapture && vision ? "live screen + vision lane (technical floor)" : screenCapture ? "live screen lane (technical floor)" : "vision lane (technical floor)");
+      hit.reasons.push(floorLaneReason(screenCapture, vision));
     }
   }
 
@@ -879,21 +910,28 @@ export function routeSkills(input: SkillRoutingInput): SkillRoutingDecision {
   };
 }
 
+/** Text parts of a multipart content array joined with newlines
+ *  ("" when no part carries a text field). */
+function joinMultipartText(content: Array<{ type?: string; text?: string }>): string {
+  const parts: string[] = [];
+  for (const part of content) {
+    if (part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string") {
+      parts.push((part as { text: string }).text);
+    }
+  }
+  return parts.join("\n");
+}
+
 /** Extract the latest user text (string or multipart content) as the routing
  *  signal. Structural typing — no import cycle with chatbot.ts. */
-export function extractRoutingSignal(messages: Array<{ role: string; content: string | Array<{ type?: string; text?: string }> | unknown }>): string {
+export function extractRoutingSignal(messages: Array<{ role: string; content: unknown }>): string {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
-    if (!m || m.role !== "user") continue;
+    if (m?.role !== "user") continue;
     if (typeof m.content === "string") return m.content;
     if (Array.isArray(m.content)) {
-      const parts: string[] = [];
-      for (const part of m.content) {
-        if (part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string") {
-          parts.push((part as { text: string }).text);
-        }
-      }
-      if (parts.length > 0) return parts.join("\n");
+      const text = joinMultipartText(m.content);
+      if (text.length > 0) return text;
     }
     return "";
   }
@@ -920,6 +958,20 @@ export function logSkillRouting(decision: SkillRoutingDecision, meta?: { lane?: 
   });
 }
 
+/** Per-skill bilingual content validation (ar/en × thinking/instant variants). */
+function validateSkillContent(skill: SkillDefinition): string[] {
+  const problems: string[] = [];
+  for (const lang of ["ar", "en"] as const) {
+    for (const mode of ["thinking", "instant"] as const) {
+      if (!skill.modes.includes(mode)) continue;
+      const content = skill.build(lang, mode);
+      if (content.trim().length === 0) problems.push(`${skill.id}: empty ${lang}/${mode} content`);
+      if (content.length > 0 && content.length < 80) problems.push(`${skill.id}: suspiciously short ${lang}/${mode} content (${content.length} chars)`);
+    }
+  }
+  return problems;
+}
+
 /** Registry integrity check (used by tests + chatbot-doctor). */
 export function validateSkillRegistry(): Array<string> {
   const problems: string[] = [];
@@ -929,14 +981,7 @@ export function validateSkillRegistry(): Array<string> {
     seen.add(skill.id);
     if (!/^[a-z0-9-]+$/.test(skill.id)) problems.push(`bad id format: ${skill.id}`);
     if (skill.phrases.length === 0 && skill.keywords.length === 0) problems.push(`${skill.id}: no triggers`);
-    for (const lang of ["ar", "en"] as const) {
-      for (const mode of ["thinking", "instant"] as const) {
-        if (!skill.modes.includes(mode)) continue;
-        const content = skill.build(lang, mode);
-        if (content.trim().length === 0) problems.push(`${skill.id}: empty ${lang}/${mode} content`);
-        if (content.length > 0 && content.length < 80) problems.push(`${skill.id}: suspiciously short ${lang}/${mode} content (${content.length} chars)`);
-      }
-    }
+    problems.push(...validateSkillContent(skill));
   }
   return problems;
 }

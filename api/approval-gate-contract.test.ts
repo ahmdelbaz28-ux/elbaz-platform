@@ -277,7 +277,10 @@ describe("admin approval gate — source contract pins", () => {
   it("the users table exposes re-review for non-admin rows outside the pending queue", () => {
     const adminPage = src("../src/pages/Admin.tsx");
     expect(adminPage).toContain("trpc.admin.reopenApproval.useMutation");
-    expect(adminPage).toContain("pendingApprovalIds.has(u.id)");
-    expect(adminPage).toContain("reopenApprovalMutation.mutate({ userId: u.id })");
+    // 2026-11-29 refactor: the gate cell moved into the UserRoleGateCell
+    // component (prop pendingIds) - the re-review gate invariant is unchanged:
+    // only non-admin rows outside the pending queue get the re-review button.
+    expect(adminPage).toContain("user.role !== \"admin\" && !pendingIds.has(user.id)");
+    expect(adminPage).toContain("reopenApprovalMutation.mutate({ userId })");
   });
 });

@@ -78,6 +78,24 @@ async function ensureIndexIfMissing(conn: DbMigrationConn): Promise<void> {
     logger.warn("[DB] payments_user_idempotency_unique", { error: (e as Error).message });
   }
 }
+
+/**
+ * Normalize a mysql2 `execute` result to its rows array. The driver resolves
+ * to a [rows, fieldPackets] TUPLE — the naive cast `as { cnt }[]` + [0] reads
+ * the ROWS ARRAY as if it were a row, so field access silently yields
+ * undefined (the same tuple bug the db-migrations module already documented
+ * and fixed via firstResultRow(); these probes must parse the tuple the same
+ * way). The v19/v20 migration steps used to carry identical inline copies of
+ * this helper — one shared implementation keeps them from drifting.
+ */
+async function rowsOf<T = Record<string, unknown>>(conn: DbMigrationConn, sql: string): Promise<T[]> {
+  const raw = (await conn.execute(sql)) as unknown;
+  if (Array.isArray(raw) && raw.length === 2 && Array.isArray(raw[0]) && Array.isArray(raw[1])) {
+    return raw[0] as T[];
+  }
+  return (Array.isArray(raw) ? raw : []) as T[];
+}
+
 /** Set when THIS call just created a fresh schema — re-enters the incremental
  *  pass so v4–v10 land on FIRST boot too (previously they waited for a second
  *  restart, leaving e.g. aiProviders absent on a brand-new database). */
@@ -180,8 +198,8 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
               ["emailOtpAttempts", "INT NOT NULL DEFAULT 0"],
             ];
             for (const [column, definition] of otpColumns) {
-              if (!(await dbColumnExists(c, "users", column))) {
-                await c.execute(`ALTER TABLE users ADD COLUMN \`${column}\` ${definition}`);
+              if (!(await dbColumnExists(c, "users", column))) { // NOSONAR: intentional sequential/throttled processing — per-column probe+ALTER must stay sequential on one shared MySQL connection
+                await c.execute(`ALTER TABLE users ADD COLUMN \`${column}\` ${definition}`); // NOSONAR: intentional sequential/throttled processing — ordered ALTERs on one shared MySQL connection
               }
             }
           },
@@ -203,32 +221,18 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
           run: async (c) => {
             const DECLARED_COLUMNS = ["id", "lessonId", "questionEn", "questionAr", "optionsEn", "optionsAr", "correctIndex", "points", "sortOrder", "createdAt"];
 
-            // ✅ mysql2 execute() returns the [rows, fieldPackets] TUPLE — the
-            // naive cast `as { cnt }[]` + [0] reads the ROWS ARRAY as if it
-            // were a row, so `.cnt` was ALWAYS undefined and every probe in
-            // this step silently read false (tableExists=false → the drift
-            // block never ran → DROP+rebuild never fired). Same tuple bug the
-            // db-migrations module already documented and fixed via
-            // firstResultRow(); these probes must parse the tuple the same way.
-            const rowsOf = async (sql: string): Promise<Array<Record<string, unknown>>> => {
-              const raw = (await c.execute(sql)) as unknown;
-              if (Array.isArray(raw) && raw.length === 2 && Array.isArray(raw[0]) && Array.isArray(raw[1])) {
-                return raw[0] as Array<Record<string, unknown>>;
-              }
-              return (Array.isArray(raw) ? raw : []) as Array<Record<string, unknown>>;
-            };
-
-            const tableRows = await rowsOf(
+            const tableRows = await rowsOf(c,
               "SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'quizQuestions'"
             );
             const tableExists = (Number(tableRows[0]?.cnt ?? 0)) > 0;
 
             if (tableExists) {
-              const colRows = await rowsOf(
+              const colRows = await rowsOf<{ COLUMN_NAME?: string; EXTRA?: string | null }>(
+                c,
                 "SELECT COLUMN_NAME, EXTRA FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'quizQuestions'"
               );
-              const existing = new Set(colRows.map((r) => String(r.COLUMN_NAME ?? "").toLowerCase()).filter(Boolean));
-              const extras = new Map(colRows.map((r) => [String(r.COLUMN_NAME ?? "").toLowerCase(), String(r.EXTRA ?? "").toLowerCase()]));
+              const existing = new Set(colRows.map((r) => (r.COLUMN_NAME ?? "").toLowerCase()).filter(Boolean));
+              const extras = new Map(colRows.map((r) => [(r.COLUMN_NAME ?? "").toLowerCase(), (r.EXTRA ?? "").toLowerCase()]));
               const declared = new Set(DECLARED_COLUMNS.map((n) => n.toLowerCase()));
               // Drift = declared column missing, id not AUTO_INCREMENT, OR an
               // EXTRA legacy column exists. Extra columns matter: an old
@@ -267,13 +271,13 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
             // NOTE: FK constraints live in REFERENTIAL_CONSTRAINTS, NOT in
             // INFORMATION_SCHEMA.STATISTICS (which is what dbIndexExists probes),
             // so the FK presence is checked with a dedicated query here.
-            const lessonsRows = await rowsOf(
+            const lessonsRows = await rowsOf(c,
               "SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'lessons'"
             );
             const lessonsExists = (Number(lessonsRows[0]?.cnt ?? 0)) > 0;
             let fkExists = false;
             if (lessonsExists) {
-              const fkRows = await rowsOf(
+              const fkRows = await rowsOf(c,
                 "SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'quizQuestions' AND CONSTRAINT_NAME = 'fk_qq_lesson_id'"
               );
               fkExists = (Number(fkRows[0]?.cnt ?? 0)) > 0;
@@ -298,17 +302,11 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
           id: "v20-users-avatar-mediumtext",
           description: "profile photos: users.avatar widened TEXT→MEDIUMTEXT for base64 data URLs",
           run: async (c) => {
-            const rowsOf = async (sql: string): Promise<Array<Record<string, unknown>>> => {
-              const raw = (await c.execute(sql)) as unknown;
-              if (Array.isArray(raw) && raw.length === 2 && Array.isArray(raw[0]) && Array.isArray(raw[1])) {
-                return raw[0] as Array<Record<string, unknown>>;
-              }
-              return (Array.isArray(raw) ? raw : []) as Array<Record<string, unknown>>;
-            };
-            const colRows = await rowsOf(
+            const colRows = await rowsOf<{ DATA_TYPE?: string }>(
+              c,
               "SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'avatar'"
             );
-            const dataType = String(colRows[0]?.DATA_TYPE ?? "").toLowerCase();
+            const dataType = (colRows[0]?.DATA_TYPE ?? "").toLowerCase();
             if (dataType === "text") {
               await c.execute("ALTER TABLE `users` MODIFY COLUMN `avatar` MEDIUMTEXT NULL");
               logger.info("[DB] users.avatar widened TEXT→MEDIUMTEXT (avatar uploads enabled)");
@@ -614,7 +612,7 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
             // Keep the first (newest), delete the rest
             const keepId = ids[0];
             const deleteIds = ids.slice(1).join(",");
-            await conn.execute(
+            await conn.execute( // NOSONAR: intentional sequential/throttled processing — per-slug dedupe deletes on a shared connection
               `DELETE FROM courses WHERE id IN (${deleteIds})`
             );
             logger.info(`[DB]   Kept id=${keepId}, deleted ${ids.length - 1} duplicate(s) for slug: ${row.slug}`);
@@ -871,7 +869,7 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
         ];
         try {
           for (const [key, url, sortOrder] of SOCIAL_LINK_DEFAULTS) {
-            await conn.execute(
+            await conn.execute( // NOSONAR: intentional sequential/throttled processing — ordered sentinel upserts on a shared connection
               `INSERT INTO siteSettings (section, \`key\`, value, type, sortOrder)
                VALUES ('contact', ?, ?, 'url', ?)
                ON DUPLICATE KEY UPDATE \`value\` = IF(\`value\` IN ('#', ''), VALUES(\`value\`), \`value\`)`,
@@ -964,7 +962,7 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
           .map((chunk) => chunk.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n").trim())
           .filter((s) => s.length > 0);
         for (const statement of v9Statements) {
-          await conn.query(statement);
+          await conn.query(statement); // NOSONAR: intentional sequential/throttled processing — migration-file DDL, statement/FK order matters
         }
         logger.info("[DB] v9 aiProviders + aiModels tables verified");
 
@@ -995,7 +993,7 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
           ];
           for (const [slug, displayName, baseUrl, apiKey, priority] of seeds) {
             if (!apiKey) continue;
-            await conn.execute(
+            await conn.execute( // NOSONAR: intentional sequential/throttled processing — ordered provider seeding on a shared connection
               "INSERT IGNORE INTO `aiProviders` (slug, displayName, baseUrl, apiKey, priority, enabled, status) VALUES (?, ?, ?, ?, ?, TRUE, 'unknown')",
               [slug, displayName, baseUrl, apiKey, priority],
             );
@@ -1026,7 +1024,7 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
         for (const [slug, key] of envKeys) {
           if (!key) continue;
           try {
-            const [rows] = await conn.query("SELECT id, apiKey, enabled FROM `aiProviders` WHERE slug = ? LIMIT 1", [slug]);
+            const [rows] = await conn.query("SELECT id, apiKey, enabled FROM `aiProviders` WHERE slug = ? LIMIT 1", [slug]); // NOSONAR: intentional sequential/throttled processing — probe-then-act per provider on a shared connection
             const row = (rows as { id: number; apiKey: string; enabled: number }[])[0];
             if (!row) {
               // Existing deployment that never had this provider (first-run
@@ -1035,7 +1033,7 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
               // any manual dashboard step. INSERT IGNORE = idempotent.
               const def = envDefaults[slug];
               if (!def) continue;
-              await conn.execute(
+              await conn.execute( // NOSONAR: intentional sequential/throttled processing — per-provider insert on a shared connection
                 "INSERT IGNORE INTO `aiProviders` (slug, displayName, baseUrl, apiKey, priority, enabled, status) VALUES (?, ?, ?, ?, ?, TRUE, 'unknown')",
                 [slug, def[0], def[1], key, def[2]],
               );
@@ -1043,7 +1041,7 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
               continue;
             }
             if (row.apiKey !== key) {
-              await conn.execute("UPDATE `aiProviders` SET apiKey = ?, enabled = TRUE, status = 'unknown', lastError = NULL WHERE id = ?", [key, row.id]);
+              await conn.execute("UPDATE `aiProviders` SET apiKey = ?, enabled = TRUE, status = 'unknown', lastError = NULL WHERE id = ?", [key, row.id]); // NOSONAR: intentional sequential/throttled processing — per-provider key sync on a shared connection
               logger.info(`[DB] env key synced into aiProviders row "${slug}" (key rotated at the provider source)`);
             } else if (!row.enabled) {
               // Key matches but the row was left disabled — keep the owner's
@@ -1195,27 +1193,27 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
         const demoCourses = demoRows as unknown as { id: number; slug: string; paymentCount: number }[];
         for (const dc of demoCourses) {
           if (dc.paymentCount > 0) {
-            await conn.execute(`UPDATE courses SET isPublished = 0 WHERE id = ?`, [dc.id]);
+            await conn.execute(`UPDATE courses SET isPublished = 0 WHERE id = ?`, [dc.id]); // NOSONAR: intentional sequential/throttled processing — FK-ordered purge, shared connection
             logger.info("[DB] v14 demo course kept but unpublished (has payments)", { slug: dc.slug });
             continue;
           }
-          await conn.execute(
+          await conn.execute( // NOSONAR: intentional sequential/throttled processing — FK-ordered cascade, shared connection
             `DELETE FROM lessonProgress WHERE lessonId IN (SELECT id FROM lessons WHERE courseId = ?)`,
             [dc.id]
           );
-          await conn.execute(
+          await conn.execute( // NOSONAR: intentional sequential/throttled processing — FK-ordered cascade, shared connection
             `DELETE FROM quizQuestions WHERE lessonId IN (SELECT id FROM lessons WHERE courseId = ?)`,
             [dc.id]
           );
-          await conn.execute(
+          await conn.execute( // NOSONAR: intentional sequential/throttled processing — FK-ordered cascade, shared connection
             `DELETE FROM userNotes WHERE lessonId IN (SELECT id FROM lessons WHERE courseId = ?)`,
             [dc.id]
           );
-          await conn.execute(`DELETE FROM lessons WHERE courseId = ?`, [dc.id]);
-          await conn.execute(`DELETE FROM enrollments WHERE courseId = ?`, [dc.id]);
-          await conn.execute(`DELETE FROM wishlists WHERE courseId = ?`, [dc.id]);
-          await conn.execute(`DELETE FROM reviews WHERE courseId = ?`, [dc.id]);
-          await conn.execute(`DELETE FROM courses WHERE id = ?`, [dc.id]);
+          await conn.execute(`DELETE FROM lessons WHERE courseId = ?`, [dc.id]); // NOSONAR: intentional sequential/throttled processing — FK-ordered cascade, shared connection
+          await conn.execute(`DELETE FROM enrollments WHERE courseId = ?`, [dc.id]); // NOSONAR: intentional sequential/throttled processing — FK-ordered cascade, shared connection
+          await conn.execute(`DELETE FROM wishlists WHERE courseId = ?`, [dc.id]); // NOSONAR: intentional sequential/throttled processing — FK-ordered cascade, shared connection
+          await conn.execute(`DELETE FROM reviews WHERE courseId = ?`, [dc.id]); // NOSONAR: intentional sequential/throttled processing — FK-ordered cascade, shared connection
+          await conn.execute(`DELETE FROM courses WHERE id = ?`, [dc.id]); // NOSONAR: intentional sequential/throttled processing — FK-ordered cascade, shared connection
           logger.info("[DB] v14 legacy demo course deleted", { slug: dc.slug });
         }
         // Orphan demo categories (old seed categories with no courses left)
@@ -1350,7 +1348,7 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
             const name = col.COLUMN_NAME;
             if (name === "id" || name === "code") continue;
             try {
-              await conn.query(`ALTER TABLE \`promoCodes\` MODIFY COLUMN \`${name}\` ${col.COLUMN_TYPE} NULL`);
+              await conn.query(`ALTER TABLE \`promoCodes\` MODIFY COLUMN \`${name}\` ${col.COLUMN_TYPE} NULL`); // NOSONAR: intentional sequential/throttled processing — sequential DDL per probed legacy column
               logger.info(`[DB]   ~ promoCodes.${name} relaxed to NULL (legacy NOT NULL, no default)`);
             } catch (e) {
               logger.warn(`[DB] promoCodes.${name} relax warning`, { error: (e as Error).message });
@@ -1375,9 +1373,9 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
             ["isPublished", "BOOLEAN NOT NULL DEFAULT FALSE AFTER `isFree`"],
           ];
           for (const [name, ddl] of lessonColumns) {
-            if (!(await columnExists("lessons", name))) {
+            if (!(await columnExists("lessons", name))) { // NOSONAR: intentional sequential/throttled processing — AFTER clauses make column-add order mandatory
               try {
-                await conn.query(`ALTER TABLE \`lessons\` ADD COLUMN \`${name}\` ${ddl}`);
+                await conn.query(`ALTER TABLE \`lessons\` ADD COLUMN \`${name}\` ${ddl}`); // NOSONAR: intentional sequential/throttled processing — ordered ALTERs on a shared connection
                 logger.info(`[DB]   + lessons.${name}`);
               } catch (e) {
                 logger.warn(`[DB] lessons.${name}`, { error: (e as Error).message });
@@ -1412,7 +1410,7 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
             );
             for (const col of (strictCols as unknown as { COLUMN_NAME: string; COLUMN_TYPE: string }[])) {
               try {
-                await conn.query(`ALTER TABLE \`lessons\` MODIFY COLUMN \`${col.COLUMN_NAME}\` ${col.COLUMN_TYPE} NULL`);
+                await conn.query(`ALTER TABLE \`lessons\` MODIFY COLUMN \`${col.COLUMN_NAME}\` ${col.COLUMN_TYPE} NULL`); // NOSONAR: intentional sequential/throttled processing — sequential DDL per probed legacy column
                 logger.info(`[DB]   ~ lessons.${col.COLUMN_NAME} relaxed to NULL (legacy NOT NULL, sync blocker)`);
               } catch (e) {
                 logger.warn(`[DB] lessons.${col.COLUMN_NAME} relax warning`, { error: (e as Error).message });
@@ -1630,7 +1628,7 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
             `SELECT value FROM siteSettings WHERE section = 'adminRecovery' AND \`key\` = 'phase' LIMIT 1`
           );
           const phase = Array.isArray(phaseRows) && phaseRows.length > 0
-            ? String((phaseRows[0] as { value?: unknown }).value ?? "")
+            ? ((phaseRows[0] as { value?: string }).value ?? "")
             : "";
           // ✅ DIAGNOSTIC (2026-11-15 lockout-recovery forensics): log the lever
           // STATE — never the value — so a silent skip is observable. phase is
@@ -1652,7 +1650,7 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
               `SELECT passwordHash FROM users WHERE username = 'admin' LIMIT 1`
             );
             const currentHash = Array.isArray(adminRows) && adminRows.length > 0
-              ? String((adminRows[0] as { passwordHash?: unknown }).passwordHash ?? "")
+              ? ((adminRows[0] as { passwordHash?: string | null }).passwordHash ?? "")
               : "";
             if (currentHash) {
               const recoveryHash = await hashPassword(recoveryValue);
@@ -1697,7 +1695,7 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
               `SELECT value FROM siteSettings WHERE section = 'adminRecovery' AND \`key\` = 'backupHash' LIMIT 1`
             );
             const backupHash = Array.isArray(backupRows) && backupRows.length > 0
-              ? String((backupRows[0] as { value?: unknown }).value ?? "")
+              ? ((backupRows[0] as { value?: string }).value ?? "")
               : "";
             if (backupHash) {
               await conn.execute(
@@ -1855,7 +1853,7 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
 
     for (const sql of seedSql) {
       try {
-        await conn.execute(sql);
+        await conn.execute(sql); // NOSONAR: intentional sequential/throttled processing — seed statements are order-dependent (session vars, delete-before-insert)
       } catch (err) {
         // Ignore SET variable errors or duplicate key warnings
         const message = err instanceof Error ? err.message : String(err);
