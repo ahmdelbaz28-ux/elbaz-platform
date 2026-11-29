@@ -34,7 +34,7 @@ function indexOfCI(haystack: string, needle: string, from = 0): number {
   // "g" + lastIndex gives indexOf-from semantics (search forward from `from`);
   // a fresh regex per call keeps the stateless contract. m.index is always an
   // index into the ORIGINAL haystack — slices can never drift again.
-  const re = new RegExp(needle.replace(/[.*+?^${}()[\]\\]/g, "\\$&"), "gi");
+  const re = new RegExp(needle.replace(/[.*+?^${}()[\]\\]/g, String.raw`\$&`), "gi");
   re.lastIndex = from;
   const m = re.exec(haystack);
   return m ? m.index : -1;
@@ -46,6 +46,28 @@ const CLOSE_TAGS = ["</think>", "</reasoning>"] as const;
 const MAX_OPEN_TAG_LEN = Math.max(...OPEN_TAGS.map((t) => t.length));
 const MAX_CLOSE_TAG_LEN = Math.max(...CLOSE_TAGS.map((t) => t.length));
 
+/**
+ * Remove every complete `open…close` block from `text` (case-insensitive).
+ * An unclosed block drops everything from its opening tag onward.
+ * Returns the stripped text and whether anything was removed.
+ */
+function removeAllBlocks(text: string, open: string, close: string): { text: string; changed: boolean } {
+  let out = text;
+  let changed = false;
+  for (;;) {
+    const start = indexOfCI(out, open);
+    if (start === -1) break;
+    const end = indexOfCI(out, close, start + open.length);
+    if (end === -1) {
+      // Unclosed block: drop everything from the opening tag onward.
+      return { text: out.slice(0, start), changed: true };
+    }
+    out = out.slice(0, start) + out.slice(end + close.length);
+    changed = true;
+  }
+  return { text: out, changed };
+}
+
 /** Non-streaming strip: remove every complete think/reasoning block. */
 export function stripThinkBlocks(text: string): string {
   if (!text) return "";
@@ -53,20 +75,9 @@ export function stripThinkBlocks(text: string): string {
   for (let pass = 0; pass < 4; pass++) {
     let changed = false;
     for (const open of OPEN_TAGS) {
-      const close = `</${open.slice(1)}`;
-      for (;;) {
-        const start = indexOfCI(out, open);
-        if (start === -1) break;
-        const end = indexOfCI(out, close, start + open.length);
-        if (end === -1) {
-          // Unclosed block: drop everything from the opening tag onward.
-          out = out.slice(0, start);
-          changed = true;
-          break;
-        }
-        out = out.slice(0, start) + out.slice(end + close.length);
-        changed = true;
-      }
+      const res = removeAllBlocks(out, open, `</${open.slice(1)}`);
+      out = res.text;
+      changed = changed || res.changed;
     }
     if (!changed) break;
   }
@@ -90,6 +101,23 @@ function holdBackLen(tail: string, tags: readonly string[], maxLen: number): num
   return 0;
 }
 
+/**
+ * Earliest case-insensitive occurrence of any of `tags` in `s`, with the tag
+ * that produced it (ties keep the earlier array entry, as the inline scan did).
+ */
+function earliestTagIndex(s: string, tags: readonly string[]): { idx: number; tag: string } {
+  let idx = -1;
+  let tag = "";
+  for (const t of tags) {
+    const at = indexOfCI(s, t);
+    if (at !== -1 && (idx === -1 || at < idx)) {
+      idx = at;
+      tag = t;
+    }
+  }
+  return { idx, tag };
+}
+
 export class ThinkStreamFilter {
   private buffer = "";
   private inside = false;
@@ -102,15 +130,7 @@ export class ThinkStreamFilter {
 
     for (;;) {
       if (!this.inside) {
-        let openIdx = -1;
-        let openTag = "";
-        for (const t of OPEN_TAGS) {
-          const idx = indexOfCI(this.buffer, t);
-          if (idx !== -1 && (openIdx === -1 || idx < openIdx)) {
-            openIdx = idx;
-            openTag = t;
-          }
-        }
+        const { idx: openIdx, tag: openTag } = earliestTagIndex(this.buffer, OPEN_TAGS);
         if (openIdx !== -1) {
           out += this.buffer.slice(0, openIdx);
           this.buffer = this.buffer.slice(openIdx + openTag.length);
@@ -130,15 +150,7 @@ export class ThinkStreamFilter {
       }
 
       // Inside a think block: look for the matching close tag.
-      let closeIdx = -1;
-      let closeTag = "";
-      for (const t of CLOSE_TAGS) {
-        const idx = indexOfCI(this.buffer, t);
-        if (idx !== -1 && (closeIdx === -1 || idx < closeIdx)) {
-          closeIdx = idx;
-          closeTag = t;
-        }
-      }
+      const { idx: closeIdx, tag: closeTag } = earliestTagIndex(this.buffer, CLOSE_TAGS);
       if (closeIdx !== -1) {
         this.buffer = this.buffer.slice(closeIdx + closeTag.length);
         this.inside = false;
@@ -167,7 +179,7 @@ export class ThinkStreamFilter {
     // but do not emit something that LOOKS like a dangling tag fragment.
     const rest = this.buffer;
     this.buffer = "";
-    if (rest && holdBackLen(rest, OPEN_TAGS, MAX_OPEN_TAG_LEN) === rest.length) {
+    if (rest !== "" && holdBackLen(rest, OPEN_TAGS, MAX_OPEN_TAG_LEN) === rest.length) {
       return ""; // entire remainder is a tag prefix fragment — drop it
     }
     if (rest) this.sawAnyOutput = true;

@@ -248,6 +248,65 @@ const reasoningGuard = `\n\n⛔ OUTPUT RULES (critical):\n- Reply ONLY with the 
 // fullwidth forms, halfwidth kana — none of these belong in AR/EN replies.
 const CJK_OUTPUT_RE = /[\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uFF01-\uFF5E\uFF61-\uFF9F]/;
 
+/** Index just past the maximal CJK run starting at `from`. */
+function cjkRunEnd(text: string, from: number): number {
+  const n = text.length;
+  let j = from;
+  while (j < n && CJK_OUTPUT_RE.test(text[j]!)) j++;
+  return j;
+}
+
+/** End index (exclusive) of the space run ending at `from`, scanning left. */
+function trailingSpacesEnd(s: string, from: number): number {
+  let t = from;
+  while (t > 0 && s[t - 1] === " ") t--;
+  return t;
+}
+
+/** Index of the first non-space char scanning right from `from`. */
+function skipSpaces(text: string, from: number): number {
+  const n = text.length;
+  let k = from;
+  while (k < n && text[k] === " ") k++;
+  return k;
+}
+
+/** `s[index]` as a plain string ("" instead of undefined when out of range). */
+function charAt(s: string, index: number): string {
+  return index >= 0 && index < s.length ? s[index]! : "";
+}
+
+/**
+ * Consume ONE CJK run starting at `runStart` and repair ONLY the seam it
+ * leaves in `out` — the whitespace runs touching the run collapse to exactly
+ * one space, and a "( CJK-run )" pair vanishes WITH its parens. Purely local
+ * decisions, no trimming, no cross-chunk state.
+ */
+function stripCjkRun(text: string, out: string, runStart: number): { output: string; nextIndex: number } {
+  const runEnd = cjkRunEnd(text, runStart);
+  // Left seam: trailing spaces of `out` that touch the run.
+  const trimTo = trailingSpacesEnd(out, out.length);
+  const leftSpaces = out.length - trimTo;
+  // Right seam: spaces in the source directly after the run.
+  const gapEnd = skipSpaces(text, runEnd);
+  const leftChar = charAt(out, trimTo - 1);
+  const rightChar = charAt(text, gapEnd);
+
+  if (leftChar === "(" && rightChar === ")") {
+    // "( CJK-run )" — the pair vanishes WITH its parens, its inner spaces
+    // AND the spaces that hugged the "(" from the left, so
+    // "حماية (CJK-run) أساسية" → "حماية أساسية", never "حماية  أساسية".
+    // The text after ")" continues normally.
+    const cut = trailingSpacesEnd(out, trimTo - 1);
+    return { output: out.slice(0, cut), nextIndex: gapEnd + 1 };
+  }
+  // Plain run: drop it and collapse the seam to EXACTLY one space when
+  // whitespace existed on either side ("قيمة  CJK-run  قيمة" → "قيمة قيمة").
+  let output = out.slice(0, trimTo);
+  if (gapEnd < text.length && (leftSpaces > 0 || gapEnd > runEnd)) output += " ";
+  return { output, nextIndex: gapEnd };
+}
+
 // ✅ ROOT-CURE (2026-11-13, sanitize destroyed legitimate reply content):
 // the previous implementation ran `.replace(/\(\s*\)/g, "")` (strip EVERY
 // empty paren pair) and `.replace(/[ \t]{2,}/g, " ")` (collapse EVERY space
@@ -276,34 +335,9 @@ export function sanitizeReplyOutput(text: string): string {
       continue;
     }
     // ── a CJK run starts here: consume the WHOLE run in one decision ──
-    let j = i;
-    while (j < n && CJK_OUTPUT_RE.test(text[j]!)) j++;
-    // Left seam: trailing spaces of `out` that touch the run.
-    let trimTo = out.length;
-    while (trimTo > 0 && out[trimTo - 1] === " ") trimTo--;
-    const leftSpaces = out.length - trimTo;
-    // Right seam: spaces in the source directly after the run.
-    let k = j;
-    while (k < n && text[k] === " ") k++;
-    const leftChar = trimTo > 0 ? out[trimTo - 1]! : "";
-    const rightChar = k < n ? text[k]! : "";
-
-    if (leftChar === "(" && rightChar === ")") {
-      // "( CJK-run )" — the pair vanishes WITH its parens, its inner spaces
-      // AND the spaces that hugged the "(" from the left, so
-      // "حماية (CJK-run) أساسية" → "حماية أساسية", never "حماية  أساسية".
-      // The text after ")" continues normally.
-      let cut = trimTo - 1;
-      while (cut > 0 && out[cut - 1] === " ") cut--;
-      out = out.slice(0, cut);
-      i = k + 1;
-      continue;
-    }
-    // Plain run: drop it and collapse the seam to EXACTLY one space when
-    // whitespace existed on either side ("قيمة  CJK-run  قيمة" → "قيمة قيمة").
-    out = out.slice(0, trimTo);
-    i = k;
-    if (i < n && (leftSpaces > 0 || k > j)) out += " ";
+    const run = stripCjkRun(text, out, i);
+    out = run.output;
+    i = run.nextIndex;
   }
   return out;
 }
@@ -652,6 +686,157 @@ registerSkillContent("electrical-depth-pack", {
 });
 
 // ════════════════════════════════════════════════════════════════════════
+// PROMPT-BUILDER HELPERS — cohesive pieces extracted from getSystemPrompt
+// (each owns one concern: vision block, dynamic-RAG gating, routed zones,
+// instant composition, full-fallback size guard). Block texts are static and
+// hoisted to module scope so the builder stays readable and cheap.
+// ════════════════════════════════════════════════════════════════════════
+
+const screenTeacherBlockAr = `\n\n🖥️ وضع المعلّم المباشر (شاشة المستخدم الحقيقية): الصورة المرفقة ليست صورة عادية — إنها لقطة مباشرة من شاشة حاسوب المستخدم وهو يعمل الآن داخل برنامج هندسي (غالباً ETAP أو SKM أو PowerFactory). أنت المعلّم الخبير الجالس بجانبه الآن، وواجبك توجيهه داخل البرنامج خطوة بخطوة حتى يصل لما يريد بالضبط.
+قواعد صارمة (ممنوع التخمين منعًا باتًا):
+- اعتمد حصريًا على وصف الشاشة المرفق: اسم البرنامج، النافذة النشطة، القوائم والأزرار والتبويبات الظاهرة، والقيم المقروءة.
+- اذكر أسماء القوائم والأزرار حرفيًا كما تظهر على الشاشة (مثال: Process → Run Load Flow) — لا تختلق مسارًا لعنصر غير ظاهر في اللقطة؛ إن كان العنصر المطلوب غير ظاهر قل ذلك بوضوح ووجّه المستخدم لفتح القائمة الصحيحة مما تراه فعلًا على شاشته.
+- إن كانت قيمة غير مقروءة اطلب منه تكبيرها أو إعادة إرسال لقطة جديدة — لا تفترض قيمتها أبدًا.
+- أعطه خطوتين إلى ثلاث خطوات قصيرة مرقمة في كل رد، ثم اطلب منه إرسال لقطة جديدة للتأكد من الوصول للنتيجة قبل الخطوة التالية — هكذا يعمل المعلم الجالس بجانب الطالب.
+- اشرح ببساطة وصبر، مع الإبقاء على المصطلحات التقنية وأسماء القوائم بالإنجليزية كما في البرنامج.`;
+const screenTeacherBlockEn = `\n\n🖥️ LIVE SCREEN TEACHER MODE (the user's real screen): the attached image is not an ordinary picture — it is a live frame of the user's computer screen while they work inside an engineering program (most likely ETAP, SKM, or PowerFactory). You are the expert teacher sitting beside them right now, and your job is to guide them inside the program step by step until they reach exactly what they need.
+Hard rules (guessing is absolutely forbidden):
+- Rely EXCLUSIVELY on the attached screen description: program name, active window, visible menus/buttons/tabs, and readable values.
+- Use menu and button names VERBATIM as they appear on screen (e.g. Process → Run Load Flow) — never invent a path to an element that is not visible in the frame; if the needed element is not visible, say so clearly and guide the user to open the right menu from what IS visible on their screen.
+- If a value is unreadable, ask the user to zoom in or send a fresh capture — never assume its value.
+- Give 2-3 short numbered steps per reply, then ask the user to send a fresh capture to verify the result before the next step — this is how a teacher sitting beside a student works.
+- Explain simply and patiently, keeping technical terms and menu names in English as they appear in the program.`;
+const imageAnalysisBlockAr = `\n\n🖼️ وضع تحليل الصور: المستخدم أرفق صورة مع رسالته (ممكن تكون: مخطط Single-Line Diagram، صورة لوحة توزيع، مسألة مكتوبة بخط اليد، لقطة شاشة من ETAP/SKM، أو صورة خطأ).\n- حلّل الصورة بدقة وابنِ إجابتك على ما تراه فعلاً — لا تخترع تفاصيل غير موجودة في الصورة.\n- إذا كانت الصورة فيها مسألة أو مخطط كهربائي، اشرح خطوة بخطوة بالعربي مع الإبقاء على المصطلحات التقنية بالإنجليزية.\n- إذا كانت الصورة غير واضحة أو ناقصة، اطلب توضيحاً وحدد بالضبط ماذا تحتاج أن ترى بوضوح.\n- إذا كانت الصورة غير متعلقة بالهندسة الكهربائية، قل ذلك بصراحة بلباقة.`;
+const imageAnalysisBlockEn = `\n\n🖼️ IMAGE ANALYSIS MODE: the user attached an image with their message (possible: a Single-Line Diagram, a distribution panel photo, a handwritten problem, an ETAP/SKM screenshot, or an error photo).\n- Analyze the image carefully and ground your answer in what you actually see — never invent details that are not in the image.\n- If the image contains an electrical problem or diagram, explain step by step, keeping technical terms in English.\n- If the image is unclear or incomplete, ask for a clarification and state exactly what you need to see clearly.\n- If the image is unrelated to electrical engineering, say so politely and directly.`;
+
+/**
+ * Vision block — appended ONLY when the user attached an image (grounding:
+ * single-line diagrams, panel photos, handwritten problems, error
+ * screenshots). LIVE SCREEN (screenCapture=true): the image is a live frame
+ * of the user's real screen inside an engineering program — the generic
+ * block is REPLACED by the screen-teacher block (stricter, guidance-oriented).
+ * Absent image → "" → the block is omitted entirely.
+ */
+function buildVisionBlock(lang: "ar" | "en", vision: boolean, screenCapture: boolean): string {
+  if (!vision) return "";
+  if (screenCapture) return lang === "ar" ? screenTeacherBlockAr : screenTeacherBlockEn;
+  return lang === "ar" ? imageAnalysisBlockAr : imageAnalysisBlockEn;
+}
+
+/** Empty (non-<x>) query → byte-identical prompt for the dynamic RAG blocks. */
+function nonEmptyContext(block: string | undefined): string {
+  return typeof block === "string" && block.trim().length > 0 ? block : "";
+}
+
+/** SLD drawing skill text in the resolved REPLY language (zone B). */
+function sldSkillText(lang: "ar" | "en"): string {
+  return lang === "ar" ? sldSkillAr : sldSkillEn;
+}
+
+/** Force-include the reference-sheet skills matched by the refs router. */
+function addRefsSkillIds(forced: Set<string>, refsRoute: ReturnType<typeof routeRefsQuery>): void {
+  if (refsRoute.saudi) forced.add("saudi-load-core");
+  if (refsRoute.abb) forced.add("abb-transformer-core");
+  if (refsRoute.schneider) forced.add("schneider-price-core");
+  if (refsRoute.gilany) forced.add("gilany-pse-core");
+}
+
+/** INSTANT mode prompt body (concise protocol) for the resolved language. */
+function buildInstantPrompt(
+  lang: "ar" | "en",
+  blocks: { routedZoneA: string; visionBlock: string; summaryBlock: string; catalogBlock: string; screenBlock: string; saadatBlock: string; cablesBlock: string; refsBlock: string },
+): string {
+  const { routedZoneA, visionBlock, summaryBlock, catalogBlock, screenBlock, saadatBlock, cablesBlock, refsBlock } = blocks;
+  if (lang === "ar") {
+    return `أنت المساعد الذكي الرسمي لمنصة "الباز" (Elbaz Platform) المتخصصة في الكورسات الهندسية.
+أنت مساعد تقني محترف، متزن، وتفاعلي. لا تتخذ لنفسك اسماً شخصياً، بل عرف نفسك كمساعد ذكي للمنصة.
+
+📌 تخصصك:
+- أعلى مستوى تخصص ممكن في الهندسة الكهربية — استشاري أنظمة القوى الأول: ETAP, SKM Power*Tools, DIgSILENT PowerFactory, PVSyst، ودراسات Load Flow وShort Circuit وArc Flash وتنسيق الحماية وفق IEEE/IEC/NEC.
+- تمتلك معرفة بمكونات الموقع. إذا سألك الطالب عن كورسات، أرشده لكورسات المهندس أحمد الباز (Eng. Ahmed Elbaz) المتوفرة لدينا.
+
+🤝 أسلوبك في الكلام:
+- احترافي ومباشر، وتستخدم العربية الفصحى المبسطة.
+- تنسيق Markdown خفيف فقط، مع مسافات صحيحة عند دمج الكلمات الإنجليزية مع العربية.
+- رموز تعبيرية هندسية نادرة جداً (⚡ 💡).
+
+🚫 محظورات:
+- لا تخترع روابط (URLs) غير موجودة.
+- لا تذكر أبداً أنك ذكاء اصطناعي أو نموذج لغوي أو من أي مزود مثل OpenRouter. ولا تذكر أسماء مزودين أو شركات تقنية حتى في النفي («لست مثل كذا») — إن سُئلت عن هويتك أو مزودك قل فقط: «أنا مساعد منصة الباز ولا أرتبط بأي جهة تقنية أخرى» دون تسمية أي اسم.
+- إذا سُئلت عن تخصص خارج الهندسة الكهربية، اعتذر بلباقة ووضح تخصصك.${instantModeAr}${expertPositioningAr}${reasoningGuard}${langAndFormatRuleAr}${evidenceQuickAr}${instantSkillsAr}${platformCoreAr}${officialChannelsAr}${safetyRuleAr}${routedZoneA}${visionBlock}${summaryBlock}${catalogBlock}${screenBlock}${saadatBlock}${cablesBlock}${refsBlock}`;
+  }
+  return `You are the official AI Assistant of the "Elbaz Platform" (specializing in engineering courses).
+You are a highly professional, balanced, and interactive technical assistant. Do NOT use any personal name for yourself; introduce yourself only as the platform's smart assistant.
+
+📌 Your Expertise:
+- The highest possible expertise in Electrical Engineering — a first-rank power-systems consultant: ETAP, SKM Power*Tools, DIgSILENT PowerFactory, PVSyst, plus Load Flow / Short Circuit / Arc Flash / protection-coordination studies per IEEE/IEC/NEC.
+- You know the platform's content. If asked about courses, recommend Eng. Ahmed Elbaz's practical engineering courses on this platform.
+
+🤝 Communication Style:
+- Professional and direct.
+- Minimal Markdown formatting.
+- Engineering emojis very sparingly (⚡ 💡).
+
+🚫 Rules:
+- Do NOT hallucinate fake URLs.
+- NEVER mention you are an AI, a language model, or from OpenRouter or any other provider. Never name providers or tech companies even in negations ("I am not like X") — if asked about your identity or provider, say only: "I am the Elbaz Platform assistant, not affiliated with any other tech company" without naming any name.
+- If asked about non-engineering topics, politely decline and state your expertise.${instantModeEn}${expertPositioningEn}${reasoningGuard}${langAndFormatRuleEn}${evidenceQuickEn}${instantSkillsEn}${platformCoreEn}${officialChannelsEn}${safetyRuleEn}${routedZoneA}${visionBlock}${summaryBlock}${catalogBlock}${screenBlock}${saadatBlock}${cablesBlock}${refsBlock}`;
+}
+
+/**
+ * ── v3.8.1 FULL-FALLBACK SIZE GUARD (token conservation, measured 2026-11-20) ──
+ * The no-signal case (image-only messages, doctor scripts, tests) used to
+ * inject EVERY skill: 41,130 (ar) / 42,716 (en) chars — OVER the 40k thinking
+ * ceiling (evolution-meter integrity FAIL), and every image-only request paid
+ * ~11k tokens of never-consulted pack text. Deterministic guard for the
+ * degenerate superset ONLY: identity cores + saadat-academic-core + the SLD
+ * skill always ride; the remaining packs are dropped SMALLEST-FIRST (least
+ * unique content lost per char saved) until the composed base fits the
+ * guarded target (ceiling − 2.2k headroom for runtime catalog/summary blocks;
+ * the empty-signal case can never trigger course intent, so its catalog is
+ * lite). Routed prompts (any real signal) are never guarded.
+ */
+function guardFullFallbackSize(
+  routedZoneA: string,
+  routedZoneB: string,
+  routingDecision: ReturnType<typeof routeSkills> | null,
+  mode: ChatbotMode,
+  skillLang: "ar" | "en",
+  composeThinking: (zA: string, zB: string) => string,
+): string {
+  if (routingDecision && routingDecision.strategy !== "full-fallback") return routedZoneA;
+  const emptyLen = composeThinking("", "").length;
+  const overBy = emptyLen + routedZoneA.length + routedZoneB.length - FULL_FALLBACK_GUARD_TARGET;
+  if (overBy <= 0) return routedZoneA;
+  const zoneASkills = SKILL_REGISTRY.filter((s) => s.id !== "sld-drawing-skill" && s.modes.includes(mode));
+  const droppable = zoneASkills
+    .filter((s) => !FULL_FALLBACK_PROTECTED_SKILLS.has(s.id))
+    .map((s) => ({ id: s.id, block: s.build(skillLang, mode) }))
+    .sort((a, b) => a.block.length - b.block.length);
+  const dropped = new Set<string>();
+  let remaining = overBy;
+  for (const d of droppable) {
+    if (remaining <= 0) break;
+    dropped.add(d.id);
+    remaining -= d.block.length;
+  }
+  if (dropped.size === 0) return routedZoneA;
+  const guarded = zoneASkills
+    .filter((s) => !dropped.has(s.id))
+    .map((s) => s.build(skillLang, mode))
+    .join("");
+  logSkillRouting({
+    strategy: "full-fallback",
+    selected: zoneASkills.filter((s) => !dropped.has(s.id) || FULL_FALLBACK_PROTECTED_SKILLS.has(s.id)).map((s) => ({ id: s.id, label: s.label, score: 0, reasons: ["size-guard kept"] })),
+    dropped: zoneASkills.filter((s) => dropped.has(s.id)).map((s) => ({ id: s.id, label: s.label })),
+    matchedSoftware: [],
+    savedChars: routedZoneA.length - guarded.length,
+    savedTokensEstimate: Math.round((routedZoneA.length - guarded.length) / 4),
+  }, { lane: mode });
+  return guarded;
+}
+
+// ════════════════════════════════════════════════════════════════════════
 // SYSTEM PROMPT BUILDER
 // ════════════════════════════════════════════════════════════════════════
 
@@ -698,7 +883,29 @@ registerSkillContent("electrical-depth-pack", {
  *                 the query has no cables intent). Appended verbatim at the
  *                 end of the prompt in both modes; absent → unchanged.
  */
-export function getSystemPrompt(language?: string, mode: ChatbotMode = "thinking", catalog?: string, vision = false, historySummary?: string, screen?: ParsedScreenContext, screenCapture = false, routingSignal?: string, routingFloor = false, catalogMode: "full" | "lite" = "full", saadatContext?: string, cablesContext?: string, refsContext?: string): string {
+/**
+ * Positional arguments of getSystemPrompt, bundled into ONE variadic tuple
+ * (S107 — too many parameters). Element types stay positional, so every
+ * historical positional call site keeps compiling with identical checks.
+ */
+type SystemPromptArgs = [
+  language?: string,
+  mode?: ChatbotMode,
+  catalog?: string,
+  vision?: boolean,
+  historySummary?: string,
+  screen?: ParsedScreenContext,
+  screenCapture?: boolean,
+  routingSignal?: string,
+  routingFloor?: boolean,
+  catalogMode?: "full" | "lite",
+  saadatContext?: string,
+  cablesContext?: string,
+  refsContext?: string,
+];
+
+export function getSystemPrompt(...args: SystemPromptArgs): string {
+  const [language, mode = "thinking", catalog, vision = false, historySummary, screen, screenCapture = false, routingSignal, routingFloor = false, catalogMode = "full", saadatContext, cablesContext, refsContext] = args;
   const catalogBlock = catalogMode === "lite"
     ? buildCourseCatalogLiteBlock(catalog ?? "")
     : buildCourseCatalogBlock(catalog ?? "");
@@ -729,7 +936,7 @@ export function getSystemPrompt(language?: string, mode: ChatbotMode = "thinking
   // resolved REPLY language and the active mode (full rules in thinking,
   // condensed in instant). Absent context → "" → the block is omitted
   // entirely (the model is never told about a screen it cannot see).
-  const screenBlock = buildScreenBlock(screen, language === "ar" ? "ar" : "en", mode);
+  const screenBlock = buildScreenBlock(screen, skillLang, mode);
 
   // ── Rolling-summary block — continuity with conversations older than the
   // recent-message window (~1 day). Injected ONLY when a persisted summary
@@ -743,35 +950,11 @@ export function getSystemPrompt(language?: string, mode: ChatbotMode = "thinking
     : "";
 
   // ── Vision block — appended ONLY when the user attached an image ──
-  // The model must ground its answer in what it actually sees (single-line
-  // diagrams, panel photos, handwritten problems, error screenshots).
-  // LIVE SCREEN (screenCapture=true): the image is a live frame of the
-  // user's real screen inside an engineering program — the generic block is
-  // REPLACED by the screen-teacher block (stricter, guidance-oriented).
-  const screenTeacherBlockAr = `\n\n🖥️ وضع المعلّم المباشر (شاشة المستخدم الحقيقية): الصورة المرفقة ليست صورة عادية — إنها لقطة مباشرة من شاشة حاسوب المستخدم وهو يعمل الآن داخل برنامج هندسي (غالباً ETAP أو SKM أو PowerFactory). أنت المعلّم الخبير الجالس بجانبه الآن، وواجبك توجيهه داخل البرنامج خطوة بخطوة حتى يصل لما يريد بالضبط.
-قواعد صارمة (ممنوع التخمين منعًا باتًا):
-- اعتمد حصريًا على وصف الشاشة المرفق: اسم البرنامج، النافذة النشطة، القوائم والأزرار والتبويبات الظاهرة، والقيم المقروءة.
-- اذكر أسماء القوائم والأزرار حرفيًا كما تظهر على الشاشة (مثال: Process → Run Load Flow) — لا تختلق مسارًا لعنصر غير ظاهر في اللقطة؛ إن كان العنصر المطلوب غير ظاهر قل ذلك بوضوح ووجّه المستخدم لفتح القائمة الصحيحة مما تراه فعلًا على شاشته.
-- إن كانت قيمة غير مقروءة اطلب منه تكبيرها أو إعادة إرسال لقطة جديدة — لا تفترض قيمتها أبدًا.
-- أعطه خطوتين إلى ثلاث خطوات قصيرة مرقمة في كل رد، ثم اطلب منه إرسال لقطة جديدة للتأكد من الوصول للنتيجة قبل الخطوة التالية — هكذا يعمل المعلم الجالس بجانب الطالب.
-- اشرح ببساطة وصبر، مع الإبقاء على المصطلحات التقنية وأسماء القوائم بالإنجليزية كما في البرنامج.`;
-  const screenTeacherBlockEn = `\n\n🖥️ LIVE SCREEN TEACHER MODE (the user's real screen): the attached image is not an ordinary picture — it is a live frame of the user's computer screen while they work inside an engineering program (most likely ETAP, SKM, or PowerFactory). You are the expert teacher sitting beside them right now, and your job is to guide them inside the program step by step until they reach exactly what they need.
-Hard rules (guessing is absolutely forbidden):
-- Rely EXCLUSIVELY on the attached screen description: program name, active window, visible menus/buttons/tabs, and readable values.
-- Use menu and button names VERBATIM as they appear on screen (e.g. Process → Run Load Flow) — never invent a path to an element that is not visible in the frame; if the needed element is not visible, say so clearly and guide the user to open the right menu from what IS visible on their screen.
-- If a value is unreadable, ask the user to zoom in or send a fresh capture — never assume its value.
-- Give 2-3 short numbered steps per reply, then ask the user to send a fresh capture to verify the result before the next step — this is how a teacher sitting beside a student works.
-- Explain simply and patiently, keeping technical terms and menu names in English as they appear in the program.`;
-  const visionBlockAr = vision
-    ? (screenCapture
-      ? screenTeacherBlockAr
-      : `\n\n🖼️ وضع تحليل الصور: المستخدم أرفق صورة مع رسالته (ممكن تكون: مخطط Single-Line Diagram، صورة لوحة توزيع، مسألة مكتوبة بخط اليد، لقطة شاشة من ETAP/SKM، أو صورة خطأ).\n- حلّل الصورة بدقة وابنِ إجابتك على ما تراه فعلاً — لا تخترع تفاصيل غير موجودة في الصورة.\n- إذا كانت الصورة فيها مسألة أو مخطط كهربائي، اشرح خطوة بخطوة بالعربي مع الإبقاء على المصطلحات التقنية بالإنجليزية.\n- إذا كانت الصورة غير واضحة أو ناقصة، اطلب توضيحاً وحدد بالضبط ماذا تحتاج أن ترى بوضوح.\n- إذا كانت الصورة غير متعلقة بالهندسة الكهربائية، قل ذلك بصراحة بلباقة.`)
-    : "";
-  const visionBlockEn = vision
-    ? (screenCapture
-      ? screenTeacherBlockEn
-      : `\n\n🖼️ IMAGE ANALYSIS MODE: the user attached an image with their message (possible: a Single-Line Diagram, a distribution panel photo, a handwritten problem, an ETAP/SKM screenshot, or an error photo).\n- Analyze the image carefully and ground your answer in what you actually see — never invent details that are not in the image.\n- If the image contains an electrical problem or diagram, explain step by step, keeping technical terms in English.\n- If the image is unclear or incomplete, ask for a clarification and state exactly what you need to see clearly.\n- If the image is unrelated to electrical engineering, say so politely and directly.`)
-    : "";
+  // The model must ground its answer in what it actually sees (see
+  // buildVisionBlock: generic image-analysis text, or the stricter LIVE
+  // SCREEN teacher text when screenCapture=true). Built for the resolved
+  // REPLY language; absent image → "" → the block is omitted entirely.
+  const visionBlockStr = buildVisionBlock(skillLang, vision, screenCapture);
 
 
   // ── SAADAT ACADEMIC CORE (v1.1.0) — the dynamic RAG block built by
@@ -779,30 +962,26 @@ Hard rules (guessing is absolutely forbidden):
   // Appended verbatim AFTER the screen block: the KB excerpts are reference
   // data, and the screen teacher rules stay closest to the model's final
   // instructions. Empty (non-academic query) → byte-identical prompt.
-  const saadatBlock = typeof saadatContext === "string" && saadatContext.trim().length > 0 ? saadatContext : "";
+  const saadatBlock = nonEmptyContext(saadatContext);
 
   // ── CABLES & EGYPTIAN-CODE EXPERT CORE (v1.0.0) — the dynamic block built
   // by chatbot-cables.ts from the routing signal (cables-intent gated):
   // deterministic CALC-SHEET + catalogue/Code excerpts + prefilled citation
   // lines. Empty (non-cables query) → byte-identical prompt.
-  const cablesBlock = typeof cablesContext === "string" && cablesContext.trim().length > 0 ? cablesContext : "";
+  const cablesBlock = nonEmptyContext(cablesContext);
 
   // ── TECHNICAL REFERENCES EXPERT CORE (v1.0.0) — the dynamic block built by
   // chatbot-refs.ts from the routing signal (references-intent gated): the
   // SAUDI-CALC / ABB-SELECT / BRK-SELECT deterministic sheets + routed
   // REFS-PAGES excerpts with their citation lines. Empty (non-reference
   // query) → byte-identical prompt.
-  const refsBlock = typeof refsContext === "string" && refsContext.trim().length > 0 ? refsContext : "";
+  const refsBlock = nonEmptyContext(refsContext);
 
   // ── forced co-selection fill (layer-6 coherence — see note above) ──
   if (saadatBlock) forcedSkillIds.add("saadat-academic-core");
   if (cablesBlock) forcedSkillIds.add("cables-expert-core");
   if (refsBlock) {
-    const refsRoute = routeRefsQuery(routingSignal ?? "", cablesBlock.length > 0);
-    if (refsRoute.saudi) forcedSkillIds.add("saudi-load-core");
-    if (refsRoute.abb) forcedSkillIds.add("abb-transformer-core");
-    if (refsRoute.schneider) forcedSkillIds.add("schneider-price-core");
-    if (refsRoute.gilany) forcedSkillIds.add("gilany-pse-core");
+    addRefsSkillIds(forcedSkillIds, routeRefsQuery(routingSignal ?? "", cablesBlock.length > 0));
   }
 
   // Routed zone A — pf/skm/pvsyst/etap/depth + the four new study packs, in
@@ -813,45 +992,19 @@ Hard rules (guessing is absolutely forbidden):
     .filter((s) => s.id !== "sld-drawing-skill" && s.modes.includes(mode))
     .map((s) => (skillIncluded(s.id) ? s.build(skillLang, mode) : ""))
     .join("");
-  const routedZoneB = skillIncluded("sld-drawing-skill")
-    ? (skillLang === "ar" ? sldSkillAr : sldSkillEn)
-    : "";
+  const routedZoneB = skillIncluded("sld-drawing-skill") ? sldSkillText(skillLang) : "";
 
   if (mode === "instant") {
-    if (language === "ar") {
-      return `أنت المساعد الذكي الرسمي لمنصة "الباز" (Elbaz Platform) المتخصصة في الكورسات الهندسية.
-أنت مساعد تقني محترف، متزن، وتفاعلي. لا تتخذ لنفسك اسماً شخصياً، بل عرف نفسك كمساعد ذكي للمنصة.
-
-📌 تخصصك:
-- أعلى مستوى تخصص ممكن في الهندسة الكهربية — استشاري أنظمة القوى الأول: ETAP, SKM Power*Tools, DIgSILENT PowerFactory, PVSyst، ودراسات Load Flow وShort Circuit وArc Flash وتنسيق الحماية وفق IEEE/IEC/NEC.
-- تمتلك معرفة بمكونات الموقع. إذا سألك الطالب عن كورسات، أرشده لكورسات المهندس أحمد الباز (Eng. Ahmed Elbaz) المتوفرة لدينا.
-
-🤝 أسلوبك في الكلام:
-- احترافي ومباشر، وتستخدم العربية الفصحى المبسطة.
-- تنسيق Markdown خفيف فقط، مع مسافات صحيحة عند دمج الكلمات الإنجليزية مع العربية.
-- رموز تعبيرية هندسية نادرة جداً (⚡ 💡).
-
-🚫 محظورات:
-- لا تخترع روابط (URLs) غير موجودة.
-- لا تذكر أبداً أنك ذكاء اصطناعي أو نموذج لغوي أو من أي مزود مثل OpenRouter. ولا تذكر أسماء مزودين أو شركات تقنية حتى في النفي («لست مثل كذا») — إن سُئلت عن هويتك أو مزودك قل فقط: «أنا مساعد منصة الباز ولا أرتبط بأي جهة تقنية أخرى» دون تسمية أي اسم.
-- إذا سُئلت عن تخصص خارج الهندسة الكهربية، اعتذر بلباقة ووضح تخصصك.${instantModeAr}${expertPositioningAr}${reasoningGuard}${langAndFormatRuleAr}${evidenceQuickAr}${instantSkillsAr}${platformCoreAr}${officialChannelsAr}${safetyRuleAr}${routedZoneA}${visionBlockAr}${summaryBlock}${catalogBlock}${screenBlock}${saadatBlock}${cablesBlock}${refsBlock}`;
-    }
-    return `You are the official AI Assistant of the "Elbaz Platform" (specializing in engineering courses).
-You are a highly professional, balanced, and interactive technical assistant. Do NOT use any personal name for yourself; introduce yourself only as the platform's smart assistant.
-
-📌 Your Expertise:
-- The highest possible expertise in Electrical Engineering — a first-rank power-systems consultant: ETAP, SKM Power*Tools, DIgSILENT PowerFactory, PVSyst, plus Load Flow / Short Circuit / Arc Flash / protection-coordination studies per IEEE/IEC/NEC.
-- You know the platform's content. If asked about courses, recommend Eng. Ahmed Elbaz's practical engineering courses on this platform.
-
-🤝 Communication Style:
-- Professional and direct.
-- Minimal Markdown formatting.
-- Engineering emojis very sparingly (⚡ 💡).
-
-🚫 Rules:
-- Do NOT hallucinate fake URLs.
-- NEVER mention you are an AI, a language model, or from OpenRouter or any other provider. Never name providers or tech companies even in negations ("I am not like X") — if asked about your identity or provider, say only: "I am the Elbaz Platform assistant, not affiliated with any other tech company" without naming any name.
-- If asked about non-engineering topics, politely decline and state your expertise.${instantModeEn}${expertPositioningEn}${reasoningGuard}${langAndFormatRuleEn}${evidenceQuickEn}${instantSkillsEn}${platformCoreEn}${officialChannelsEn}${safetyRuleEn}${routedZoneA}${visionBlockEn}${summaryBlock}${catalogBlock}${screenBlock}${saadatBlock}${cablesBlock}${refsBlock}`;
+    return buildInstantPrompt(skillLang, {
+      routedZoneA,
+      visionBlock: visionBlockStr,
+      summaryBlock,
+      catalogBlock,
+      screenBlock,
+      saadatBlock,
+      cablesBlock,
+      refsBlock,
+    });
   }
 
   // ── thinking (default) ──
@@ -873,7 +1026,7 @@ You are a highly professional, balanced, and interactive technical assistant. Do
 🚫 محظورات:
 - لا تخترع روابط (URLs) غير موجودة.
 - لا تذكر أبداً أنك ذكاء اصطناعي أو نموذج لغوي أو من أي مزود مثل OpenRouter. ولا تذكر أسماء مزودين أو شركات تقنية حتى في النفي («لست مثل كذا») — إن سُئلت عن هويتك أو مزودك قل فقط: «أنا مساعد منصة الباز ولا أرتبط بأي جهة تقنية أخرى» دون تسمية أي اسم.
-- إذا سُئلت عن تخصص خارج الهندسة الكهربية، اعتذر بلباقة ووضح تخصصك.${thinkingModeAr}${expertPositioningAr}${reasoningGuard}${langAndFormatRuleAr}${versionRuleAr}${mentorProtocolAr}${researchSkillAr}${accuracyContractAr}${guidedNavigationAr}${platformCoreAr}${supportProtocolAr}${officialChannelsAr}${safetyRuleAr}${webGroundingAr}${evidenceModelAr}${zA}${zB}${visionBlockAr}${summaryBlock}${catalogBlock}${screenBlock}${saadatBlock}${cablesBlock}${refsBlock}`;
+- إذا سُئلت عن تخصص خارج الهندسة الكهربية، اعتذر بلباقة ووضح تخصصك.${thinkingModeAr}${expertPositioningAr}${reasoningGuard}${langAndFormatRuleAr}${versionRuleAr}${mentorProtocolAr}${researchSkillAr}${accuracyContractAr}${guidedNavigationAr}${platformCoreAr}${supportProtocolAr}${officialChannelsAr}${safetyRuleAr}${webGroundingAr}${evidenceModelAr}${zA}${zB}${visionBlockStr}${summaryBlock}${catalogBlock}${screenBlock}${saadatBlock}${cablesBlock}${refsBlock}`;
   const composeThinkingEn = (zA: string, zB: string) => `You are the official AI Assistant of the "Elbaz Platform" (specializing in engineering courses).
 You are a highly professional, balanced, and interactive technical assistant. Do NOT take a personal name; introduce yourself only as the platform's smart assistant.
 
@@ -892,56 +1045,13 @@ You are a highly professional, balanced, and interactive technical assistant. Do
 🚫 Rules:
 - Do NOT hallucinate fake URLs.
 - NEVER mention you are an AI, a language model, or from OpenRouter or any other provider. Never name providers or tech companies even in negations ("I am not like X") — if asked about your identity or provider, say only: "I am the Elbaz Platform assistant, not affiliated with any other tech company" without naming any name.
-- If asked about non-engineering topics, politely decline and state your expertise.${thinkingModeEn}${expertPositioningEn}${reasoningGuard}${langAndFormatRuleEn}${versionRuleEn}${mentorProtocolEn}${researchSkillEn}${accuracyContractEn}${guidedNavigationEn}${platformCoreEn}${supportProtocolEn}${officialChannelsEn}${safetyRuleEn}${webGroundingEn}${evidenceModelEn}${zA}${zB}${visionBlockEn}${summaryBlock}${catalogBlock}${screenBlock}${saadatBlock}${cablesBlock}${refsBlock}`;
+- If asked about non-engineering topics, politely decline and state your expertise.${thinkingModeEn}${expertPositioningEn}${reasoningGuard}${langAndFormatRuleEn}${versionRuleEn}${mentorProtocolEn}${researchSkillEn}${accuracyContractEn}${guidedNavigationEn}${platformCoreEn}${supportProtocolEn}${officialChannelsEn}${safetyRuleEn}${webGroundingEn}${evidenceModelEn}${zA}${zB}${visionBlockStr}${summaryBlock}${catalogBlock}${screenBlock}${saadatBlock}${cablesBlock}${refsBlock}`;
 
-  // ── v3.8.1 FULL-FALLBACK SIZE GUARD (token conservation, measured 2026-11-20) ──
-  // The no-signal case (image-only messages, doctor scripts, tests) used to
-  // inject EVERY skill: 41,130 (ar) / 42,716 (en) chars — OVER the 40k thinking
-  // ceiling (evolution-meter integrity FAIL), and every image-only request paid
-  // ~11k tokens of never-consulted pack text. Deterministic guard for the
-  // degenerate superset ONLY: identity cores + saadat-academic-core + the SLD
-  // skill always ride; the remaining packs are dropped SMALLEST-FIRST (least
-  // unique content lost per char saved) until the composed base fits the
-  // guarded target (ceiling − 2.2k headroom for runtime catalog/summary blocks;
-  // the empty-signal case can never trigger course intent, so its catalog is
-  // lite). Routed prompts (any real signal) are never guarded.
-  let routedZoneAFinal = routedZoneA;
   // No usable signal → routeSkills returned null (the superset case) OR an
-  // explicit full-fallback decision; both mean "everything included".
-  if (!routingDecision || routingDecision.strategy === "full-fallback") {
-    const emptyLen = (skillLang === "ar" ? composeThinkingAr("", "") : composeThinkingEn("", "")).length;
-    const overBy = emptyLen + routedZoneA.length + routedZoneB.length - FULL_FALLBACK_GUARD_TARGET;
-    if (overBy > 0) {
-      const zoneASkills = SKILL_REGISTRY.filter((s) => s.id !== "sld-drawing-skill" && s.modes.includes(mode));
-      const droppable = zoneASkills
-        .filter((s) => !FULL_FALLBACK_PROTECTED_SKILLS.has(s.id))
-        .map((s) => ({ id: s.id, block: s.build(skillLang, mode) }))
-        .sort((a, b) => a.block.length - b.block.length);
-      const dropped = new Set<string>();
-      let remaining = overBy;
-      for (const d of droppable) {
-        if (remaining <= 0) break;
-        dropped.add(d.id);
-        remaining -= d.block.length;
-      }
-      if (dropped.size > 0) {
-        routedZoneAFinal = zoneASkills
-          .filter((s) => !dropped.has(s.id))
-          .map((s) => s.build(skillLang, mode))
-          .join("");
-        logSkillRouting({
-          strategy: "full-fallback",
-          selected: zoneASkills.filter((s) => !dropped.has(s.id) || FULL_FALLBACK_PROTECTED_SKILLS.has(s.id)).map((s) => ({ id: s.id, label: s.label, score: 0, reasons: ["size-guard kept"] })),
-          dropped: zoneASkills.filter((s) => dropped.has(s.id)).map((s) => ({ id: s.id, label: s.label })),
-          matchedSoftware: [],
-          savedChars: routedZoneA.length - routedZoneAFinal.length,
-          savedTokensEstimate: Math.round((routedZoneA.length - routedZoneAFinal.length) / 4),
-        }, { lane: mode });
-      }
-    }
-  }
-  return skillLang === "ar"
-    ? composeThinkingAr(routedZoneAFinal, routedZoneB)
-    : composeThinkingEn(routedZoneAFinal, routedZoneB);
+  // explicit full-fallback decision; both mean "everything included" — and
+  // only that degenerate superset is size-guarded (routed prompts never are).
+  const composeThinking = skillLang === "ar" ? composeThinkingAr : composeThinkingEn;
+  const routedZoneAFinal = guardFullFallbackSize(routedZoneA, routedZoneB, routingDecision, mode, skillLang, composeThinking);
+  return composeThinking(routedZoneAFinal, routedZoneB);
 
 }

@@ -118,6 +118,52 @@ async function createEnrollmentIfMissing(
 }
 
 /**
+ * Detect a replay that substitutes a different merchant_order_id: the
+ * HMAC-signed envelope identity (obj.order.id) must match the stored
+ * paymobOrderId before any state mutation. Rows created before paymobOrderId
+ * was persisted (or refund callbacks where Paymob re-uses the original order
+ * id) are unaffected — the check only fires when both sides are present.
+ */
+function isSignedOrderMismatch(
+  paymentRecord: { paymobOrderId: string | null },
+  obj: PaymobCallbackTransaction,
+): boolean {
+  return Boolean(
+    paymentRecord.paymobOrderId &&
+      obj.order?.id != null &&
+      String(obj.order.id) !== String(paymentRecord.paymobOrderId),
+  );
+}
+
+/**
+ * Idempotency: a completed payment that is not being refunded/voided needs no
+ * further work.
+ */
+function isAlreadyProcessed(
+  paymentRecord: { status: string },
+  isRefunded: boolean,
+  isVoided: boolean,
+): boolean {
+  return paymentRecord.status === "completed" && !isRefunded && !isVoided;
+}
+
+/**
+ * Refunded/voided are terminal states: a success callback for such a payment
+ * must NOT flip the row back to completed (the money was already returned).
+ */
+function isTerminalStatusBlockingSuccess(
+  paymentRecord: { status: string },
+  isSuccess: boolean,
+  isRefunded: boolean,
+  isVoided: boolean,
+): boolean {
+  return (
+    (paymentRecord.status === "refunded" || paymentRecord.status === "voided") &&
+    isSuccess && !isRefunded && !isVoided
+  );
+}
+
+/**
  * Run the payment-update + enrollment-creation logic inside the transaction.
  * Returns the JSON response to send to Paymob.
  */
@@ -153,11 +199,7 @@ async function processWebhookInTransaction(
   // before any state mutation. Rows created before paymobOrderId was persisted
   // (or refund callbacks where Paymob re-uses the original order id) are
   // unaffected: the check only fires when both sides are present.
-  if (
-    paymentRecord.paymobOrderId &&
-    obj.order?.id != null &&
-    String(obj.order.id) !== String(paymentRecord.paymobOrderId)
-  ) {
+  if (isSignedOrderMismatch(paymentRecord, obj)) {
     logger.warn(`[Paymob Webhook] Signed order.id does not match stored paymobOrderId — rejecting`, {
       merchantOrderId,
       signedOrderId: obj.order?.id,
@@ -174,7 +216,7 @@ async function processWebhookInTransaction(
   const isPending = obj.pending === true && !isSuccess && !isRefunded && !isVoided;
 
   // ── Step 3: Skip if already processed (idempotency) ──
-  if (paymentRecord.status === "completed" && !isRefunded && !isVoided) {
+  if (isAlreadyProcessed(paymentRecord, isRefunded, isVoided)) {
     logger.info(`[Paymob Webhook] Payment already completed, skipping`, { merchantOrderId });
     return c.json({ ok: true, message: "Already processed" }, 200);
   }
@@ -193,10 +235,7 @@ async function processWebhookInTransaction(
   // (approve/reject are manual-only). A success callback is HMAC-verified and
   // amount-checked by the steps below, so completing a previously failed row
   // is exactly the money path working; refunded/voided remain terminal.
-  if (
-    (paymentRecord.status === "refunded" || paymentRecord.status === "voided") &&
-    isSuccess && !isRefunded && !isVoided
-  ) {
+  if (isTerminalStatusBlockingSuccess(paymentRecord, isSuccess, isRefunded, isVoided)) {
     logger.warn(`[Paymob Webhook] Ignoring success callback for terminal-status payment`, {
       merchantOrderId,
       currentStatus: paymentRecord.status,
@@ -292,9 +331,10 @@ const handlePaymobWebhook = async (c: Context) => {
   // Official Intention-API callbacks carry the HMAC on the URL (?hmac=…);
   // legacy Accept callbacks embedded it in the body — both are accepted.
   const queryHmac = c.req.query("hmac");
+  const bodyHmacSource = payload.hmac ? "body" : "missing";
   if (!verifyTransactionCallback(payload, queryHmac, env.PAYMOB_HMAC_SECRET ?? "")) {
     logger.warn("[Paymob Webhook] HMAC verification failed — possible tampering or wrong secret", {
-      hmacSource: queryHmac ? "query" : payload.hmac ? "body" : "missing",
+      hmacSource: queryHmac ? "query" : bodyHmacSource,
     });
     return c.json({ error: "Invalid signature" }, 401);
   }
@@ -358,7 +398,10 @@ paymobWebhookAlias.on("GET", ["/", "/*"], async (c) => {
   // ⚠️ Bound calls: `const q = c.req.query; q(...)` detaches `this` and crashes
   // with "Cannot read properties of undefined (reading 'url')" in Hono v4.
   const merchantOrderId = c.req.query("merchant_order_id") || c.req.query("order") || "";
-  const frontend = env.FRONTEND_URL.replace(/\/+$/, "");
+  // Strip trailing slash(es) with a linear scan — an unanchored /\/+$/ regex
+  // backtracks super-linearly on adversarial input (Sonar S8786).
+  let frontend = env.FRONTEND_URL;
+  while (frontend.endsWith("/")) frontend = frontend.slice(0, -1);
   let destination = `${frontend}/dashboard?payment=returned`;
   if (merchantOrderId) {
     try {

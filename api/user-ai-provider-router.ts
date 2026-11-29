@@ -64,10 +64,20 @@ setInterval(() => {
   for (const [k, e] of byokMutations) if (now > e.resetAt) byokMutations.delete(k);
 }, 5 * 60_000).unref();
 
+/** ✅ Sonar S8786: replaces `replace(/\/+$/, "")` — the greedy quantifier plus
+ *  end-anchor rescans every offset on non-matching tails (quadratic worst
+ *  case). A backward scan is linear and exactly equivalent (JS `$` without
+ *  the m flag matches only at the very end of the string). */
+function stripTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === "/") end--;
+  return url.slice(0, end);
+}
+
 // ── Validation ──
 const baseUrlSchema = z.string().trim().min(1).max(255)
   .refine((v) => /^https:\/\//i.test(v), { message: "عنوان المزود يجب أن يبدأ بـ https://" })
-  .refine((v) => isPublicProviderUrl(`${v.replace(/\/+$/, "")}/chat/completions`), { message: "عنوان المزود غير مسموح — يجب أن يشير إلى نقطة نهاية عامة" });
+  .refine((v) => isPublicProviderUrl(`${stripTrailingSlashes(v)}/chat/completions`), { message: "عنوان المزود غير مسموح — يجب أن يشير إلى نقطة نهاية عامة" });
 
 const saveSchema = z.object({
   provider: z.string().trim().max(48).refine((v) => isKnownUserProvider(v), { message: "مزود غير معروف" }).default("custom"),
@@ -179,7 +189,7 @@ userAiProviderRouter.put("/", async (c) => {
       .values({
         userId: user.id,
         provider: input.provider,
-        baseUrl: input.baseUrl.replace(/\/+$/, ""),
+        baseUrl: stripTrailingSlashes(input.baseUrl),
         modelId: input.modelId,
         apiKeyEnc,
         enabled: input.enabled,
@@ -187,7 +197,7 @@ userAiProviderRouter.put("/", async (c) => {
       .onDuplicateKeyUpdate({
         set: {
           provider: input.provider,
-          baseUrl: input.baseUrl.replace(/\/+$/, ""),
+          baseUrl: stripTrailingSlashes(input.baseUrl),
           modelId: input.modelId,
           ...(input.apiKey ? { apiKeyEnc } : {}),
           enabled: input.enabled,
@@ -265,6 +275,44 @@ userAiProviderRouter.delete("/", async (c) => {
 //                      records lastTest* on the row)
 //   • inline config  → test BEFORE save (never persists anything)
 // ═════════════════════════════════════════════════════════════════════════
+
+type TestTarget = { baseUrl: string; apiKey: string; modelId: string };
+
+type TestTargetResolution =
+  | { ok: true; target: TestTarget; isSavedTest: boolean }
+  | { ok: false; status: 400 | 404; error: string };
+
+/** ✅ Sonar S3776: inline-config parsing extracted from the POST /test
+ *  handler. Responses are identical to the previous inline branches. */
+function parseInlineTestTarget(raw: string): TestTargetResolution {
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return { ok: false, status: 400, error: "جسم الطلب غير صالح" };
+  }
+  const parsed = testUnsavedSchema.safeParse(body);
+  if (!parsed.success) {
+    return { ok: false, status: 400, error: parsed.error.issues[0]?.message ?? "مدخلات غير صالحة" };
+  }
+  return {
+    ok: true,
+    target: { baseUrl: stripTrailingSlashes(parsed.data.baseUrl), apiKey: parsed.data.apiKey, modelId: parsed.data.modelId },
+    isSavedTest: false,
+  };
+}
+
+/** ✅ Sonar S3776: saved-config fallback for POST /test (404 when nothing is
+ *  stored). Behavior identical to the previous else-branch. */
+async function resolveTestTarget(userId: number, raw: string): Promise<TestTargetResolution> {
+  if (raw.trim().length > 0) return parseInlineTestTarget(raw);
+  const config = await getUserByokConfig(userId);
+  if (!config) {
+    return { ok: false, status: 404, error: "لا يوجد إعداد محفوظ لاختباره — أدخل النموذج والمفتاح أولاً" };
+  }
+  return { ok: true, target: { baseUrl: config.baseUrl, apiKey: config.apiKey, modelId: config.modelId }, isSavedTest: true };
+}
+
 userAiProviderRouter.post("/test", async (c) => {
   const user = await requireUser(c);
   if (!user) return unauthorized(c);
@@ -273,29 +321,11 @@ userAiProviderRouter.post("/test", async (c) => {
   }
 
   const raw = await c.req.text();
-  let target: { baseUrl: string; apiKey: string; modelId: string } | null = null;
-  let isSavedTest = false;
-
-  if (raw && raw.trim().length > 0) {
-    let body: unknown;
-    try {
-      body = JSON.parse(raw);
-    } catch {
-      return c.json({ success: false, error: "جسم الطلب غير صالح" }, 400);
-    }
-    const parsed = testUnsavedSchema.safeParse(body);
-    if (!parsed.success) {
-      return c.json({ success: false, error: parsed.error.issues[0]?.message ?? "مدخلات غير صالحة" }, 400);
-    }
-    target = { baseUrl: parsed.data.baseUrl.replace(/\/+$/, ""), apiKey: parsed.data.apiKey, modelId: parsed.data.modelId };
-  } else {
-    const config = await getUserByokConfig(user.id);
-    if (!config) {
-      return c.json({ success: false, error: "لا يوجد إعداد محفوظ لاختباره — أدخل النموذج والمفتاح أولاً" }, 404);
-    }
-    target = { baseUrl: config.baseUrl, apiKey: config.apiKey, modelId: config.modelId };
-    isSavedTest = true;
+  const resolution = await resolveTestTarget(user.id, raw);
+  if (!resolution.ok) {
+    return c.json({ success: false, error: resolution.error }, resolution.status);
   }
+  const { target, isSavedTest } = resolution;
 
   const result = await testByokProvider(target);
   if (isSavedTest) {

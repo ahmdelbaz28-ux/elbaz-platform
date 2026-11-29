@@ -58,6 +58,17 @@ export function generateCouponCode(prefix: string): string {
   return `${clean}-${randomSuffix(6)}`;
 }
 
+/**
+ * Stringify an error `cause` for diagnostics without the useless
+ * '[object Object]' default form (strings/Errors verbatim, values JSON).
+ */
+function describeCause(cause: unknown): string {
+  if (cause instanceof Error) return cause.message;
+  if (typeof cause === "string") return cause;
+  if (cause === undefined || cause === null) return "";
+  return JSON.stringify(cause);
+}
+
 // ─── DB integration ─────────────────────────────────────────────────────────
 
 /**
@@ -156,7 +167,7 @@ export async function applyReferral(
         newUserId,
         referrer: referrer.id,
         message: err instanceof Error ? err.message : String(err),
-        cause: err instanceof Error && err.cause instanceof Error ? err.cause.message : String((err as { cause?: unknown })?.cause ?? ""),
+        cause: describeCause((err as { cause?: unknown })?.cause),
       });
       return false;
     }
@@ -238,6 +249,53 @@ export interface ReferralOverview {
   welcomeCoupon: { code: string; discountValue: string; validUntil: Date | null; isActive: boolean } | null;
 }
 
+/** Reward coupons for every invitee attribution; degrades to [] on lookup failure. */
+async function lookupRewardCoupons(userId: number, rewardCodes: string[]): Promise<ReferralOverview["rewardCoupons"]> {
+  if (rewardCodes.length === 0) return [];
+  try {
+    return await getDb()
+      .select({
+        code: promoCodes.code,
+        discountValue: promoCodes.discountValue,
+        validUntil: promoCodes.validUntil,
+        isActive: promoCodes.isActive,
+      })
+      .from(promoCodes)
+      .where(inArray(promoCodes.code, rewardCodes));
+  } catch (err) {
+    logger.warn("[Referral] reward coupon lookup failed (overview degrades gracefully)", {
+      userId,
+      message: err instanceof Error ? err.message : String(err),
+      cause: describeCause((err as { cause?: unknown })?.cause),
+    });
+    return [];
+  }
+}
+
+/** The inviting user's own welcome coupon, if any; null on absence or lookup failure. */
+async function lookupWelcomeCoupon(userId: number, friendCode: string | null | undefined): Promise<ReferralOverview["welcomeCoupon"]> {
+  if (!friendCode) return null;
+  try {
+    const [coupon] = await getDb()
+      .select({
+        code: promoCodes.code,
+        discountValue: promoCodes.discountValue,
+        validUntil: promoCodes.validUntil,
+        isActive: promoCodes.isActive,
+      })
+      .from(promoCodes)
+      .where(eq(promoCodes.code, friendCode))
+      .limit(1);
+    return coupon ?? null;
+  } catch (err) {
+    logger.warn("[Referral] welcome coupon lookup failed (overview degrades gracefully)", {
+      userId,
+      message: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+}
+
 /** Everything the profile page renders in one query round. */
 export async function getReferralOverview(userId: number, username: string): Promise<ReferralOverview> {
   const db = getDb();
@@ -249,26 +307,7 @@ export async function getReferralOverview(userId: number, username: string): Pro
     .where(eq(referrals.referrerUserId, userId));
 
   const rewardCodes = invitedRows.map((r) => r.rewardPromoCode).filter((c): c is string => !!c);
-  let rewardCoupons: ReferralOverview["rewardCoupons"] = [];
-  if (rewardCodes.length > 0) {
-    try {
-      rewardCoupons = await db
-        .select({
-          code: promoCodes.code,
-          discountValue: promoCodes.discountValue,
-          validUntil: promoCodes.validUntil,
-          isActive: promoCodes.isActive,
-        })
-        .from(promoCodes)
-        .where(inArray(promoCodes.code, rewardCodes));
-    } catch (err) {
-      logger.warn("[Referral] reward coupon lookup failed (overview degrades gracefully)", {
-        userId,
-        message: err instanceof Error ? err.message : String(err),
-        cause: err instanceof Error && err.cause instanceof Error ? err.cause.message : String((err as { cause?: unknown })?.cause ?? ""),
-      });
-    }
-  }
+  const rewardCoupons = await lookupRewardCoupons(userId, rewardCodes);
 
   const [invitedRow] = await db
     .select({ friendPromoCode: referrals.friendPromoCode })
@@ -276,27 +315,7 @@ export async function getReferralOverview(userId: number, username: string): Pro
     .where(eq(referrals.referredUserId, userId))
     .limit(1);
 
-  let welcomeCoupon: ReferralOverview["welcomeCoupon"] = null;
-  if (invitedRow?.friendPromoCode) {
-    try {
-      const [coupon] = await db
-        .select({
-          code: promoCodes.code,
-          discountValue: promoCodes.discountValue,
-          validUntil: promoCodes.validUntil,
-          isActive: promoCodes.isActive,
-        })
-        .from(promoCodes)
-        .where(eq(promoCodes.code, invitedRow.friendPromoCode))
-        .limit(1);
-      if (coupon) welcomeCoupon = coupon;
-    } catch (err) {
-      logger.warn("[Referral] welcome coupon lookup failed (overview degrades gracefully)", {
-        userId,
-        message: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
+  const welcomeCoupon = await lookupWelcomeCoupon(userId, invitedRow?.friendPromoCode);
 
   return {
     referralCode,

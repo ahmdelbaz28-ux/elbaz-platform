@@ -43,19 +43,19 @@ function isTableSeparator(line: string): boolean {
  * pipes and GFM escaped pipes (`\|`) inside cells; strips bold markers the
  * model may already have placed inside cells (the converted output adds its
  * own highlighting). Escaped pipes are masked with a control-char sentinel
- * (built via fromCharCode — no literal in source, no control-char regex)
+ * (built via fromCodePoint — no literal in source, no control-char regex)
  * BEFORE the pipe split so they survive as literal `|` in the cell value.
  */
-const PIPE_SENTINEL = String.fromCharCode(1);
+const PIPE_SENTINEL = String.fromCodePoint(1);
 
 function splitRow(line: string): string[] {
-  const guarded = line.trim().replace(/\\\|/g, PIPE_SENTINEL);
+  const guarded = line.trim().replaceAll("\\|", PIPE_SENTINEL);
   let body = guarded;
   if (body.startsWith("|")) body = body.slice(1);
   if (body.endsWith("|")) body = body.slice(0, -1);
   return body
     .split("|")
-    .map((cell) => cell.split(PIPE_SENTINEL).join("|").replace(/\*\*/g, "").trim());
+    .map((cell) => cell.split(PIPE_SENTINEL).join("|").replaceAll("**", "").trim());
 }
 
 /**
@@ -70,7 +70,7 @@ function splitRow(line: string): string[] {
  * output is a tidy vertical list instead of a broken pipe grid.
  */
 function tableToBullets(headers: string[], rows: string[][]): string[] {
-  const H = headers.map((h) => h.replace(/\*\*/g, "").trim());
+  const H = headers.map((h) => h.replaceAll("**", "").trim());
   if (rows.length === 0) {
     // Degenerate table (header + separator only, e.g. stream cut) — keep the
     // column names as a single bullet so no information is silently dropped.
@@ -83,7 +83,10 @@ function tableToBullets(headers: string[], rows: string[][]): string[] {
       const value = cells[1] || "—";
       return `- **${label}:** ${value}`;
     }
-    const parts = H.map((h, idx) => `**${h || `#${idx + 1}`}:** ${cells[idx] || "—"}`);
+    const parts = H.map((h, idx) => {
+      const headerLabel = h || `#${idx + 1}`;
+      return `**${headerLabel}:** ${cells[idx] || "—"}`;
+    });
     return `- ${parts.join(" — ")}`;
   });
 }

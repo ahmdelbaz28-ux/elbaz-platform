@@ -13,6 +13,7 @@ import {
   isPaymobConfigComplete,
   isWalletMethod,
   summarizePaymobConfig,
+  type PaymobRuntimeConfig,
 } from "./lib/paymob";
 import { authedQuery, createRouter, publicQuery } from "./middleware";
 import { getDb, withTransaction } from "./queries/connection";
@@ -147,6 +148,162 @@ async function enrollInFreeCourse(
   };
 }
 
+/**
+ * Look up a payment by the client's idempotency key, scoped to the SAME user
+ * (client keys are per-attempt UUIDs; user scoping also makes cross-user key
+ * reuse a non-issue). Shared by the serial pre-checks in `create`/`createManual`
+ * and by the engine-level replay guard below (audit run-1,
+ * payment-router.create.idempotency-check-dead-prefix).
+ */
+async function findIdempotentPayment(
+  tx: Parameters<Parameters<typeof withTransaction>[0]>[0],
+  userId: number,
+  idempotencyKey: string,
+): Promise<Array<{ id: number; status: string; transactionId: string | null }>> {
+  return tx
+    .select({ id: payments.id, status: payments.status, transactionId: payments.transactionId })
+    .from(payments)
+    .where(
+      and(
+        eq(payments.userId, userId),
+        sql`JSON_UNQUOTE(JSON_EXTRACT(${payments.metadata}, '$.idempotencyKey')) = ${idempotencyKey}`,
+      ),
+    )
+    .limit(1);
+}
+
+/** Fields of a pending payment insert that differ between the two paths. */
+interface PendingPaymentInsert {
+  userId: number;
+  courseId: number;
+  amount: string;
+  provider: string;
+  paymentMethod: string;
+  transactionId: string;
+  phoneNumber: string | undefined;
+  promoCodeId: number | null;
+  discountAmount: number;
+  idempotencyKey: string;
+  metadata: Record<string, unknown>;
+}
+
+/**
+ * Insert the pending payment row and survive a CONCURRENT replay: the v16
+ * unique index on (userId, idempotencyKey) makes a simultaneous duplicate
+ * INSERT fail with ER_DUP_ENTRY — the case the serial pre-check cannot see —
+ * and the failed INSERT is statement-rolled-back while the transaction stays
+ * usable. A replay returns the existing transaction id so the duplicate gets
+ * the exact same `duplicate: true` shape (audit run-2, engine-level replay guard).
+ */
+async function insertPaymentRecordingReplay(
+  tx: Parameters<Parameters<typeof withTransaction>[0]>[0],
+  values: PendingPaymentInsert,
+): Promise<{ kind: "inserted"; insertId: number | bigint } | { kind: "replay"; transactionId: string | null }> {
+  try {
+    const [payment] = await tx.insert(payments).values({
+      userId: values.userId,
+      courseId: values.courseId,
+      amount: values.amount,
+      currency: "EGP",
+      provider: values.provider,
+      paymentMethod: values.paymentMethod,
+      transactionId: values.transactionId,
+      status: "pending",
+      phoneNumber: values.phoneNumber || null,
+      promoCodeId: values.promoCodeId,
+      discountAmount: values.discountAmount > 0 ? values.discountAmount.toFixed(2) : null,
+      finalAmount: values.discountAmount > 0 ? values.amount : null,
+      metadata: values.metadata,
+    });
+    return { kind: "inserted", insertId: payment.insertId };
+  } catch (err) {
+    if ((err as { code?: string })?.code === "ER_DUP_ENTRY") {
+      const [dup] = await findIdempotentPayment(tx, values.userId, values.idempotencyKey);
+      return { kind: "replay", transactionId: dup?.transactionId };
+    }
+    throw err;
+  }
+}
+
+/** Customer fields Paymob needs for the hosted checkout. */
+interface PaymobCustomer {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+}
+
+/**
+ * Call Paymob: cards ride the official Intention API; mobile wallets ride the
+ * classic Accept flow (this account's UIG wallet integration is rejected by
+ * the Intention API — probed live — and the classic flow renders the hosted
+ * wallet page through the dashboard IFRAME). On gateway failure the payment
+ * row is marked failed and a PRECONDITION_FAILED (412) rethrows —
+ * INTERNAL_SERVER_ERROR would be masked by the errorFormatter, hiding the
+ * exact gateway misconfiguration.
+ */
+async function initiatePaymobCheckout(
+  tx: Parameters<Parameters<typeof withTransaction>[0]>[0],
+  paymentInsertId: number | bigint,
+  args: {
+    config: PaymobRuntimeConfig;
+    paymentMethod: string;
+    amount: string;
+    courseLabel: string;
+    transactionId: string;
+    courseId: number;
+    userId: number;
+    customer: PaymobCustomer;
+    discountAmount: number;
+    slug: string | null;
+  },
+): Promise<{ paymentUrl: string; paymobOrderId: number }> {
+  const extras = {
+    course_id: args.courseId,
+    user_id: args.userId,
+    payment_id: Number(paymentInsertId),
+    discount: args.discountAmount > 0 ? args.discountAmount.toFixed(2) : null,
+  };
+  try {
+    const result = isWalletMethod(args.paymentMethod)
+      ? await createLegacyWalletCheckout(args.config, {
+          amount: args.amount,
+          itemName: args.courseLabel,
+          specialReference: args.transactionId,
+          customer: args.customer,
+          paymentMethod: args.paymentMethod,
+          extras,
+        })
+      : await createIntention(args.config, {
+          amount: args.amount,
+          itemName: args.courseLabel,
+          specialReference: args.transactionId,
+          customer: args.customer,
+          paymentMethod: args.paymentMethod,
+          extras,
+          // Land the customer back on the course page — the frontend reads
+          // ?txn=… and polls payment.verify until the webhook settles.
+          redirectionUrl: `${env.FRONTEND_URL}/courses/${args.slug ?? args.courseId}?txn=${args.transactionId}`,
+        });
+    return { paymentUrl: result.checkoutUrl, paymobOrderId: result.paymobOrderId };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } catch (error: any) {
+    // Paymob API failed — mark payment as failed
+    await tx
+      .update(payments)
+      .set({ status: "failed" })
+      .where(eq(payments.id, Number(paymentInsertId)));
+
+    throw new TRPCError({
+      // PRECONDITION_FAILED (412) keeps the underlying Paymob detail
+      // visible in production — INTERNAL_SERVER_ERROR would be masked by
+      // the errorFormatter, hiding the exact gateway misconfiguration.
+      code: "PRECONDITION_FAILED",
+      message: error.message || "Failed to initiate payment. Please try again.",
+    });
+  }
+}
+
 export const paymentRouter = createRouter({
   /**
    * ✅ FULLY FUNCTIONAL: Create payment and redirect to Paymob
@@ -199,16 +356,7 @@ export const paymentRouter = createRouter({
         // is now persisted in the payments.metadata JSON column and the lookup
         // queries it, scoped to the SAME user (client keys are per-attempt
         // UUIDs; user scoping also makes cross-user key reuse a non-issue).
-        const existingPayment = await tx
-          .select({ id: payments.id, status: payments.status, transactionId: payments.transactionId })
-          .from(payments)
-          .where(
-            and(
-              eq(payments.userId, ctx.user.id),
-              sql`JSON_UNQUOTE(JSON_EXTRACT(${payments.metadata}, '$.idempotencyKey')) = ${input.idempotencyKey}`,
-            ),
-          )
-          .limit(1);
+        const existingPayment = await findIdempotentPayment(tx, ctx.user.id, input.idempotencyKey);
 
         if (existingPayment.length > 0) {
           return { success: true, transactionId: existingPayment[0].transactionId, duplicate: true };
@@ -225,7 +373,7 @@ export const paymentRouter = createRouter({
           .where(and(eq(enrollments.userId, ctx.user.id), eq(enrollments.courseId, input.courseId)))
           .limit(1);
 
-        if (currentEnrollment && currentEnrollment.status === "active") {
+        if (currentEnrollment?.status === "active") {
           throw new TRPCError({ code: "CONFLICT", message: "Already enrolled in this course" });
         }
 
@@ -273,39 +421,23 @@ export const paymentRouter = createRouter({
         // ER_DUP_ENTRY — the case the serial lookup above cannot see. The
         // duplicate gets the exact same `duplicate: true` shape; the failed
         // INSERT is statement-rolled-back, the transaction stays usable.
-        let payment: { insertId: number | bigint };
-        try {
-          [payment] = await tx.insert(payments).values({
-            userId: ctx.user.id,
-            courseId: input.courseId,
-            amount: finalAmount,
-            currency: "EGP",
-            provider: "paymob",
-            paymentMethod: input.paymentMethod,
-            transactionId,
-            status: "pending",
-            phoneNumber: input.phoneNumber || null,
-            promoCodeId: appliedPromoCodeId,
-            discountAmount: discountAmount > 0 ? discountAmount.toFixed(2) : null,
-            finalAmount: discountAmount > 0 ? finalAmount : null,
-            metadata: { idempotencyKey: input.idempotencyKey },
-          });
-        } catch (err) {
-          if ((err as { code?: string })?.code === "ER_DUP_ENTRY") {
-            const [dup] = await tx
-              .select({ id: payments.id, status: payments.status, transactionId: payments.transactionId })
-              .from(payments)
-              .where(
-                and(
-                  eq(payments.userId, ctx.user.id),
-                  sql`JSON_UNQUOTE(JSON_EXTRACT(${payments.metadata}, '$.idempotencyKey')) = ${input.idempotencyKey}`,
-                ),
-              )
-              .limit(1);
-            return { success: true, transactionId: dup?.transactionId, duplicate: true };
-          }
-          throw err;
+        const paymentOutcome = await insertPaymentRecordingReplay(tx, {
+          userId: ctx.user.id,
+          courseId: input.courseId,
+          amount: finalAmount,
+          provider: "paymob",
+          paymentMethod: input.paymentMethod,
+          transactionId,
+          phoneNumber: input.phoneNumber,
+          promoCodeId: appliedPromoCodeId,
+          discountAmount,
+          idempotencyKey: input.idempotencyKey,
+          metadata: { idempotencyKey: input.idempotencyKey },
+        });
+        if (paymentOutcome.kind === "replay") {
+          return { success: true, transactionId: paymentOutcome.transactionId, duplicate: true };
         }
+        const paymentInsertId = paymentOutcome.insertId;
 
         // ✅ SECURITY FIX (audit run-1): record promo usage and advance the
         // global counter in the SAME transaction as the discounted payment.
@@ -315,7 +447,7 @@ export const paymentRouter = createRouter({
           await tx.insert(promoCodeUsage).values({
             promoCodeId: appliedPromoCodeId,
             userId: ctx.user.id,
-            paymentId: Number(payment.insertId),
+            paymentId: Number(paymentInsertId),
           });
           await tx
             .update(promoCodes)
@@ -327,7 +459,6 @@ export const paymentRouter = createRouter({
         // the classic Accept flow (this account's UIG wallet integration is
         // rejected by the Intention API — probed live — and the classic flow
         // renders the hosted wallet page through the dashboard IFRAME).
-        let paymobResult: { paymentUrl: string; paymobOrderId: number };
         const courseLabel = course.titleAr || course.titleEn || `Course #${input.courseId}`;
         const paymobCustomer = {
           firstName: (ctx.user.name || ctx.user.username || "Customer").split(" ")[0],
@@ -335,50 +466,18 @@ export const paymentRouter = createRouter({
           email: ctx.user.email || "",
           phone: input.phoneNumber || "",
         };
-        const paymobExtras = {
-          course_id: input.courseId,
-          user_id: ctx.user.id,
-          payment_id: Number(payment.insertId),
-          discount: discountAmount > 0 ? discountAmount.toFixed(2) : null,
-        };
-        try {
-          const result = isWalletMethod(input.paymentMethod)
-            ? await createLegacyWalletCheckout(paymobConfig, {
-                amount: finalAmount,
-                itemName: courseLabel,
-                specialReference: transactionId,
-                customer: paymobCustomer,
-                paymentMethod: input.paymentMethod,
-                extras: paymobExtras,
-              })
-            : await createIntention(paymobConfig, {
-                amount: finalAmount,
-                itemName: courseLabel,
-                specialReference: transactionId,
-                customer: paymobCustomer,
-                paymentMethod: input.paymentMethod,
-                extras: paymobExtras,
-                // Land the customer back on the course page — the frontend reads
-                // ?txn=… and polls payment.verify until the webhook settles.
-                redirectionUrl: `${env.FRONTEND_URL}/courses/${course.slug ?? input.courseId}?txn=${transactionId}`,
-              });
-          paymobResult = { paymentUrl: result.checkoutUrl, paymobOrderId: result.paymobOrderId };
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        } catch (error: any) {
-          // Paymob API failed — mark payment as failed
-          await tx
-            .update(payments)
-            .set({ status: "failed" })
-            .where(eq(payments.id, Number(payment.insertId)));
-
-          throw new TRPCError({
-            // PRECONDITION_FAILED (412) keeps the underlying Paymob detail
-            // visible in production — INTERNAL_SERVER_ERROR would be masked by
-            // the errorFormatter, hiding the exact gateway misconfiguration.
-            code: "PRECONDITION_FAILED",
-            message: error.message || "Failed to initiate payment. Please try again.",
-          });
-        }
+        const paymobResult = await initiatePaymobCheckout(tx, paymentInsertId, {
+          config: paymobConfig,
+          paymentMethod: input.paymentMethod,
+          amount: finalAmount,
+          courseLabel,
+          transactionId,
+          courseId: input.courseId,
+          userId: ctx.user.id,
+          customer: paymobCustomer,
+          discountAmount,
+          slug: course.slug,
+        });
 
         // Store Paymob order ID in our payment record
         await tx
@@ -386,12 +485,12 @@ export const paymentRouter = createRouter({
           .set({
             paymobOrderId: String(paymobResult.paymobOrderId),
           })
-          .where(eq(payments.id, Number(payment.insertId)));
+          .where(eq(payments.id, Number(paymentInsertId)));
 
         return {
           success: true,
           transactionId,
-          paymentId: Number(payment.insertId),
+          paymentId: Number(paymentInsertId),
           paymentUrl: paymobResult.paymentUrl, // ✅ Frontend will redirect to this URL
           requiresRedirect: true,
           message: "Redirecting to payment gateway...",
@@ -402,7 +501,7 @@ export const paymentRouter = createRouter({
   /**
    * Get payment history for the authenticated user
    */
-  history: authedQuery.query(async ({ ctx }) => {
+  history: authedQuery.query(({ ctx }) => {
     const db = getDb();
     return db
       .select({
@@ -458,11 +557,10 @@ export const paymentRouter = createRouter({
   isConfigured: publicQuery.query(async () => {
     const cfg = await resolvePaymobRuntimeConfig();
     const missing = summarizePaymobConfig(cfg);
+    const keyMode = cfg.secretKey ? "live" : "unset";
     const mode = cfg.secretKey.includes("_test_") || cfg.secretKey.includes("_sk_test")
       ? "test"
-      : cfg.secretKey
-        ? "live"
-        : "unset";
+      : keyMode;
     return {
       configured: missing.length === 0,
       missing,
@@ -542,16 +640,7 @@ export const paymentRouter = createRouter({
 
         // ✅ Idempotency: same persisted-key pattern as the Paymob path
         // (audit run-1 fix — see payment.create).
-        const existingPayment = await tx
-          .select({ id: payments.id, status: payments.status, transactionId: payments.transactionId })
-          .from(payments)
-          .where(
-            and(
-              eq(payments.userId, ctx.user.id),
-              sql`JSON_UNQUOTE(JSON_EXTRACT(${payments.metadata}, '$.idempotencyKey')) = ${input.idempotencyKey}`,
-            ),
-          )
-          .limit(1);
+        const existingPayment = await findIdempotentPayment(tx, ctx.user.id, input.idempotencyKey);
         if (existingPayment.length > 0) {
           return { success: true, transactionId: existingPayment[0].transactionId, duplicate: true };
         }
@@ -564,7 +653,7 @@ export const paymentRouter = createRouter({
           .from(enrollments)
           .where(and(eq(enrollments.userId, ctx.user.id), eq(enrollments.courseId, input.courseId)))
           .limit(1);
-        if (currentEnrollment && currentEnrollment.status === "active") {
+        if (currentEnrollment?.status === "active") {
           throw new TRPCError({ code: "CONFLICT", message: "Already enrolled in this course" });
         }
 
@@ -596,45 +685,29 @@ export const paymentRouter = createRouter({
         // ✅ Paid course → pending manual payment awaiting admin approval
         // ✅ AUDIT RUN-2 FIX: same engine-level replay guard as `create` —
         // ER_DUP_ENTRY from the v16 unique index returns duplicate:true.
-        let payment: { insertId: number | bigint };
-        try {
-          [payment] = await tx.insert(payments).values({
-            userId: ctx.user.id,
-            courseId: input.courseId,
-            amount: finalAmount,
-            currency: "EGP",
-            provider: "manual",
-            paymentMethod: input.paymentMethod,
-            transactionId,
-            status: "pending",
-            phoneNumber: input.phoneNumber || null,
-            promoCodeId: appliedPromoCodeId,
-            discountAmount: discountAmount > 0 ? discountAmount.toFixed(2) : null,
-            finalAmount: discountAmount > 0 ? finalAmount : null,
-            metadata: { reference: input.reference?.trim() || null, idempotencyKey: input.idempotencyKey },
-          });
-        } catch (err) {
-          if ((err as { code?: string })?.code === "ER_DUP_ENTRY") {
-            const [dup] = await tx
-              .select({ id: payments.id, status: payments.status, transactionId: payments.transactionId })
-              .from(payments)
-              .where(
-                and(
-                  eq(payments.userId, ctx.user.id),
-                  sql`JSON_UNQUOTE(JSON_EXTRACT(${payments.metadata}, '$.idempotencyKey')) = ${input.idempotencyKey}`,
-                ),
-              )
-              .limit(1);
-            return { success: true, transactionId: dup?.transactionId, duplicate: true };
-          }
-          throw err;
+        const paymentOutcome = await insertPaymentRecordingReplay(tx, {
+          userId: ctx.user.id,
+          courseId: input.courseId,
+          amount: finalAmount,
+          provider: "manual",
+          paymentMethod: input.paymentMethod,
+          transactionId,
+          phoneNumber: input.phoneNumber,
+          promoCodeId: appliedPromoCodeId,
+          discountAmount,
+          idempotencyKey: input.idempotencyKey,
+          metadata: { reference: input.reference?.trim() || null, idempotencyKey: input.idempotencyKey },
+        });
+        if (paymentOutcome.kind === "replay") {
+          return { success: true, transactionId: paymentOutcome.transactionId, duplicate: true };
         }
+        const paymentInsertId = paymentOutcome.insertId;
 
         if (appliedPromoCodeId !== null) {
           await tx.insert(promoCodeUsage).values({
             promoCodeId: appliedPromoCodeId,
             userId: ctx.user.id,
-            paymentId: Number(payment.insertId),
+            paymentId: Number(paymentInsertId),
           });
           await tx
             .update(promoCodes)
@@ -645,7 +718,7 @@ export const paymentRouter = createRouter({
         return {
           success: true,
           transactionId,
-          paymentId: Number(payment.insertId),
+          paymentId: Number(paymentInsertId),
           requiresAdminApproval: true,
           message: "Payment submitted — awaiting admin confirmation.",
         };

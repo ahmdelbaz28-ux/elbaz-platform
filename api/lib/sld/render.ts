@@ -53,18 +53,22 @@ export function escapeXml(s: string): string {
 
 // ── Label geometry helpers (exported for the no-overlap regression tests) ───
 
+/** Anchor values an SVG <text> may take (collision-engine vocabulary). */
+type Anchor = "start" | "middle" | "end";
+
 const LABEL_SIDE_GAP_PX = LABEL_SIDE_GAP; // px between a symbol body and its side label
 
 /** Pixel box a label occupies given its anchor and baseline. */
 export function labelBox(
   text: string,
-  anchor: "start" | "middle" | "end",
+  anchor: Anchor,
   x: number,
   y: number,
   fontSize = LABEL_FONT,
 ): BBox {
   const w = textWidth(text, fontSize);
-  const x1 = anchor === "middle" ? x - w / 2 : anchor === "end" ? x - w : x;
+  const endX = anchor === "end" ? x - w : x;
+  const x1 = anchor === "middle" ? x - w / 2 : endX;
   return { x1, y1: y - fontSize * 0.78, x2: x1 + w, y2: y + fontSize * 0.28 };
 }
 
@@ -269,6 +273,23 @@ function routeWires(
       }
     }
   };
+  // Loop-around lane for targets level with / above the source: probe rows
+  // below the source (8px + LANE_SEP steps) for a clash-free Y, then reserve it.
+  const loopBelowLane = (startY: number, xa: number, xb: number): number => {
+    const lo = Math.min(xa, xb);
+    const hi = Math.max(xa, xb);
+    let loopY = startY + 8;
+    for (let k = 0; k <= 24; k++) {
+      const y = startY + 8 + k * LANE_SEP;
+      if (!laneClash(y, lo, hi)) {
+        loopY = y;
+        break;
+      }
+      loopY = y;
+    }
+    lanes.push({ y: loopY, x1: lo, x2: hi });
+    return loopY;
+  };
 
   const wires: Array<{ pts: Pt[]; dots: Pt[] }> = [];
   connections.forEach(([a, b], idx) => {
@@ -309,18 +330,7 @@ function routeWires(
       pts.push({ x: startX, y: midY }, { x: endX, y: midY }, { x: endX, y: endY });
     } else {
       // Target level with / above the source: loop below, then back up.
-      const lo = Math.min(startX, endX);
-      const hi = Math.max(startX, endX);
-      let loopY = startY + 8;
-      for (let k = 0; k <= 24; k++) {
-        const y = startY + 8 + k * LANE_SEP;
-        if (!laneClash(y, lo, hi)) {
-          loopY = y;
-          break;
-        }
-        loopY = y;
-      }
-      lanes.push({ y: loopY, x1: lo, x2: hi });
+      const loopY = loopBelowLane(startY, startX, endX);
       pts.push({ x: startX, y: loopY }, { x: endX, y: loopY }, { x: endX, y: endY });
     }
     wires.push({ pts, dots });
@@ -331,7 +341,7 @@ function routeWires(
 // ── Label placement (the no-overlap engine) ──────────────────────────────────
 
 interface LabelCandidate {
-  anchor: "start" | "middle" | "end";
+  anchor: Anchor;
   x: number;
   y: number;
 }
@@ -352,12 +362,14 @@ interface LabelCandidate {
 const RTL_TEXT_ATTRS = `direction="rtl" unicode-bidi="isolate"`;
 
 /** Flip a collision-engine anchor into its rtl-base equivalent (same box). */
-function flipAnchor(a: "start" | "middle" | "end"): "start" | "middle" | "end" {
-  return a === "start" ? "end" : a === "end" ? "start" : "middle";
+function flipAnchor(a: Anchor): Anchor {
+  if (a === "start") return "end";
+  if (a === "end") return "start";
+  return "middle";
 }
 
 /** Emit an RTL <text> occupying exactly the box scored for (anchor, x). */
-function emitText(anchor: "start" | "middle" | "end", x: number, y: number, fontSize: number, fill: string, content: string, extra = ""): string {
+function emitText(anchor: Anchor, x: number, y: number, fontSize: number, fill: string, content: string, extra = ""): string {
   return `\n  <text x="${x}" y="${y}" text-anchor="${flipAnchor(anchor)}" ${RTL_TEXT_ATTRS}${extra} font-size="${fontSize}" fill="${fill}" font-family="'Segoe UI', Tahoma, sans-serif">${escapeXml(content)}</text>`;
 }
 
@@ -406,6 +418,79 @@ function clampCandidateX(c: LabelCandidate, w: number, width: number): number {
   return Math.min(Math.max(c.x, 4 + w / 2), width - 4 - w / 2);
 }
 
+/** Penalty when a wire segment passes within 3px of the box (20, once). */
+function wireHitPenalty(wirePts: Pt[][], box: BBox): number {
+  for (const pts of wirePts) {
+    for (let i = 1; i < pts.length; i++) {
+      if (segHitsBox(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, box, 3)) {
+        return 20;
+      }
+    }
+  }
+  return 0;
+}
+
+/**
+ * Collision score of one candidate box against everything painted so far:
+ * sheet edges (+100), title (+50), element bodies (+40 each), already-placed
+ * labels (+30 each), wire runs (+20 once).
+ */
+function candidateScore(
+  box: BBox,
+  placed: PlacedElement[],
+  taken: BBox[],
+  titleBox: BBox | null,
+  width: number,
+  height: number,
+  wirePts: Pt[][],
+): number {
+  let score = 0;
+  if (box.x1 < 4 || box.x2 > width - 4 || box.y1 < 4 || box.y2 > height - 4) score += 100;
+  if (titleBox && boxesOverlap(box, titleBox, 6)) score += 50;
+  for (const q of placed) {
+    // NOTE: the label's OWN body is included — the edge clamp can push a
+    // candidate onto the element it describes, and that must score as a
+    // collision ("nothing on top of anything" has no self-exemption).
+    if (boxesOverlap(box, q.bbox, 5)) score += 40;
+  }
+  for (const t of taken) {
+    if (boxesOverlap(box, t, 4)) score += 30;
+  }
+  score += wireHitPenalty(wirePts, box);
+  return score;
+}
+
+/**
+ * Place ONE label: first candidate spot whose box collides with NOTHING wins;
+ * least-colliding spot keeps output deterministic on dense sheets. Pushes the
+ * winning box into `taken` and returns the SVG, or null when no label / no spot.
+ */
+function placeOneLabel(
+  p: PlacedElement,
+  placed: PlacedElement[],
+  taken: BBox[],
+  titleBox: BBox | null,
+  width: number,
+  height: number,
+  wirePts: Pt[][],
+  theme: Theme,
+): string | null {
+  const label = (p.el.label ?? "").trim();
+  if (!label) return null;
+  const w = textWidth(label, LABEL_FONT);
+  let best: { c: LabelCandidate; box: BBox; score: number } | null = null;
+  for (const c of labelCandidates(p)) {
+    const x = clampCandidateX(c, w, width);
+    const box = labelBox(label, c.anchor, x, c.y);
+    const score = candidateScore(box, placed, taken, titleBox, width, height, wirePts);
+    if (!best || score < best.score) best = { c: { ...c, x }, box, score };
+    if (score === 0) break; // clean spot found — take it
+  }
+  if (!best) return null;
+  taken.push(best.box);
+  return emitText(best.c.anchor, best.c.x, best.c.y, LABEL_FONT, theme.text, label);
+}
+
 /**
  * Place every label in the first candidate spot whose box collides with
  * NOTHING (title, other bodies, already-placed labels, wire runs, sheet
@@ -423,44 +508,8 @@ function placeLabels(
   const taken: BBox[] = [];
   const out: string[] = [];
   for (const p of placed) {
-    const label = (p.el.label ?? "").trim();
-    if (!label) continue;
-    const w = textWidth(label, LABEL_FONT);
-    let best: { c: LabelCandidate; box: BBox; score: number } | null = null;
-    for (const c of labelCandidates(p)) {
-      const x = clampCandidateX(c, w, width);
-      const box = labelBox(label, c.anchor, x, c.y);
-      let score = 0;
-      if (box.x1 < 4 || box.x2 > width - 4 || box.y1 < 4 || box.y2 > height - 4) score += 100;
-      if (titleBox && boxesOverlap(box, titleBox, 6)) score += 50;
-      for (const q of placed) {
-        // NOTE: the label's OWN body is included — the edge clamp can push a
-        // candidate onto the element it describes, and that must score as a
-        // collision ("nothing on top of anything" has no self-exemption).
-        if (boxesOverlap(box, q.bbox, 5)) score += 40;
-      }
-      for (const t of taken) {
-        if (boxesOverlap(box, t, 4)) score += 30;
-      }
-      for (const pts of wirePts) {
-        let hit = false;
-        for (let i = 1; i < pts.length; i++) {
-          if (segHitsBox(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, box, 3)) {
-            hit = true;
-            break;
-          }
-        }
-        if (hit) {
-          score += 20;
-          break;
-        }
-      }
-      if (!best || score < best.score) best = { c: { ...c, x }, box, score };
-      if (score === 0) break; // clean spot found — take it
-    }
-    if (!best) continue;
-    taken.push(best.box);
-    out.push(emitText(best.c.anchor, best.c.x, best.c.y, LABEL_FONT, theme.text, label));
+    const svg = placeOneLabel(p, placed, taken, titleBox, width, height, wirePts, theme);
+    if (svg) out.push(svg);
   }
   return out.join("");
 }
@@ -516,10 +565,10 @@ export function renderSld(spec: SldSpec): RenderResult {
   const labels = placeLabels(placed, wirePts, titleBox, width, height, theme);
 
   const wireSvg = wires
-    .map(
-      (w) =>
-        `<polyline points="${w.pts.map((pt) => `${pt.x},${pt.y}`).join(" ")}" fill="none" stroke="${theme.wire}" stroke-width="2" stroke-linejoin="round"/>`,
-    )
+    .map((w) => {
+      const points = w.pts.map((pt) => `${pt.x},${pt.y}`).join(" ");
+      return `<polyline points="${points}" fill="none" stroke="${theme.wire}" stroke-width="2" stroke-linejoin="round"/>`;
+    })
     .join("\n  ");
 
   // Junction dots paint AFTER the bodies: on a busbar the dot sits ON the bar

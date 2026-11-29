@@ -43,76 +43,72 @@ export interface RepairResult {
   actions: string[];
 }
 
-function bboxAt(el: SldElement, x: number, y: number): BBox {
-  const { w, h } = elementExtent(el);
-  const cx = MARGIN + x * CELL + w / 2;
-  const cy = MARGIN + y * CELL + h / 2;
-  return { x1: cx - w / 2, y1: cy - h / 2, x2: cx + w / 2, y2: cy + h / 2 };
+/** Deterministic `_n` suffix search for an id collision; null when no free name. */
+function dedupeSuffix(final: string, taken: Set<string>): string | null {
+  for (let n = 2; n <= 1 + MAX_SUFFIX_TRIES; n++) {
+    const cand = `${final}_${n}`.slice(0, 12);
+    if (ID_RE.test(cand) && !taken.has(cand)) return cand;
+  }
+  return null;
 }
 
-function collides(rect: BBox, placed: BBox[]): boolean {
-  return placed.some((p) => rectsOverlap(rect, p, 2));
+/**
+ * Sanitize + de-collide ONE element id. Returns the final id, or null when
+ * the element must be dropped (audit action already pushed).
+ */
+function normalizeElementId(orig: string, taken: Set<string>, actions: string[]): string | null {
+  let final = orig;
+  if (!ID_RE.test(final)) {
+    const fixed = sanitizeId(final);
+    if (!fixed) {
+      actions.push(`drop element "${orig}" - unusable id`);
+      return null;
+    }
+    actions.push(`rename id "${orig}" -> "${fixed}"`);
+    final = fixed;
+  }
+  if (taken.has(final)) {
+    const suffixed = dedupeSuffix(final, taken);
+    if (!suffixed) {
+      actions.push(`drop element "${orig}" - id collision with no free name`);
+      return null;
+    }
+    actions.push(`dedupe id "${orig}" -> "${suffixed}"`);
+    final = suffixed;
+  }
+  return final;
 }
 
-/** Sanitize one id; empty string when unsalvageable. */
-function sanitizeId(raw: string): string {
-  const cleaned = raw.replace(/[^A-Za-z0-9_]/g, "");
-  if (ID_RE.test(cleaned)) return cleaned;
-  const prefixed = `X${cleaned}`.slice(0, 12);
-  return ID_RE.test(prefixed) ? prefixed : "";
-}
-
-export function repairSpec(spec: SldSpec): RepairResult {
-  const actions: string[] = [];
-
-  // ── 1) ids: sanitize + dedupe (first occurrence keeps the name) ──────────
+/**
+ * Step 1: sanitize + dedupe ids (first occurrence keeps the name).
+ * Returns the sanitized elements and the original→final id map.
+ */
+function sanitizeAndDedupeIds(spec: SldSpec, actions: string[]): { elements: SldElement[]; idMap: Map<string, string> } {
   const elements: SldElement[] = [];
   const idMap = new Map<string, string>(); // original id → final id
   const taken = new Set<string>();
   for (const el of spec.elements) {
     const orig = String(el?.id ?? "");
-    let final = orig;
-    if (!ID_RE.test(final)) {
-      const fixed = sanitizeId(final);
-      if (!fixed) {
-        actions.push(`drop element "${orig}" - unusable id`);
-        continue;
-      }
-      actions.push(`rename id "${orig}" -> "${fixed}"`);
-      final = fixed;
-    }
-    if (taken.has(final)) {
-      let suffixed = "";
-      for (let n = 2; n <= 1 + MAX_SUFFIX_TRIES; n++) {
-        const cand = `${final}_${n}`.slice(0, 12);
-        if (ID_RE.test(cand) && !taken.has(cand)) {
-          suffixed = cand;
-          break;
-        }
-      }
-      if (!suffixed) {
-        actions.push(`drop element "${orig}" - id collision with no free name`);
-        continue;
-      }
-      actions.push(`dedupe id "${orig}" -> "${suffixed}"`);
-      final = suffixed;
-    }
-    taken.add(final);
+    const normalized = normalizeElementId(orig, taken, actions);
+    if (!normalized) continue;
+    taken.add(normalized);
     // First occurrence wins the wire mapping: a connection that says "B1"
     // means the name-KEEPING element, not whichever duplicate came last.
-    if (!idMap.has(orig)) idMap.set(orig, final);
+    if (!idMap.has(orig)) idMap.set(orig, normalized);
     // non-finite/negative coords would be lint "grid" errors — clamp here too
     // (defence-in-depth when repair runs on a raw spec, e.g. the POST route).
     const x = Number.isFinite(el.x) && el.x >= 0 ? el.x : 0;
     const y = Number.isFinite(el.y) && el.y >= 0 ? el.y : 0;
-    if (x !== el.x || y !== el.y) actions.push(`clamp coords of "${final}" to the grid`);
-    elements.push({ ...el, id: final, x, y });
+    if (x !== el.x || y !== el.y) actions.push(`clamp coords of "${normalized}" to the grid`);
+    elements.push({ ...el, id: normalized, x, y });
   }
-  if (elements.length === 0) {
-    return { spec, actions: [...actions, "nothing salvageable - returning the original spec"] };
-  }
+  return { elements, idMap };
+}
 
-  // ── 2) connections: remap through idMap, drop dead/duplicate wires ───────
+/**
+ * Step 2: remap wire endpoints through idMap, drop dead/self-loop/duplicate wires.
+ */
+function remapConnections(spec: SldSpec, idMap: Map<string, string>, actions: string[]): Array<[string, string]> {
   const connections: Array<[string, string]> = [];
   const seenConn = new Set<string>();
   for (const pair of Array.isArray(spec.connections) ? spec.connections : []) {
@@ -130,21 +126,62 @@ export function repairSpec(spec: SldSpec): RepairResult {
     seenConn.add(key);
     connections.push([a, b]);
   }
+  return connections;
+}
+
+/**
+ * Step 3 first-fit search for one colliding element: down, then right, then
+ * diagonal. Returns the free cell, or null when nothing was found.
+ */
+function findFreePlacement(el: SldElement, placedRects: BBox[]): { x: number; y: number } | null {
+  for (let d = 1; d <= DOWN_STEPS; d++) {
+    if (!collides(bboxAt(el, el.x, el.y + d), placedRects)) return { x: el.x, y: el.y + d };
+  }
+  for (let r = 1; r <= RIGHT_STEPS; r++) {
+    if (!collides(bboxAt(el, el.x + r, el.y), placedRects)) return { x: el.x + r, y: el.y };
+  }
+  for (let d = 1; d <= DIAG_STEPS; d++) {
+    if (!collides(bboxAt(el, el.x + d, el.y + d), placedRects)) return { x: el.x + d, y: el.y + d };
+  }
+  return null;
+}
+
+function bboxAt(el: SldElement, x: number, y: number): BBox {
+  const { w, h } = elementExtent(el);
+  const cx = MARGIN + x * CELL + w / 2;
+  const cy = MARGIN + y * CELL + h / 2;
+  return { x1: cx - w / 2, y1: cy - h / 2, x2: cx + w / 2, y2: cy + h / 2 };
+}
+
+function collides(rect: BBox, placed: BBox[]): boolean {
+  return placed.some((p) => rectsOverlap(rect, p, 2));
+}
+
+/** Sanitize one id; empty string when unsalvageable. */
+function sanitizeId(raw: string): string {
+  const cleaned = raw.replace(/\W/g, "");
+  if (ID_RE.test(cleaned)) return cleaned;
+  const prefixed = `X${cleaned}`.slice(0, 12);
+  return ID_RE.test(prefixed) ? prefixed : "";
+}
+
+export function repairSpec(spec: SldSpec): RepairResult {
+  const actions: string[] = [];
+
+  // ── 1) ids: sanitize + dedupe (first occurrence keeps the name) ──────────
+  const { elements, idMap } = sanitizeAndDedupeIds(spec, actions);
+  if (elements.length === 0) {
+    return { spec, actions: [...actions, "nothing salvageable - returning the original spec"] };
+  }
+
+  // ── 2) connections: remap through idMap, drop dead/duplicate wires ───────
+  const connections = remapConnections(spec, idMap, actions);
 
   // ── 3) overlap repair: first-fit relocation, deterministic order ─────────
   const placedRects: BBox[] = [];
   const placed = elements.map((el) => {
     if (collides(bboxAt(el, el.x, el.y), placedRects)) {
-      let fixed: { x: number; y: number } | null = null;
-      for (let d = 1; d <= DOWN_STEPS && !fixed; d++) {
-        if (!collides(bboxAt(el, el.x, el.y + d), placedRects)) fixed = { x: el.x, y: el.y + d };
-      }
-      for (let r = 1; r <= RIGHT_STEPS && !fixed; r++) {
-        if (!collides(bboxAt(el, el.x + r, el.y), placedRects)) fixed = { x: el.x + r, y: el.y };
-      }
-      for (let d = 1; d <= DIAG_STEPS && !fixed; d++) {
-        if (!collides(bboxAt(el, el.x + d, el.y + d), placedRects)) fixed = { x: el.x + d, y: el.y + d };
-      }
+      const fixed = findFreePlacement(el, placedRects);
       if (fixed) {
         actions.push(`relocate "${el.id}" (${el.x},${el.y} -> ${fixed.x},${fixed.y}) - overlap`);
         placedRects.push(bboxAt(el, fixed.x, fixed.y));

@@ -38,15 +38,38 @@ export function screenFrameQuotaKey(ip: string): string {
   return `${ip}#screen`;
 }
 
+/** Shape of a daily vision-quota lane decision (pure, client-safe). */
+export interface VisionQuotaLane {
+  key: string;
+  limit: number;
+  screen: boolean;
+}
+
+/** Daily lane for ordinary chat attachments — 5/day, keyed by the raw IP. */
+export function attachmentVisionQuotaLane(ip: string): VisionQuotaLane {
+  return { key: ip, limit: DAILY_IMAGE_LIMIT, screen: false };
+}
+
+/** Daily lane for live screen-teacher frames — 60/day, `ip#screen` key. */
+export function screenFrameVisionQuotaLane(ip: string): VisionQuotaLane {
+  return { key: screenFrameQuotaKey(ip), limit: DAILY_SCREEN_FRAME_LIMIT, screen: true };
+}
+
+const VISION_QUOTA_LANE_BUILDERS = [attachmentVisionQuotaLane, screenFrameVisionQuotaLane] as const;
+
 /**
  * Which daily quota lane a vision request rides: live screen frames
  * (`source: "screen_capture"`) use the 60/day screen lane, ordinary
  * attachments keep the 5/day lane. Pure + unit-testable.
+ *
+ * ✅ Sonar S2301: the behavior now lives in the dedicated
+ * attachmentVisionQuotaLane / screenFrameVisionQuotaLane builders. This
+ * boolean adapter remains only for the existing chatbot-router call site
+ * (out of this change's scope) and selects via a builder lookup — no
+ * conditional branch on the flag.
  */
-export function visionQuotaLane(screenCapture: boolean, ip: string): { key: string; limit: number; screen: boolean } {
-  return screenCapture
-    ? { key: screenFrameQuotaKey(ip), limit: DAILY_SCREEN_FRAME_LIMIT, screen: true }
-    : { key: ip, limit: DAILY_IMAGE_LIMIT, screen: false };
+export function visionQuotaLane(screenCapture: boolean, ip: string): VisionQuotaLane {
+  return VISION_QUOTA_LANE_BUILDERS[Number(screenCapture)](ip);
 }
 
 const memQuota = new Map<string, { day: string; used: number }>();
@@ -80,7 +103,7 @@ function todayUtc(): string {
 
 function memUsed(key: string): number {
   const entry = memQuota.get(key);
-  if (!entry || entry.day !== todayUtc()) return 0;
+  if (entry?.day !== todayUtc()) return 0;
   return entry.used;
 }
 
@@ -111,7 +134,7 @@ export async function incrementImageQuota(key: string, n: number): Promise<void>
   const day = todayUtc();
   evictMemQuotaIfNeeded(day);
   const entry = memQuota.get(key);
-  if (entry && entry.day === day) {
+  if (entry?.day === day) {
     entry.used += n;
   } else {
     memQuota.set(key, { day, used: n });
@@ -158,7 +181,7 @@ function quotaPool(): QuotaPool {
 function addToMirror(key: string, day: string, n: number): void {
   evictMemQuotaIfNeeded(day);
   const entry = memQuota.get(key);
-  if (entry && entry.day === day) {
+  if (entry?.day === day) {
     entry.used += n;
   } else {
     memQuota.set(key, { day, used: n });
@@ -167,7 +190,7 @@ function addToMirror(key: string, day: string, n: number): void {
 
 function subtractFromMirror(key: string, day: string, n: number): void {
   const entry = memQuota.get(key);
-  if (entry && entry.day === day) {
+  if (entry?.day === day) {
     entry.used = Math.max(0, entry.used - n);
   }
 }

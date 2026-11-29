@@ -80,7 +80,7 @@ type UiLang = "ar" | "en";
 // nested ternary remains. Behavior unchanged (same copy, same order, same
 // sentinels).
 
-function RegisterPendingApprovalPanel({ lang }: { lang: UiLang }) {
+function RegisterPendingApprovalPanel({ lang }: { readonly lang: UiLang }) {
   return (
     <output className="block rounded-2xl border border-amber-400/30 bg-amber-400/10 p-6" data-testid="register-pending-panel">
       <div className="flex items-start gap-3">
@@ -105,7 +105,7 @@ function RegisterPendingApprovalPanel({ lang }: { lang: UiLang }) {
   );
 }
 
-function GoogleSignUpButton({ onClick, loading, disabled, lang }: { onClick: () => void; loading: boolean; disabled: boolean; lang: UiLang }) {
+function GoogleSignUpButton({ onClick, loading, disabled, lang }: { readonly onClick: () => void; readonly loading: boolean; readonly disabled: boolean; readonly lang: UiLang }) {
   return (
     <button type="button" onClick={onClick} disabled={disabled} className="flex w-full items-center justify-center gap-3 rounded-xl border border-border bg-primary px-4 py-3 text-sm font-medium text-foreground transition-all duration-200 hover:border-accent-secondary/60 hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50">
       {loading ? <div className="h-5 w-5 animate-spin rounded-full border-2 border-accent-secondary border-t-transparent" /> : (
@@ -121,7 +121,7 @@ function GoogleSignUpButton({ onClick, loading, disabled, lang }: { onClick: () 
   );
 }
 
-function GoogleOrDivider({ lang }: { lang: UiLang }) {
+function GoogleOrDivider({ lang }: { readonly lang: UiLang }) {
   return (
     <div className="relative my-4">
       <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-border" /></div>
@@ -130,7 +130,7 @@ function GoogleOrDivider({ lang }: { lang: UiLang }) {
   );
 }
 
-function ReferralWelcomeBanner({ lang }: { lang: UiLang }) {
+function ReferralWelcomeBanner({ lang }: { readonly lang: UiLang }) {
   return (
     <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3">
       <Gift className="h-4 w-4 shrink-0 text-emerald-500" />
@@ -143,7 +143,7 @@ function ReferralWelcomeBanner({ lang }: { lang: UiLang }) {
   );
 }
 
-function PasswordVisibilityToggle({ show, onToggle, lang }: { show: boolean; onToggle: () => void; lang: UiLang }) {
+function PasswordVisibilityToggle({ show, onToggle, lang }: { readonly show: boolean; readonly onToggle: () => void; readonly lang: UiLang }) {
   return (
     <button type="button" onClick={onToggle} className="absolute end-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-secondary" aria-label={show ? bilingualByLang("إخفاء كلمة المرور", "Hide password", lang) : bilingualByLang("إظهار كلمة المرور", "Show password", lang)}>
       {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}

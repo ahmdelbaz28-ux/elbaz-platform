@@ -37,8 +37,8 @@ import { SKILL_REGISTRY, routeSkills } from "./chatbot-skillnet";
 describe("SAADAT-KB integrity", () => {
   it("carries the full manual: 181 problems across 12 chapters", () => {
     expect(SAADAT_META.problemCount).toBe(181);
-    expect(SAADAT_PROBLEMS.length).toBe(181);
-    expect(SAADAT_TOC.length).toBe(12);
+    expect(SAADAT_PROBLEMS).toHaveLength(181);
+    expect(SAADAT_TOC).toHaveLength(12);
   });
 
   it("has unique problem ids that match the TOC per chapter", () => {
@@ -46,7 +46,7 @@ describe("SAADAT-KB integrity", () => {
     expect(new Set(ids).size).toBe(ids.length);
     for (const toc of SAADAT_TOC) {
       const inChapter = SAADAT_PROBLEMS.filter((p) => p.ch === toc.ch);
-      expect(inChapter.length).toBe(toc.problems.length);
+      expect(inChapter).toHaveLength(toc.problems.length);
       for (const p of inChapter) {
         expect(toc.problems).toContain(p.id);
         expect(p.page).toBeGreaterThanOrEqual(toc.from);
@@ -381,7 +381,7 @@ describe("citation enforcement v1.1.2 — deterministic server-side compliance",
     const reply = "النتيجة النهائية 530.5 ميكروفاراد مع شرح كافٍ للخطوات والحسابات\n\n**[Saadat, Solutions Manual, Ch.2, P 2.7, pp.30]**\nسطر إضافي بعد الاستشهاد";
     const out = enforcePinnedCitation(reply, P27_Q, "ar");
     expect(out).toContain(P27_CITE);
-    expect((out.match(/\[Saadat,/g) ?? []).length).toBe(1);
+    expect(out.match(/\[Saadat,/g) ?? []).toHaveLength(1);
     expect(out).not.toContain("سطر إضافي بعد الاستشهاد**");
     const last = out.trimEnd().split("\n").pop() ?? "";
     expect(last).toContain("[Saadat, Solutions Manual, Ch.2, P 2.7");

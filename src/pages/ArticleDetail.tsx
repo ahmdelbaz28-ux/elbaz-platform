@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router";
 import Seo from "@/components/SEO";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/hooks/useTranslation";
-import { useScreenDetails } from "@/lib/screen-context";
+import { type ScreenDetails, useScreenDetails } from "@/lib/screen-context";
 import { trpc } from "@/providers/trpc";
 
 /* ── Helpers ── */
@@ -14,12 +14,14 @@ import { trpc } from "@/providers/trpc";
  * Supported markers: "## heading", "- list item", blank-line paragraph splits.
  */
 function renderContent(content: string, isRTL: boolean): ReactNode {
+  // Keys are derived from block/item CONTENT (deterministic, index-free) so
+  // they stay stable across list edits — Sonar S6479.
   const blocks = content.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
-  return blocks.map((block, bi) => {
+  return blocks.map((block) => {
     if (block.startsWith("##")) {
       const heading = block.replace(/^#+\s*/, "");
       return (
-        <h2 key={bi} className="mt-8 mb-3 text-xl font-bold text-foreground md:text-2xl">
+        <h2 key={block} className="mt-8 mb-3 text-xl font-bold text-foreground md:text-2xl">
           {heading}
         </h2>
       );
@@ -27,15 +29,15 @@ function renderContent(content: string, isRTL: boolean): ReactNode {
     if (block.split("\n").every((line) => line.trim().startsWith("-"))) {
       const items = block.split("\n").map((l) => l.replace(/^-\s*/, "").trim()).filter(Boolean);
       return (
-        <ul key={bi} className={`mt-3 mb-4 space-y-2 ${isRTL ? "pr-5" : "pl-5"} list-disc text-text-muted`}>
-          {items.map((li, lii) => (
-            <li key={lii} className="leading-relaxed">{li}</li>
+        <ul key={block} className={`mt-3 mb-4 space-y-2 ${isRTL ? "pr-5" : "pl-5"} list-disc text-text-muted`}>
+          {items.map((li) => (
+            <li key={li} className="leading-relaxed">{li}</li>
           ))}
         </ul>
       );
     }
     return (
-      <p key={bi} className="mb-4 leading-loose text-text-muted">
+      <p key={block} className="mb-4 leading-loose text-text-muted">
         {block}
       </p>
     );
@@ -49,6 +51,47 @@ function fmtDate(value: Date | string | null, lang: "ar" | "en"): string {
   if (!value) return "";
   const d = typeof value === "string" ? new Date(value) : value;
   return lang === "ar" ? DETAIL_AR_DATE.format(d) : DETAIL_EN_DATE.format(d);
+}
+
+/** ✅ Sonar S3776: chatbot screen-registration payload built at module scope —
+ *  ArticleDetail keeps only the unconditional hook call (rules of hooks). */
+function articleScreenDetails(article: unknown, isRTL: boolean): ScreenDetails | null {
+  if (!article) return null;
+  const a = article as { titleAr?: string; titleEn?: string };
+  return { kind: "article", title: (isRTL ? a.titleAr : a.titleEn) || undefined };
+}
+
+/** ✅ Sonar S3776: full-screen loading state extracted from ArticleDetail. */
+function ArticleLoadingState({ lang }: { readonly lang: "ar" | "en" }) {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-background pt-20">
+      <div className="flex flex-col items-center gap-3">
+        <Loader2 className="h-9 w-9 animate-spin text-accent-secondary" />
+        <p className="text-xs text-text-faint">{lang === "ar" ? "جارٍ فتح المقال..." : "Opening article..."}</p>
+      </div>
+    </div>
+  );
+}
+
+/** ✅ Sonar S3776: full-screen unavailable state extracted from ArticleDetail. */
+function ArticleUnavailableState({ lang }: { readonly lang: "ar" | "en" }) {
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center bg-background pt-20 text-center">
+      <Newspaper className="mb-5 h-12 w-12 text-border" />
+      <h1 className="text-xl font-semibold text-foreground">
+        {lang === "ar" ? "المقال غير متاح" : "Article unavailable"}
+      </h1>
+      <p className="mt-2 max-w-sm text-sm text-text-faint">
+        {lang === "ar" ? "ربما تم حذف المقال أو أنه غير منشور بعد — يمكنك العودة لقائمة المقالات" : "The article may have been removed or is not published yet — you can go back to the articles list"}
+      </p>
+      <Button asChild className="mt-6 bg-gradient-to-r from-accent-secondary to-accent-secondary/80 text-background font-semibold">
+        <Link to="/articles">
+          <ArrowRight className="h-4 w-4 rotate-180" />
+          <span className="ml-1.5">{lang === "ar" ? "عودة للمقالات" : "Back to articles"}</span>
+        </Link>
+      </Button>
+    </div>
+  );
 }
 
 /* ── Main Component ── */
@@ -73,46 +116,14 @@ export default function ArticleDetail() {
   // 🖥️ SCREEN CONTEXT: register the displayed article so the chatbot answers
   // from the user's CURRENT screen. Declared BEFORE the early returns (rules
   // of hooks); null while loading clears any previous registration.
-  useScreenDetails(
-    article
-      ? {
-          kind: "article",
-          title: (isRTL
-            ? (article as { titleAr?: string }).titleAr
-            : (article as { titleEn?: string }).titleEn) || undefined,
-        }
-      : null,
-  );
+  useScreenDetails(articleScreenDetails(article, isRTL));
 
   if (isLoading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-background pt-20">
-        <div className="flex flex-col items-center gap-3">
-          <Loader2 className="h-9 w-9 animate-spin text-accent-secondary" />
-          <p className="text-xs text-text-faint">{lang === "ar" ? "جارٍ فتح المقال..." : "Opening article..."}</p>
-        </div>
-      </div>
-    );
+    return <ArticleLoadingState lang={lang} />;
   }
 
   if (error || !article) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-background pt-20 text-center">
-        <Newspaper className="mb-5 h-12 w-12 text-border" />
-        <h1 className="text-xl font-semibold text-foreground">
-          {lang === "ar" ? "المقال غير متاح" : "Article unavailable"}
-        </h1>
-        <p className="mt-2 max-w-sm text-sm text-text-faint">
-          {lang === "ar" ? "ربما تم حذف المقال أو أنه غير منشور بعد — يمكنك العودة لقائمة المقالات" : "The article may have been removed or is not published yet — you can go back to the articles list"}
-        </p>
-        <Button asChild className="mt-6 bg-gradient-to-r from-accent-secondary to-accent-secondary/80 text-background font-semibold">
-          <Link to="/articles">
-            <ArrowRight className="h-4 w-4 rotate-180" />
-            <span className="ml-1.5">{lang === "ar" ? "عودة للمقالات" : "Back to articles"}</span>
-          </Link>
-        </Button>
-      </div>
-    );
+    return <ArticleUnavailableState lang={lang} />;
   }
 
   const a = article as {

@@ -457,7 +457,7 @@ describe("sld wire routing — busbar attachment & anti-overlap contract", () =>
     const { bars, dots } = parseGeometry(renderSld(SHORT_BAR).svg);
     expect(bars[0].x2 - bars[0].x1, "len-1 bar with 2 feeders must grow beyond one cell").toBeGreaterThan(CELL);
     const bottomDots = dots.filter((d) => Math.abs(d.y - bars[0].y2) < 0.5).map((d) => d.x);
-    expect(bottomDots.length).toBe(2);
+    expect(bottomDots).toHaveLength(2);
     expect(bottomDots[1] - bottomDots[0]).toBeGreaterThanOrEqual(MIN_SLOT - 0.5);
   });
 
@@ -476,7 +476,7 @@ describe("sld wire routing — busbar attachment & anti-overlap contract", () =>
     const { dots, bars } = parseGeometry(renderSld(LIVE_SPEC).svg);
     const bar = bars[0];
     const onBar = dots.filter((d) => Math.abs(d.y - bar.y1) < 0.5 || Math.abs(d.y - bar.y2) < 0.5);
-    expect(onBar.length).toBe(4);
+    expect(onBar).toHaveLength(4);
   });
 
   it("renders the crowded 4-feeder spec with four separated slots", () => {
@@ -501,7 +501,7 @@ describe("sld wire routing — busbar attachment & anti-overlap contract", () =>
     const { dots, bars } = parseGeometry(renderSld(CROWDED).svg);
     const bar = bars[0];
     const bottom = dots.filter((d) => Math.abs(d.y - bar.y2) < 0.5).map((d) => d.x);
-    expect(bottom.length).toBe(4);
+    expect(bottom).toHaveLength(4);
     for (let i = 1; i < bottom.length; i++) {
       expect(bottom[i] - bottom[i - 1]).toBeGreaterThanOrEqual(MIN_SLOT - 0.5);
     }

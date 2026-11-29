@@ -81,8 +81,19 @@ const envSchema = z.object({
     // from any display-name wrapping, then validate.
     const angled = /<([^>]+)>/.exec(v);
     const candidate = (angled ? angled[1] : v).trim();
-    const emailRegex = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
-    if (!candidate || !emailRegex.test(candidate)) return "noreply@ahmedelbaz.qzz.io";
+    // Validity = "local@domain" with EXACTLY one @, no whitespace anywhere, and
+    // a dotted domain (≥2 non-empty labels) — the same language as the old
+    // /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/ checked via a linear split instead of
+    // regex backtracking, which is super-linear on adversarial input (S8786).
+    const at = candidate.indexOf("@");
+    const domainLabels = at >= 0 ? candidate.slice(at + 1).split(".") : [];
+    const emailOk =
+      at > 0 &&
+      at === candidate.lastIndexOf("@") &&
+      !/\s/.test(candidate) &&
+      domainLabels.length >= 2 &&
+      domainLabels.every((label) => label.length > 0);
+    if (!candidate || !emailOk) return "noreply@ahmedelbaz.qzz.io";
     return candidate;
   }),
 
@@ -225,14 +236,20 @@ function getAllowedFrontendHosts(): string[] {
     hosts.add(new URL(env.FRONTEND_URL).hostname);
   } catch { /* ignore */ }
   const corsRaw: unknown = (env as { CORS_ORIGINS?: string | string[] }).CORS_ORIGINS;
-  const corsList = Array.isArray(corsRaw) ? corsRaw : typeof corsRaw === "string" ? corsRaw.split(",") : [];
+  const corsParts = typeof corsRaw === "string" ? corsRaw.split(",") : corsRaw;
+  const corsList = Array.isArray(corsParts) ? corsParts : [];
   for (const originRaw of corsList) {
     const origin = String(originRaw).trim();
     if (!origin) continue;
     try {
       hosts.add(new URL(origin).hostname);
     } catch {
-      hosts.add(origin.replace(/^https?:\/\//, "").replace(/\/.*$/, ""));
+      // Strip protocol prefix, then everything from the FIRST "/" on — an
+      // indexOf slice instead of /\/.*$/, whose "." + "$" combination
+      // backtracks super-linearly on newline-bearing input (Sonar S8786).
+      const withoutProtocol = origin.replace(/^https?:\/\//, "");
+      const firstSlash = withoutProtocol.indexOf("/");
+      hosts.add(firstSlash >= 0 ? withoutProtocol.slice(0, firstSlash) : withoutProtocol);
     }
   }
   const spaceHost = process.env.HF_SPACE_HOST?.trim();

@@ -28,6 +28,14 @@ import { logger } from "./logger.js";
 /** Default regional base URL for Egypt accounts (test and live share it — mode is key-driven). */
 export const PAYMOB_EGYPT_BASE_URL = "https://accept.paymob.com";
 
+/** Strip ALL trailing slashes with a linear scan — an unanchored /\/+$/ regex
+ *  backtracks super-linearly on adversarial input (Sonar S8786). */
+function stripTrailingSlashes(url: string): string {
+  let out = url;
+  while (out.endsWith("/")) out = out.slice(0, -1);
+  return out;
+}
+
 /** Runtime configuration resolved from env (+ admin-editable site settings fallback). */
 export interface PaymobRuntimeConfig {
   /** Secret key (egy_sk_… / sk_…) — server-only. */
@@ -147,7 +155,7 @@ export function toAmountCents(amount: string | number): number {
 }
 
 function intentionBaseUrl(cfg: PaymobRuntimeConfig): string {
-  return (cfg.baseUrl || PAYMOB_EGYPT_BASE_URL).replace(/\/+$/, "");
+  return stripTrailingSlashes(cfg.baseUrl || PAYMOB_EGYPT_BASE_URL);
 }
 
 /** Build the hosted-checkout redirect URL from a client secret (official shape). */
@@ -294,7 +302,10 @@ export interface PaymobCallbackPayload {
  *   source_data.pan, source_data.sub_type, source_data.type, success
  */
 export function buildTransactionHmacString(obj: PaymobCallbackTransaction): string {
-  const fields: unknown[] = [
+  // The 20 documented fields are all primitive scalars; typing the array that
+  // way keeps String() object-free (and byte-identical to the previous
+  // unknown[] runtime behavior).
+  const fields: Array<string | number | boolean | undefined | null> = [
     obj.amount_cents,
     obj.created_at,
     obj.currency,
@@ -410,7 +421,7 @@ interface LegacyPaymentKeyResponse {
 }
 
 function legacyBase(cfg: PaymobRuntimeConfig): string {
-  return (cfg.baseUrl || PAYMOB_EGYPT_BASE_URL).replace(/\/+$/, "");
+  return stripTrailingSlashes(cfg.baseUrl || PAYMOB_EGYPT_BASE_URL);
 }
 
 /** Build the hosted-checkout IFRAME URL for a wallet payment key (official shape). */

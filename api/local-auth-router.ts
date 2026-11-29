@@ -230,6 +230,111 @@ async function sendVerificationEmailIfEligible(userId: number, safeEmail: string
   }
 }
 
+// ─── Helper: referral attribution + reward coupons ──────────────────────────
+// MUST NOT block registration: any referral failure only costs the
+// reward, never the account.
+async function applyReferralBestEffort(refCode: string, userId: number): Promise<void> {
+  try {
+    await applyReferral(refCode, userId);
+  } catch (refErr) {
+    logger.warn("[Auth] referral attribution failed (registration continues)", {
+      userId,
+      error: refErr instanceof Error ? refErr.message : String(refErr),
+    });
+  }
+}
+
+// ─── Helper: enforce the enrolled second factor at login ────────────────────
+// ✅ SECURITY FIX (audit run-1): ENFORCE THE ENROLLED SECOND FACTOR.
+// Previously login issued the session JWT without ever reading
+// users.totpEnabled — password alone granted a full 7-day session even
+// for accounts that completed 2FA enrollment. The same generic
+// "Invalid username or password" is returned when a code is missing or
+// wrong so this endpoint does not become a 2FA-state oracle.
+async function assertSecondFactorOk(
+  user: typeof users.$inferSelect,
+  totpCode: string | undefined,
+  username: string,
+): Promise<void> {
+  if (!user.totpEnabled) return;
+  const code = totpCode?.replaceAll(/\s/g, "") ?? "";
+  const totpOk = code.length > 0 && !!user.totpSecret && verifyTotp(user.totpSecret, code);
+  const backupOk = totpOk ? false : await consumeTotpBackupCode(user.id, user.totpBackupCodes, code);
+  if (!totpOk && !backupOk) {
+    recordAccountLoginFailure(username);
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: "Invalid username or password",
+    });
+  }
+}
+
+// ─── Helper: email change with verification (prevents account hijacking) ────
+// ✅ SECURITY FIX: Email change requires verification — instead of changing
+// the email directly, we store a pending email and send a verification link.
+// The email is only updated after the user clicks the link. Returns null when
+// the email is unchanged (caller falls through to the plain profile update).
+async function changeEmailWithVerification(
+  db: ReturnType<typeof getDb>,
+  userId: number,
+  currentEmail: string | null | undefined,
+  isAdmin: boolean,
+  headers: Headers,
+  input: { email: string; name?: string; preferredLanguage?: "en" | "ar" },
+): Promise<{ success: boolean; emailVerificationRequired: boolean; message: string } | null> {
+  const existingEmail = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.email, input.email))
+    .limit(1);
+
+  if (existingEmail.length > 0 && existingEmail[0].id !== userId) {
+    throw new TRPCError({ code: "CONFLICT", message: "Email already in use by another account" });
+  }
+
+  if (input.email.toLowerCase() === (currentEmail || "").toLowerCase()) {
+    return null; // unchanged email — plain profile update path
+  }
+
+  // ✅ ROOT FIX (profile email-flow review, 2026-11-22): the email-change
+  // branch triggers a REAL provider send to an arbitrary address with no
+  // per-IP limiter — an email-bombing vector. The plain verification
+  // button was already capped; the change path now shares the same
+  // sendVerification bucket (5 sends / 15 min / IP).
+  const ip = getClientIpFromHeaders(headers);
+  await checkRateLimit(ip, "sendVerification");
+
+  // ✅ ROOT FIX: apply name/language FIRST — the old code returned
+  // early here and silently DROPPED the name (and preferredLanguage)
+  // the user saved together with the email change.
+  if (input.name !== undefined || input.preferredLanguage !== undefined) {
+    await db
+      .update(users)
+      .set({
+        ...(input.name !== undefined && { name: input.name }),
+        ...(input.preferredLanguage !== undefined && { preferredLanguage: input.preferredLanguage }),
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, userId));
+  }
+
+  // ✅ ROOT FIX: check the send result — the old code ignored it and
+  // returned "a verification link has been sent" even when the
+  // provider refused, hiding the outage from the user (and admin).
+  // initiateEmailVerification now arms credentials/pendingEmail ONLY
+  // after a successful send, so failure here leaves nothing pending.
+  const result = await initiateEmailVerification(userId, input.email, headers);
+  if (!result.success) {
+    if (isAdmin) {
+      return { success: false, emailVerificationRequired: false, message: augmentAdminEmailMessage(result.message, result.providerReason) };
+    }
+    // regular users: CLEANED result — no diagnostics fields (no operational intel)
+    const { needsDomainVerification: _ndv, providerReason: _pr, success: _s, ...safeMessage } = result;
+    return { success: false, emailVerificationRequired: false, message: safeMessage.message };
+  }
+  return { success: true, emailVerificationRequired: true, message: result.message };
+}
+
 // ───────────────────────────────────────────────────────────────────────────────
 
 export const localAuthRouter = createRouter({
@@ -274,7 +379,7 @@ export const localAuthRouter = createRouter({
       // ✅ ROOT CURE (2026-11-22 owner report): store emails lowercase going
       // forward — reads are case-insensitive (ci collation), but writing the
       // typed case produced mixed-case rows (owner account: UPPER since May).
-      const safeEmail = input.email && input.email.trim() !== "" ? input.email.trim().toLowerCase() : null;
+      const safeEmail = input.email?.trim() ? input.email.trim().toLowerCase() : null;
 
       try {
         const existing = await db
@@ -346,15 +451,8 @@ export const localAuthRouter = createRouter({
         // ── Referral attribution + reward coupons ───────────────────────────
         // MUST NOT block registration: any referral failure only costs the
         // reward, never the account.
-        if (input.refCode && input.refCode.trim()) {
-          try {
-            await applyReferral(input.refCode, userId);
-          } catch (refErr) {
-            logger.warn("[Auth] referral attribution failed (registration continues)", {
-              userId,
-              error: refErr instanceof Error ? refErr.message : String(refErr),
-            });
-          }
+        if (input.refCode?.trim()) {
+          await applyReferralBestEffort(input.refCode, userId);
         }
 
         // ── Educational drip: welcome email is DEFERRED to approval time ────
@@ -477,24 +575,9 @@ export const localAuthRouter = createRouter({
         });
       }
 
-      // ✅ SECURITY FIX (audit run-1): ENFORCE THE ENROLLED SECOND FACTOR.
-      // Previously login issued the session JWT without ever reading
-      // users.totpEnabled — password alone granted a full 7-day session even
-      // for accounts that completed 2FA enrollment. The same generic
-      // "Invalid username or password" is returned when a code is missing or
-      // wrong so this endpoint does not become a 2FA-state oracle.
-      if (user.totpEnabled) {
-        const code = input.totpCode?.replaceAll(/\s/g, "") ?? "";
-        const totpOk = code.length > 0 && !!user.totpSecret && verifyTotp(user.totpSecret, code);
-        const backupOk = totpOk ? false : await consumeTotpBackupCode(user.id, user.totpBackupCodes, code);
-        if (!totpOk && !backupOk) {
-          recordAccountLoginFailure(input.username);
-          throw new TRPCError({
-            code: "UNAUTHORIZED",
-            message: "Invalid username or password",
-          });
-        }
-      }
+      // ✅ SECURITY FIX (audit run-1): ENFORCE THE ENROLLED SECOND FACTOR —
+      // see assertSecondFactorOk for the full rationale.
+      await assertSecondFactorOk(user, input.totpCode, input.username);
 
       // ✅ ADMIN APPROVAL GATE (owner directive, 2026-11-24): correct
       // credentials are NOT enough — the owner must have approved the
@@ -621,55 +704,15 @@ export const localAuthRouter = createRouter({
       // Instead of changing the email directly, we store a pending email and send a
       // verification link. The email is only updated after the user clicks the link.
       if (input.email) {
-        const existingEmail = await db
-          .select({ id: users.id })
-          .from(users)
-          .where(eq(users.email, input.email))
-          .limit(1);
-
-        if (existingEmail.length > 0 && existingEmail[0].id !== ctx.user.id) {
-          throw new TRPCError({ code: "CONFLICT", message: "Email already in use by another account" });
-        }
-
-        if (input.email.toLowerCase() !== (ctx.user.email || "").toLowerCase()) {
-          // ✅ ROOT FIX (profile email-flow review, 2026-11-22): the email-change
-          // branch triggers a REAL provider send to an arbitrary address with no
-          // per-IP limiter — an email-bombing vector. The plain verification
-          // button was already capped; the change path now shares the same
-          // sendVerification bucket (5 sends / 15 min / IP).
-          const ip = getClientIpFromHeaders(ctx.req.headers);
-          await checkRateLimit(ip, "sendVerification");
-
-          // ✅ ROOT FIX: apply name/language FIRST — the old code returned
-          // early here and silently DROPPED the name (and preferredLanguage)
-          // the user saved together with the email change.
-          if (input.name !== undefined || input.preferredLanguage !== undefined) {
-            await db
-              .update(users)
-              .set({
-                ...(input.name !== undefined && { name: input.name }),
-                ...(input.preferredLanguage !== undefined && { preferredLanguage: input.preferredLanguage }),
-                updatedAt: new Date(),
-              })
-              .where(eq(users.id, ctx.user.id));
-          }
-
-          // ✅ ROOT FIX: check the send result — the old code ignored it and
-          // returned "a verification link has been sent" even when the
-          // provider refused, hiding the outage from the user (and admin).
-          // initiateEmailVerification now arms credentials/pendingEmail ONLY
-          // after a successful send, so failure here leaves nothing pending.
-          const result = await initiateEmailVerification(ctx.user.id, input.email, ctx.req.headers);
-          if (!result.success) {
-            if (ctx.user.role === "admin") {
-              return { success: false, emailVerificationRequired: false, message: augmentAdminEmailMessage(result.message, result.providerReason) };
-            }
-            // regular users: CLEANED result — no diagnostics fields (no operational intel)
-            const { needsDomainVerification: _ndv, providerReason: _pr, success: _s, ...safeMessage } = result;
-            return { success: false, emailVerificationRequired: false, message: safeMessage.message };
-          }
-          return { success: true, emailVerificationRequired: true, message: result.message };
-        }
+        const emailResult = await changeEmailWithVerification(
+          db,
+          ctx.user.id,
+          ctx.user.email,
+          ctx.user.role === "admin",
+          ctx.req.headers,
+          { email: input.email, name: input.name, preferredLanguage: input.preferredLanguage },
+        );
+        if (emailResult) return emailResult;
       }
 
       await db

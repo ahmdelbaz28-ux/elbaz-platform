@@ -301,6 +301,39 @@ const PILL = {
 } as const;
 
 /**
+ * Error-state descriptor — the error branch of describePushState. Errors
+ * override every other status: the user must see why it failed.
+ */
+function describeErrorState(
+  lastError: string | null,
+  lastErrorDetail: string | null | undefined,
+  isSubscribed: boolean,
+  lang: PushLang,
+): PushStateDescriptor {
+  const hint =
+    (lastError !== null && ERROR_HINTS[lastError]?.[lang]) || GENERIC_ERROR_HINT[lang];
+  // Non-retryable causes (browser hard-block, wrong browser, server key…,
+  // push-backend refusal) get the warning tone — pressing the toggle again
+  // cannot fix them, and the danger/red styling would push the user into a
+  // useless retry loop.
+  const tone: PushTone =
+    lastError !== null && NON_RETRYABLE_CODES.has(lastError) ? "warning" : "danger";
+  const detail =
+    lastErrorDetail && lastErrorDetail.trim().length > 0
+      ? lastErrorDetail.trim().slice(0, 140)
+      : undefined;
+  const unavailable = lastError === PUSH_ERROR_CODES.PUSH_SERVICE_UNAVAILABLE;
+  return {
+    pill: unavailable ? PILL[lang].unavailable : PILL[lang].error,
+    hint,
+    tone,
+    switchOn: isSubscribed,
+    detail,
+    unavailable,
+  };
+}
+
+/**
  * Map raw push state → user-visible descriptor for the toggle row.
  * Total function: every (status, isBusy, isSubscribed, lastError) combination
  * yields a complete descriptor — no silent states.
@@ -310,27 +343,7 @@ export function describePushState(input: PushStateInput, lang: PushLang): PushSt
 
   // ── Error overrides everything: the user must see why it failed ──
   if (status === "error") {
-    const hint =
-      (lastError !== null && ERROR_HINTS[lastError]?.[lang]) || GENERIC_ERROR_HINT[lang];
-    // Non-retryable causes (browser hard-block, wrong browser, server key…,
-    // push-backend refusal) get the warning tone — pressing the toggle again
-    // cannot fix them, and the danger/red styling would push the user into a
-    // useless retry loop.
-    const tone: PushTone =
-      lastError !== null && NON_RETRYABLE_CODES.has(lastError) ? "warning" : "danger";
-    const detail =
-      lastErrorDetail && lastErrorDetail.trim().length > 0
-        ? lastErrorDetail.trim().slice(0, 140)
-        : undefined;
-    const unavailable = lastError === PUSH_ERROR_CODES.PUSH_SERVICE_UNAVAILABLE;
-    return {
-      pill: unavailable ? PILL[lang].unavailable : PILL[lang].error,
-      hint,
-      tone,
-      switchOn: isSubscribed,
-      detail,
-      unavailable,
-    };
+    return describeErrorState(lastError, lastErrorDetail, isSubscribed, lang);
   }
 
   // ── Browser denied permission: not retryable from JS, show the manual fix ──
@@ -389,13 +402,15 @@ export function validateVapidPublicKey(key: string | null | undefined): boolean 
   if (trimmed.length === 0 || trimmed.length !== key.length) return false;
   // Tolerate base64url padding ("=") — the browser-side decoder handles it —
   // but reject every other non-base64url byte (PEM, '+', '/', whitespace…).
-  const core = trimmed.replace(/=+$/, "");
+  // (Linear trailing-'=' strip — a `/=+$/` regex backtracks quadratically.)
+  let core = trimmed;
+  while (core.endsWith("=")) core = core.slice(0, -1);
   if (core.length === 0 || /[^A-Za-z0-9\-_]/.test(core)) return false;
   try {
     const padded = core + "=".repeat((4 - (core.length % 4)) % 4);
     const raw = atob(padded.replaceAll("-", "+").replaceAll("_", "/"));
     if (raw.length !== 65) return false;
-    return raw.charCodeAt(0) === 0x04;
+    return raw.codePointAt(0) === 0x04;
   } catch {
     return false;
   }
@@ -483,7 +498,7 @@ export interface PushEnvironmentInput {
 
 /** UA markers of WebView-based in-app browsers (no push support there). */
 const IN_APP_UA_RE =
-  /\b(FBAN|FBAV|FBSV|FB_IAB|FB4A|Instagram|Line\/|MicroMessenger|WhatsApp|Twitter|Tumblr)\b|\(.*;\s*wv\)/;
+  /\b(FBAN|FBAV|FBSV|FB_IAB|FB4A|Instagram|Line\/|MicroMessenger|WhatsApp|Twitter|Tumblr)\b|;\s*wv\)/;
 
 /** Map a PushEnvironmentCode onto its user-facing error code. */
 export function pushEnvironmentErrorCode(code: PushEnvironmentCode): string | null {
