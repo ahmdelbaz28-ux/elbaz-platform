@@ -542,6 +542,9 @@ async function runAutoPlaylistSyncTick(tickBlind: boolean): Promise<void> {
  *
  * Every ~8th tick also prunes notifications older than 30 days.
  */
+let watchFirstTickTimer: ReturnType<typeof setTimeout> | null = null;
+let watchTickInterval: ReturnType<typeof setInterval> | null = null;
+
 export function startYoutubeWatcher(): void {
   if (started) return;
   if (process.env.YOUTUBE_WATCHER === "off") {
@@ -588,12 +591,31 @@ export function startYoutubeWatcher(): void {
     }
   };
 
-  const timer = setTimeout(() => {
+  // ✅ PRODUCTION-READINESS (audit 2026-11-30, graceful-shutdown): keep the
+  // timer handles reachable so SIGTERM can stop the poller — the old
+  // interval was captured in the first-tick closure and unreachable from
+  // outside, leaving the watcher alive during pod teardown.
+  watchFirstTickTimer = setTimeout(() => {
     void tick();
-    const interval = setInterval(() => void tick(), WATCH_INTERVAL_MS);
-    interval.unref?.();
+    watchTickInterval = setInterval(() => void tick(), WATCH_INTERVAL_MS);
+    watchTickInterval.unref?.();
   }, FIRST_TICK_DELAY_MS);
-  timer.unref?.();
+  watchFirstTickTimer.unref?.();
 
   logger.info("[YouTubeWatch] started", { intervalMin: WATCH_INTERVAL_MS / 60000, playlist: PLAYLIST_ID });
+}
+
+/**
+ * ✅ PRODUCTION-READINESS (audit 2026-11-30, graceful-shutdown): stop the
+ * watcher's timers on SIGTERM/SIGINT. Idempotent; safe before start.
+ */
+export function stopYoutubeWatcher(): void {
+  if (watchFirstTickTimer) {
+    clearTimeout(watchFirstTickTimer);
+    watchFirstTickTimer = null;
+  }
+  if (watchTickInterval) {
+    clearInterval(watchTickInterval);
+    watchTickInterval = null;
+  }
 }

@@ -310,6 +310,7 @@ export async function runNudgeSweep(): Promise<{ checked: number; sent: number }
 
 let sweepRunning = false;
 let schedulerTimer: ReturnType<typeof setInterval> | null = null;
+let dripFirstPassTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
  * Start the background drip scheduler (called once from boot.ts).
@@ -329,7 +330,24 @@ export function startEmailDripScheduler(): void {
       sweepRunning = false;
     }
   };
-  setTimeout(() => { void run(); }, 90_000);
+  // ✅ PRODUCTION-READINESS (audit 2026-11-30, graceful-shutdown): capture the
+  // first-pass timer too so SIGTERM can cancel a pending sweep.
+  dripFirstPassTimer = setTimeout(() => { void run(); }, 90_000);
   schedulerTimer = setInterval(() => { void run(); }, 6 * 3600 * 1000);
   logger.info("[EmailDrip] scheduler started (every 6h, first pass in 90s)");
+}
+
+/**
+ * ✅ PRODUCTION-READINESS (audit 2026-11-30, graceful-shutdown): stop the
+ * scheduler timers on SIGTERM/SIGINT. Idempotent; safe before start.
+ */
+export function stopEmailDripScheduler(): void {
+  if (dripFirstPassTimer) {
+    clearTimeout(dripFirstPassTimer);
+    dripFirstPassTimer = null;
+  }
+  if (schedulerTimer) {
+    clearInterval(schedulerTimer);
+    schedulerTimer = null;
+  }
 }

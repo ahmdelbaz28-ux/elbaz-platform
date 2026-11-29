@@ -10,7 +10,7 @@ import { docsRouter } from "./docs-router.js";
 import { googleAuthRouter } from "./google-auth-router.js";
 import { healthRouter } from "./health-router.js";
 import { discoverAllProviders } from "./lib/ai-router.js";
-import { ensureDatabase } from "./lib/db-init.js";
+import { ensureDatabase, getMigrationOutcome } from "./lib/db-init.js";
 import { env } from "./lib/env.js";
 import { logger as appLogger } from "./lib/logger.js";
 import { initRedis } from "./lib/rate-limiter.js";
@@ -59,7 +59,7 @@ type AppVariables = {
 };
 
 import { approvalActionRoute } from "./approval-action-route.js";
-import { startYoutubeWatcher } from "./lib/youtube-watcher.js";
+import { startYoutubeWatcher, stopYoutubeWatcher } from "./lib/youtube-watcher.js";
 import { shieldMiddleware } from "./middleware/shield.js";
 import { notificationRoute } from "./notification-route.js";
 
@@ -533,16 +533,33 @@ async function start() {
   await loadBuildId();
 
   // ── Auto-migrate database on startup ──
-  try {
+  // ✅ PRODUCTION-READINESS (audit 2026-11-30, boot-migration-retry): one
+  // transient DB blip at boot used to leave the app serving on an
+  // un-migrated schema with only a warn log that was UNREACHABLE in practice
+  // (ensureDatabase never throws — it absorbs errors internally). Now the
+  // migration outcome is polled via getMigrationOutcome() and retried with
+  // backoff; a still-failed outcome is logged as an ERROR and surfaced by
+  // /api/health (checks.migrations) so drift can never again go unnoticed.
+  const MIGRATION_ATTEMPTS = 3;
+  for (let attempt = 1; attempt <= MIGRATION_ATTEMPTS; attempt++) {
     await ensureDatabase();
-    // BOOT-TIME MODEL DISCOVERY (fire-and-forget): refreshes the dynamic
-    // pool's metadata (contextLength, isFree, tiers, chat/vision flags) on
-    // every restart without waiting for an admin "فحص النماذج" click — e.g. a
-    // fresh v10 column stays NULL forever without this. Best-effort: any
-    // failure is logged inside and routing still works on the existing rows.
-    void discoverAllProviders().catch(() => { /* logged inside */ });
-  } catch (err) {
-    appLogger.warn("[Server] DB migration warning", { error: (err as Error).message });
+    const outcome = getMigrationOutcome();
+    if (outcome === "ok") {
+      // BOOT-TIME MODEL DISCOVERY (fire-and-forget): refreshes the dynamic
+      // pool's metadata (contextLength, isFree, tiers, chat/vision flags) on
+      // every restart without waiting for an admin "فحص النماذج" click — e.g. a
+      // fresh v10 column stays NULL forever without this. Best-effort: any
+      // failure is logged inside and routing still works on the existing rows.
+      void discoverAllProviders().catch(() => { /* logged inside */ });
+      break;
+    }
+    if (attempt < MIGRATION_ATTEMPTS) {
+      appLogger.warn(`[Server] DB migration attempt ${attempt}/${MIGRATION_ATTEMPTS} failed — retrying`, { outcome });
+      await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 5_000 : 15_000)); // NOSONAR: intentional sequential/throttled processing (retry backoff)
+    } else {
+      appLogger.error("[Server] DB migration failed after retries — booting degraded; /api/health reports checks.migrations", { outcome });
+      void discoverAllProviders().catch(() => { /* logged inside */ });
+    }
   }
 
   try {
@@ -617,7 +634,42 @@ async function start() {
     } catch {// Intentionally ignored: best-effort cleanup, the error has already
     // been logged upstream and re-throwing would mask the original cause.
     }
-    server?.close(() => process.exit(0));
+    // ✅ PRODUCTION-READINESS (audit 2026-11-30, graceful-shutdown): the old
+    // handler only called server.close(), which (a) left the Telegram
+    // long-poll, YouTube watcher and email-drip scheduler running and (b)
+    // waits indefinitely for idle keep-alive sockets — SIGTERM teardown hung
+    // until the platform kill timeout. Now: stop every background poller,
+    // close the HTTP listener, evict lingering keep-alives after a 4s grace,
+    // drain the MySQL pools, and force-exit at the 8s hard ceiling.
+    try {
+      stopYoutubeWatcher();
+      const { stopTelegramBot } = await import("./lib/telegram-bot.js");
+      stopTelegramBot();
+      const { stopEmailDripScheduler } = await import("./lib/email-drip.js");
+      stopEmailDripScheduler();
+    } catch {// Intentionally ignored: each stop is self-contained; teardown continues.
+    }
+    const forceExitTimer = setTimeout(() => {
+      appLogger.error("[Server] Grace period expired — forcing exit");
+      process.exit(0);
+    }, 8_000);
+    forceExitTimer.unref?.();
+    try {
+      server?.close(() => process.exit(0));
+      // Evict still-open keep-alive sockets (idle browser connections) that
+      // would otherwise keep close() waiting — in-flight requests get the
+      // full 4s grace first.
+      const evictTimer = setTimeout(() => {
+        (server as { closeAllConnections?: () => void } | undefined)?.closeAllConnections?.();
+      }, 4_000);
+      evictTimer.unref?.();
+    } catch {// Intentionally ignored: server may already be closed.
+    }
+    try {
+      const { closeAllPools } = await import("./queries/connection.js");
+      await closeAllPools();
+    } catch {// Intentionally ignored: pools may already be draining.
+    }
   };
 
   process.on("SIGTERM", () => shutdownHandler("SIGTERM"));

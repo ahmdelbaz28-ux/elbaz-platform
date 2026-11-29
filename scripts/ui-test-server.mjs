@@ -115,6 +115,12 @@ unlockCalls: 0,
 dashboardMode: "normal", // "normal" | "empty" — student-dashboard dataset mode
 lastBroadcast: null, // last admin.sendBroadcast body the stub observed
 broadcastCount: 0,
+// ── Payment funnel (payment-funnel E2E) ──
+checkoutCalls: [], // every payment.create input the client sent
+checkoutAttempts: 0,
+verifyCalls: [], // every payment.verify transactionId polled
+unlockedCourseIds: [], // courses whose stub-verify answered "completed"
+gatewayMode: "live", // "live" | "unavailable" — future stub variants
 };
 
 const STUB_COURSE = {
@@ -144,6 +150,39 @@ lessons: [
       durationMinutes: 12,
       videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
       type: "video",
+    },
+],
+};
+
+// Fixed fixture paid course (payment-funnel E2E): premium, published, NOT
+// enrolled by the stub identity — the purchase journey target.
+const STUB_PAID_COURSE = {
+id: 3,
+slug: "power-electronics",
+titleAr: "الإلكترونيات القدرة",
+titleEn: "Power Electronics",
+descriptionAr: "كورس تجريبي مدفوع لاختبار مسار الشراء",
+descriptionEn: "Stub paid course for the checkout E2E",
+learningOutcomesAr: null,
+learningOutcomesEn: null,
+thumbnail: null,
+price: "1500",
+originalPrice: "2000",
+isPremium: true,
+isPublished: true,
+rating: "5",
+studentCount: 42,
+durationHours: 6,
+category: { nameEn: "Electrical", nameAr: "كهربية" },
+lessons: [
+    {
+      id: 301,
+      titleAr: "نظرة عامة على المحولات",
+titleEn: "Converters overview",
+isFree: true,
+durationMinutes: 15,
+videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+type: "video",
     },
 ],
 };
@@ -314,7 +353,12 @@ const input = readTrpcInput(url, rawBody);
 
 if (stubGateProc(proc, req, res, input)) return true;
 if (stubDashboardProc(proc, res)) return true;
-if (stubAdminProc(proc, res)) return true;
+// ✅ PRODUCTION-READINESS (audit 2026-11-30, admin-stub-input): stubAdminProc
+// reads `input` for the admin.sendBroadcast telemetry but was called without
+// it — the FIRST sendBroadcast test crashed the whole stub server with a
+// ReferenceError and every later spec failed with ECONNREFUSED. The suite
+// could never run green past the notifications composer test.
+if (stubAdminProc(proc, res, input)) return true;
 return false; // not stubbed here — fall through to the generic 404
 }
 
@@ -334,11 +378,78 @@ switch (proc) {
       return true;
     }
     case "course.bySlug": {
-      trpcSend(res, STUB_COURSE);
+      // Payment-funnel E2E: route by slug so the paid fixture course serves.
+      trpcSend(res, input?.slug === "power-electronics" ? STUB_PAID_COURSE : STUB_COURSE);
       return true;
     }
     case "course.checkEnrollment": {
+      // The paid fixture course starts UN-enrolled and unlocks only after the
+      // stub gateway return → payment.verify flow marks it paid.
+      if (input?.courseId === STUB_PAID_COURSE.id) {
+        trpcSend(res, {
+          enrolled: trpcStub.unlockedCourseIds.includes(STUB_PAID_COURSE.id),
+          isCompleted: false,
+        });
+        return true;
+      }
       trpcSend(res, { enrolled: true, isCompleted: false });
+      return true;
+    }
+    case "payment.isConfigured": {
+      // Mirrors the REAL de-scoped contract (audit 2026-11-30,
+      // payments-status-leak): anonymous/plain users get configured+methods
+      // ONLY — mode and missing-item names are admin-gated server-side.
+      const cookie = String(req.headers.cookie ?? "");
+      const isAdmin = cookie.includes("elbaz_e2e_role=admin");
+      trpcSend(res, {
+        configured: true,
+        ...(isAdmin ? { mode: "live", missing: [] } : {}),
+        methods: { card: true, wallet: false },
+      });
+      return true;
+    }
+    case "payment.manualDetails": {
+      trpcSend(res, {
+        enabled: false,
+        vodafoneCashNumber: "",
+        instapayHandle: "",
+        bankTransferDetails: "",
+        notesAr: "",
+        notesEn: "",
+        paymobPublicKey: "",
+        paymobIntegrationCard: "",
+        paymobIntegrationWallet: "",
+        paymobWalletIframe: "",
+      });
+      return true;
+    }
+    case "payment.create": {
+      trpcStub.checkoutAttempts += 1;
+      trpcStub.checkoutCalls.push(input ?? {});
+      const tid = `E2E-TXN-${trpcStub.checkoutAttempts}`;
+      trpcStub.lastCheckoutTxn = tid;
+      trpcStub.lastCheckoutCourseId = input?.courseId ?? null;
+      trpcSend(res, {
+        success: true,
+        requiresRedirect: true,
+        transactionId: tid,
+        // In-sandbox hosted-gateway stand-in: real flow redirects to the
+        // Paymob hosted page; the stub page bounces back with ?txn=…
+        paymentUrl: `/api/__e2e/paymob-gateway?txn=${tid}`,
+      });
+      return true;
+    }
+    case "payment.verify": {
+      const tid = input?.transactionId ?? "";
+      trpcStub.verifyCalls.push(tid);
+      // Mark the course paid on first verify — mirrors the webhook granting
+      // enrollment before the return-poll lands.
+      if (tid && trpcStub.lastCheckoutTxn === tid && trpcStub.lastCheckoutCourseId != null) {
+        if (!trpcStub.unlockedCourseIds.includes(trpcStub.lastCheckoutCourseId)) {
+          trpcStub.unlockedCourseIds.push(trpcStub.lastCheckoutCourseId);
+        }
+      }
+      trpcSend(res, { transactionId: tid, status: "completed" });
       return true;
     }
     case "course.previewVideo": {
@@ -405,7 +516,7 @@ switch (proc) {
 }
 
 // ── Admin dashboard procedures (admin E2E) ───────────────────────────────────
-function stubAdminProc(proc, res) {
+function stubAdminProc(proc, res, input) {
 switch (proc) {
     case "admin.stats": {
       trpcSend(res, { totalUsers: 128, totalCourses: 9, totalEnrollments: 312, openTickets: 4, totalRevenue: 45750 });
@@ -712,6 +823,13 @@ function handleE2EControl(req, res, url, path) {
     trpcStub.dashboardMode = "normal";
     trpcStub.lastBroadcast = null;
     trpcStub.broadcastCount = 0;
+    trpcStub.checkoutCalls = [];
+    trpcStub.checkoutAttempts = 0;
+    trpcStub.verifyCalls = [];
+    trpcStub.unlockedCourseIds = [];
+    trpcStub.gatewayMode = "live";
+    trpcStub.lastCheckoutTxn = null;
+    trpcStub.lastCheckoutCourseId = null;
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ ok: true }));
     return true;
@@ -720,6 +838,21 @@ function handleE2EControl(req, res, url, path) {
   if (path === "/api/__e2e/trpc-state") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(trpcStub));
+    return true;
+  }
+  // ── Payment-funnel hosted-gateway stand-in (payment-funnel E2E) ──
+  // Mirrors the real flow: the client lands on the gateway page, the gateway
+  // completes and returns to /courses/{slug}?txn=… where the client polls
+  // payment.verify. A success banner is rendered so the bounce is observable.
+  if (path === "/api/__e2e/paymob-gateway") {
+    const txn = url.searchParams.get("txn") || "unknown-txn";
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(
+      `<!doctype html><html><head><meta charset="utf-8"><title>E2E gateway</title></head><body>` +
+      `<p data-testid="e2e-gateway-page">E2E gateway — transaction ${txn}</p>` +
+      `<script>setTimeout(function(){ window.location.href = "/courses/power-electronics?txn=" + encodeURIComponent(${JSON.stringify(txn)}); }, 80);</script>` +
+      `</body></html>`
+    );
     return true;
   }
   if (path === "/api/__e2e/gate-mode") {

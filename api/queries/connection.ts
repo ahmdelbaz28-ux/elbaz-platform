@@ -178,5 +178,20 @@ function withTransaction<T>(fn: (tx: typeof db) => Promise<T>): Promise<T> {
   });
 }
 
-export { db, getDb, pool, poolConfig as connectionConfig, withTransaction };
+/**
+ * ✅ PRODUCTION-READINESS (audit 2026-11-30, graceful-shutdown): end BOTH
+ * pools on SIGTERM/SIGINT so the container drains instead of leaving open
+ * sockets that keep the pod alive until the platform kill timeout.
+ * Idempotent and best-effort — an already-closed pool never blocks shutdown.
+ */
+async function closeAllPools(): Promise<void> {
+  const jobs: Array<Promise<unknown>> = [];
+  if (initPool) {
+    jobs.push(initPool.end().catch(() => { /* already closed/closing */ }));
+  }
+  jobs.push(pool.end().catch(() => { /* already closed/closing */ }));
+  await Promise.all(jobs);
+}
+
+export { db, getDb, pool, poolConfig as connectionConfig, withTransaction, closeAllPools };
 export type Database = typeof db;

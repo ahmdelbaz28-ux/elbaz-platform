@@ -29,6 +29,17 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 let migrationDone = false;
+// ✅ PRODUCTION-READINESS (audit 2026-11-30, boot-migration-visibility): the
+// boot migration outcome is exposed via getMigrationOutcome() so /api/health
+// (checks.migrations) can surface a persistent schema failure instead of it
+// hiding behind the generic warn-and-serve boot path. "not-run" until the
+// first ensureDatabase() call; boot.ts retries re-call ensureDatabase(),
+// which now leaves migrationDone=false on failure so retries are real retries.
+export type MigrationOutcome = "not-run" | "ok" | "failed";
+let migrationOutcome: MigrationOutcome = "not-run";
+export function getMigrationOutcome(): MigrationOutcome {
+  return migrationOutcome;
+}
 
 /**
  * v16 (audit run-2, payment idempotency race): DB-level uniqueness for the
@@ -244,8 +255,29 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
               const extraColumn = [...existing].some((name) => !declared.has(name));
               const idNotAutoIncrement = !String(extras.get("id") ?? "").includes("auto_increment");
               if (missingColumn || extraColumn || idNotAutoIncrement) {
-                logger.warn(`[DB] quizQuestions drifted from the drizzle shape (missing=${missingColumn} extra=${extraColumn} idAutoInc=${!idNotAutoIncrement}) — dropping and rebuilding (verified empty)`);
-                await c.execute("DROP TABLE IF EXISTS `quizQuestions`");
+                // ✅ PRODUCTION-READINESS (audit 2026-11-30, v19-destructive-migration):
+                // the drop used to trust an authoring-time "verified empty" claim.
+                // A schema edit on a table that ACCUMULATED student rows since
+                // then would have silently destroyed them. Count at runtime —
+                // drop only a provably empty table; refuse loudly otherwise
+                // (the drifted shape keeps serving via the 7-column projection
+                // while the operator repairs the table explicitly).
+                let quizRowCount = -1;
+                try {
+                  const countRows = await rowsOf<{ cnt?: number | string }>(
+                    c,
+                    "SELECT COUNT(*) AS cnt FROM `quizQuestions`"
+                  );
+                  quizRowCount = Number(countRows[0]?.cnt ?? 0);
+                } catch {
+                  quizRowCount = -1; // table vanished mid-flight — safe to recreate below
+                }
+                if (quizRowCount === 0 || quizRowCount < 0) {
+                  logger.warn(`[DB] quizQuestions drifted from the drizzle shape (missing=${missingColumn} extra=${extraColumn} idAutoInc=${!idNotAutoIncrement}) — dropping and rebuilding (runtime-verified empty, rows=${quizRowCount})`);
+                  await c.execute("DROP TABLE IF EXISTS `quizQuestions`");
+                } else {
+                  logger.error(`[DB] quizQuestions drifted from the drizzle shape but holds ${quizRowCount} row(s) — refusing to DROP a non-empty table. The drifted shape stays in place (student projection unaffected); repair the table manually to restore admin quiz authoring.`);
+                }
               }
             }
 
@@ -1865,6 +1897,7 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
 
     logger.info("[DB] Seed data inserted (admin user, 4 categories, 4 courses, testimonials, contact settings)");
     migrationDone = true;
+    migrationOutcome = "ok";
     freshSchemaInitialized = true;
     } finally {
       // 🔒 Release the migration lock so other pods can proceed.
@@ -1881,8 +1914,12 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
     }
   } catch (err) {
     logger.error("[DB] Migration failed", { error: String(err) });
-    // Don't crash — let the app start anyway and queries will fail with proper 500 errors
-    migrationDone = true;
+    // ✅ PRODUCTION-READINESS (audit 2026-11-30, boot-migration-retry):
+    // keep the availability-first contract (never throw past this point) but
+    // let boot.ts retries actually RE-RUN the migration: the old code set
+    // migrationDone=true here, which turned every retry into a silent no-op.
+    migrationOutcome = "failed";
+    migrationDone = false;
   }
 
   // Fresh-schema boot: run the incremental feature migrations (v4–v10) NOW —
