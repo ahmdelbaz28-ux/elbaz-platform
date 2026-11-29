@@ -203,9 +203,10 @@
       var src = scripts[scripts.length - 1].getAttribute("src") || "";
       var match = /cache-nuke\.js\?v=([^&"' ]+)/.exec(src);
       return match ? match[1] : null;
-    } catch (_) {
+    } catch (err) {
       // intentional: script-tag DOM lookup can fail (CSP/private mode) -
       // the version token simply stays unknown and the nuke still runs.
+      if (typeof console !== "undefined" && console.debug) console.debug("[Cache-Nuke] version-token lookup skipped:", err && err.message);
       return null;
     }
   }

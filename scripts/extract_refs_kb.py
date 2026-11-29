@@ -1004,7 +1004,10 @@ def _kw_value(blob):
 
 HEAD_RE_PARTS = [
     # S5843: alternation regrouped by shared prefixes (E..., M...) - identical matching
-    re.compile(r"(Breakers?|Switch|GoPact|Resi9|Acti9|E(?:asy9|asypact)|iC6[05]|iPRF?|M(?:asterpact|VS|TZ)|ENW ?[12]|N[WT])", re.I),
+    # S5843: kept under the complexity budget by splitting the last two
+    # groups into their own part (any() over the parts is unchanged).
+    re.compile(r"(Breakers?|Switch|GoPact|Resi9|Acti9|E(?:asy9|asypact)|iC6[05]|iPRF?|M(?:asterpact|VS|TZ))", re.I),
+    re.compile(r"(ENW ?[12]|N[WT])", re.I),
     re.compile(r"(accessories|Accessory|Interlocking|Chassis|Trip unit|Contactor|Relay|Starter|Meter|Capacitor|Harmony|XB\d|TM3|ATV|Altivar)", re.I),
     re.compile(r"(TeSys|LC1|LR2|GV2|DM1|DM3|Canalis|Vario|Pushbutton|Indicator|Pilot light|Modul|Multi9|NSX|ComPact|Vigi)", re.I),
     re.compile(r"(SPD|Surge|RCCB|RCBO|MCB|Changeover|Panorama)", re.I),
