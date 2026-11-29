@@ -129,7 +129,9 @@
   background: var(--animation-card-bg);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  transition: all 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition: border-color 0.4s cubic-bezier(0.34, 1.56, 0.64, 1),
+              box-shadow 0.4s cubic-bezier(0.34, 1.56, 0.64, 1),
+              transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
   will-change: transform;
 }
 .bento-card::before {
@@ -196,7 +198,8 @@
 .scroll-reveal {
   opacity: 0;
   transform: translateY(40px);
-  transition: all 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 0.8s cubic-bezier(0.16, 1, 0.3, 1),
+              transform 0.8s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .scroll-reveal.revealed {
   opacity: 1;
@@ -205,7 +208,8 @@
 .scroll-reveal-left {
   opacity: 0;
   transform: translateX(-40px);
-  transition: all 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 0.8s cubic-bezier(0.16, 1, 0.3, 1),
+              transform 0.8s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .scroll-reveal-left.revealed {
   opacity: 1;
@@ -214,7 +218,8 @@
 .scroll-reveal-right {
   opacity: 0;
   transform: translateX(40px);
-  transition: all 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 0.8s cubic-bezier(0.16, 1, 0.3, 1),
+              transform 0.8s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .scroll-reveal-right.revealed {
   opacity: 1;
@@ -223,7 +228,8 @@
 .scroll-reveal-scale {
   opacity: 0;
   transform: scale(0.9);
-  transition: all 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 0.8s cubic-bezier(0.16, 1, 0.3, 1),
+              transform 0.8s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .scroll-reveal-scale.revealed {
   opacity: 1;
@@ -526,7 +532,8 @@
 }
 .admin-sidebar-item.active {
   background: linear-gradient(90deg, rgba(6, 182, 212, 0.16), rgba(6, 182, 212, 0.04));
-  color: #22d3ee;
+  /* WCAG AA: darkened cyan — #22d3ee measured only 1.81:1 on light backgrounds */
+  color: #0e7490;
 }
 /* Active rail — logical property so it hugs the reading edge in RTL and LTR */
 .admin-sidebar-item.active::after {
@@ -558,7 +565,8 @@
   padding: 0 0.28rem;
   border-radius: 999px;
   background: #f43f5e;
-  color: #fff;
+  /* WCAG AA: near-black on the bright rose (white measured only 3.67:1) */
+  color: #0a0e17;
   font-size: 0.6rem;
   font-weight: 700;
   line-height: 1rem;
@@ -669,7 +677,7 @@
   position: relative;
   cursor: text;
   border-radius: 4px;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, outline-color 0.2s ease;
 }
 .inline-editable:hover {
   background: rgba(var(--animation-accent-rgb), 0.05);
@@ -904,4 +912,36 @@
 .logo-img {
   filter: drop-shadow(0 0 3px rgba(6,182,212,0.25));
   transition: filter 0.5s ease;
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   REDUCED MOTION (SonarCloud S9440) — ONE consolidated block: every
+   animation / motion-transition selector flagged above is disabled for
+   users who prefer reduced motion. Original animations stay intact for
+   everyone else.
+   ════════════════════════════════════════════════════════════════════ */
+@media (prefers-reduced-motion: reduce) {
+  .icon-orbit,
+  .icon-pulse-ring::after,
+  .icon-bounce-in,
+  .icon-morph,
+  .bento-card::after,
+  .particle,
+  .glitch-text::before,
+  .glitch-text::after,
+  .counter-digit.flip,
+  .floating-badge,
+  .icon-trail,
+  .admin-stat-card,
+  .admin-quick-action,
+  .admin-quick-action .qa-arrow,
+  .toast-enter,
+  .toast-exit,
+  .hover-lift,
+  .icon-spin-hover:hover svg,
+  .wave-animation::after {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }

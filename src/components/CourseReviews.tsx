@@ -46,7 +46,7 @@ interface MyReview {
 
 const PAGE_SIZE = 5;
 
-function Stars({ value, size = "h-4 w-4" }: { value: number; size?: string }) {
+function Stars({ value, size = "h-4 w-4" }: { readonly value: number; readonly size?: string }) {
   return (
     <div className="flex items-center gap-0.5" role="img" aria-label={`${value}/5`}>
       {[1, 2, 3, 4, 5].map((s) => (
@@ -58,6 +58,36 @@ function Stars({ value, size = "h-4 w-4" }: { value: number; size?: string }) {
       ))}
     </div>
   );
+}
+
+/** Success toast for a review submit — bilingual, action-aware. */
+function submitSuccessMessage(lang: "ar" | "en", updated: boolean): string {
+  if (lang === "ar") return updated ? "تم تحديث تقييمك، شكراً لك!" : "تم إضافة تقييمك، شكراً لك!";
+  return updated ? "Your review was updated — thank you!" : "Your review was submitted — thank you!";
+}
+
+/** "X.Y out of 5 (N reviews)" line under the stars, or the empty-state hint. */
+function reviewCountLabel(lang: "ar" | "en", averageRating: number, total: number): string {
+  if (total > 0) {
+    const reviews = total === 1 ? "review" : "reviews";
+    return lang === "ar"
+      ? `${averageRating.toFixed(1)} من 5 (${total} تقييم)`
+      : `${averageRating.toFixed(1)} out of 5 (${total} ${reviews})`;
+  }
+  return lang === "ar" ? "لا تقييمات بعد" : "No reviews yet";
+}
+
+/** Write-review button label — "edit" variant once the user has a review. */
+function writeReviewLabel(lang: "ar" | "en", editing: boolean): string {
+  if (lang === "ar") return editing ? "تعديل تقييمك" : "اكتب تقييماً";
+  return editing ? "Edit your review" : "Write a review";
+}
+
+/** Submit button label: pending state wins, then edit-vs-create wording. */
+function submitButtonLabel(lang: "ar" | "en", pending: boolean, editing: boolean): string {
+  if (pending) return lang === "ar" ? "جارٍ الإرسال…" : "Submitting…";
+  if (lang === "ar") return editing ? "حفظ التعديل" : "إرسال التقييم";
+  return editing ? "Save changes" : "Submit review";
 }
 
 export default function CourseReviews({ courseId, averageRating }: { readonly courseId: number; readonly averageRating: number }) {
@@ -76,11 +106,7 @@ export default function CourseReviews({ courseId, averageRating }: { readonly co
   const utils = trpc.useUtils();
   const submitMutation = trpc.review.create.useMutation({
     onSuccess: (result) => {
-      toast.success(
-        lang === "ar"
-          ? result.action === "updated" ? "تم تحديث تقييمك، شكراً لك!" : "تم إضافة تقييمك، شكراً لك!"
-          : result.action === "updated" ? "Your review was updated — thank you!" : "Your review was submitted — thank you!"
-      );
+      toast.success(submitSuccessMessage(lang, result.action === "updated"));
       utils.review.listByCourse.invalidate({ courseId });
       utils.review.myReview.invalidate({ courseId });
       setShowForm(false);
@@ -122,11 +148,7 @@ export default function CourseReviews({ courseId, averageRating }: { readonly co
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
               <Stars value={Math.round(averageRating)} />
               <span className="text-sm text-[#94a3b8]">
-                {total > 0
-                  ? (lang === "ar"
-                      ? `${averageRating.toFixed(1)} من 5 (${total} تقييم)`
-                      : `${averageRating.toFixed(1)} out of 5 (${total} review${total === 1 ? "" : "s"})`)
-                  : (lang === "ar" ? "لا تقييمات بعد" : "No reviews yet")}
+                {reviewCountLabel(lang, averageRating, total)}
               </span>
               {/* Brand Kit §7 — every proof is clickable: verify any student's
                   certificate directly from the reviews section. */}
@@ -146,9 +168,7 @@ export default function CourseReviews({ courseId, averageRating }: { readonly co
               data-testid="write-review-btn"
               className="rounded-lg bg-[#06b6d4] px-4 py-2 text-sm font-semibold text-[#0a0e17] transition-colors hover:bg-[#0891b2]"
             >
-              {myReview
-                ? (lang === "ar" ? "تعديل تقييمك" : "Edit your review")
-                : (lang === "ar" ? "اكتب تقييماً" : "Write a review")}
+              {writeReviewLabel(lang, myReview !== null)}
             </button>
           )}
           {!isAuthenticated && (
@@ -216,11 +236,7 @@ export default function CourseReviews({ courseId, averageRating }: { readonly co
                 disabled={draftRating < 1 || submitMutation.isPending}
                 className="rounded-lg bg-[#06b6d4] px-4 py-2 text-sm font-semibold text-[#0a0e17] transition-colors hover:bg-[#0891b2] disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {submitMutation.isPending
-                  ? (lang === "ar" ? "جارٍ الإرسال…" : "Submitting…")
-                  : myReview
-                    ? (lang === "ar" ? "حفظ التعديل" : "Save changes")
-                    : (lang === "ar" ? "إرسال التقييم" : "Submit review")}
+                {submitButtonLabel(lang, submitMutation.isPending, myReview !== null)}
               </button>
               <button
                 type="button"

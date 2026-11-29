@@ -77,10 +77,10 @@ describe("SAUDI-KB integrity (DPS-01)", () => {
         }
       }
     }
-    expect(SAUDI_AREA_TABLES[0].rows.length).toBe(84);
-    expect(SAUDI_AREA_TABLES[1].rows.length).toBe(90);
-    expect(SAUDI_AREA_TABLES[2].rows.length).toBe(62);
-    expect(SAUDI_AREA_TABLES[3].rows.length).toBe(75);
+    expect(SAUDI_AREA_TABLES[0].rows).toHaveLength(84);
+    expect(SAUDI_AREA_TABLES[1].rows).toHaveLength(90);
+    expect(SAUDI_AREA_TABLES[2].rows).toHaveLength(62);
+    expect(SAUDI_AREA_TABLES[3].rows).toHaveLength(75);
   });
 
   it("matches the printed anchors (band rule verified against the catalogue)", () => {
@@ -102,7 +102,7 @@ describe("SAUDI-KB integrity (DPS-01)", () => {
     for (const t of SAUDI_DENSITY_TABLES) {
       expect(t.rows.length).toBeGreaterThanOrEqual(15);
     }
-    expect(SAUDI_DEMAND_FACTORS.length).toBe(29);
+    expect(SAUDI_DEMAND_FACTORS).toHaveLength(29);
     expect(SAUDI_DEMAND_FACTORS[0]).toMatchObject({ code: "C1", df: 0.6 });
     expect(SAUDI_DEMAND_FACTORS[28]).toMatchObject({ code: "C29", df: 0.9 });
     expect(SAUDI_COINCIDENCE[1]).toBeCloseTo(1.0);
@@ -112,7 +112,7 @@ describe("SAUDI-KB integrity (DPS-01)", () => {
   });
 
   it("carries the C1-C29 types, curated rules and the printed §-index", () => {
-    expect(SAUDI_TYPES.length).toBe(29);
+    expect(SAUDI_TYPES).toHaveLength(29);
     expect(SAUDI_TYPES[0].code).toBe("C1");
     expect(SAUDI_TYPES[28].code).toBe("C29");
     expect(SAUDI_RULES.length).toBeGreaterThanOrEqual(20);
@@ -132,7 +132,7 @@ describe("SAUDI-KB integrity (DPS-01)", () => {
 
 describe("ABB-KB integrity", () => {
   it("carries oil small/medium items with full printed data", () => {
-    expect(ABB_ITEMS.length).toBe(ABB_INTEGRITY_SAMPLER.itemsCount);
+    expect(ABB_ITEMS).toHaveLength(ABB_INTEGRITY_SAMPLER.itemsCount);
     expect(ABB_INTEGRITY_SAMPLER.itemsCount).toBeGreaterThanOrEqual(95);
     for (const it of ABB_ITEMS) {
       expect(it.vector).toMatch(/^[DdYy][ZzYyNnDd0-9()]{1,6}$/);
@@ -143,12 +143,12 @@ describe("ABB-KB integrity", () => {
   });
 
   it("carries dry/RESIBLOC losses and IP00 dimensions with anchors", () => {
-    expect(ABB_LOSS_ITEMS.length).toBe(ABB_INTEGRITY_SAMPLER.lossItemsCount);
-    expect(ABB_IP00_DIMS.length).toBe(ABB_INTEGRITY_SAMPLER.ip00DimsCount);
+    expect(ABB_LOSS_ITEMS).toHaveLength(ABB_INTEGRITY_SAMPLER.lossItemsCount);
+    expect(ABB_IP00_DIMS).toHaveLength(ABB_INTEGRITY_SAMPLER.ip00DimsCount);
     expect(ABB_INTEGRITY_SAMPLER.vcc12_50).toEqual({ ll120W: 1400, nllW: 350, zk: 4, soundDb: 58 });
     expect(ABB_INTEGRITY_SAMPLER.resibloc12_100).toEqual({ ll120W: 2000, nllW: 440, soundDb: 59 });
     expect(ABB_INTEGRITY_SAMPLER.ip00_12_50).toEqual({ aMm: 1020, weightKg: 520 });
-    expect(ABB_LARGE_ITEMS.length).toBe(6);
+    expect(ABB_LARGE_ITEMS).toHaveLength(6);
   });
 
   it("keeps suspected print errors verbatim but flagged (never silently fixed)", () => {
@@ -167,7 +167,7 @@ describe("ABB-KB integrity", () => {
 
 describe("SCHNEIDER-KB integrity (price list 2026)", () => {
   it("carries every priced item with Product ID + EGP price + page", () => {
-    expect(SCHNEIDER_ITEMS.length).toBe(SCHNEIDER_INTEGRITY_SAMPLER.itemCount);
+    expect(SCHNEIDER_ITEMS).toHaveLength(SCHNEIDER_INTEGRITY_SAMPLER.itemCount);
     expect(SCHNEIDER_INTEGRITY_SAMPLER.itemCount).toBeGreaterThan(3000);
     for (const it of SCHNEIDER_ITEMS) {
       expect(it.ref.length).toBeGreaterThanOrEqual(4);
@@ -184,7 +184,7 @@ describe("SCHNEIDER-KB integrity (price list 2026)", () => {
     expect(SCHNEIDER_INTEGRITY_SAMPLER.lc1dt20m7).toBe(3445);
     expect(SCHNEIDER_INTEGRITY_SAMPLER.r9r51225).toBe(3067);
     expect(SCHNEIDER_META.currency).toContain("EGP");
-    expect(SCHNEIDER_META.parts.length).toBe(8);
+    expect(SCHNEIDER_META.parts).toHaveLength(8);
   });
 });
 
@@ -444,7 +444,7 @@ describe("refs intent gate + router", () => {
     const r4 = routeRefsQuery("كيف يعمل مركز التحكم القومي؟");
     expect(r4.docs).toContain("gilany"); // book keyword routes to the book
     const r5 = routeRefsQuery("ما رأيك الشخصي في السؤال المعمم هذا؟");
-    expect(r5.docs.length).toBe(7); // generic fallback searches everything
+    expect(r5.docs).toHaveLength(7); // generic fallback searches everything
   });
 });
 

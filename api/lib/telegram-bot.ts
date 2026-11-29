@@ -186,15 +186,9 @@ export function splitForTelegram(text: string, cap = TELEGRAM_TEXT_CAP): string[
     // A single paragraph longer than the cap: hard-split on line, then char.
     if (para.length > cap) {
       pushCurrent();
-      let rest = para;
-      while (rest.length > cap) {
-        let cut = rest.lastIndexOf("\n", cap);
-        if (cut < cap * 0.5) cut = rest.lastIndexOf(" ", cap);
-        if (cut < cap * 0.5) cut = cap;
-        chunks.push(rest.slice(0, cut).trim());
-        rest = rest.slice(cut).trim();
-      }
-      current = rest;
+      const { pieces, remainder } = hardSplitParagraph(para, cap);
+      chunks.push(...pieces);
+      current = remainder;
       continue;
     }
     if ((`${current}\n\n${para}`).trim().length > cap) pushCurrent();
@@ -202,6 +196,22 @@ export function splitForTelegram(text: string, cap = TELEGRAM_TEXT_CAP): string[
   }
   pushCurrent();
   return chunks;
+}
+
+/** Hard-split one oversized paragraph on line boundaries first, then char
+ *  boundaries — the escape hatch for a paragraph that can never fit the cap.
+ *  Returns the completed pieces plus the trailing remainder (≤cap). */
+function hardSplitParagraph(para: string, cap: number): { pieces: string[]; remainder: string } {
+  const pieces: string[] = [];
+  let rest = para;
+  while (rest.length > cap) {
+    let cut = rest.lastIndexOf("\n", cap);
+    if (cut < cap * 0.5) cut = rest.lastIndexOf(" ", cap);
+    if (cut < cap * 0.5) cut = cap;
+    pieces.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  return { pieces, remainder: rest };
 }
 
 /** DM /start + /help message with the platform's official buttons. */
@@ -391,7 +401,7 @@ export interface TelegramBotDeps {
   api: TelegramApi;
   brain: ChatBrain;
   dmMode: "thinking" | "instant";
-  groupWelcomeOverride?: string | undefined;
+  groupWelcomeOverride?: string;
   now?: () => number;
 }
 
@@ -441,14 +451,9 @@ export async function handleJoinRequest(deps: TelegramBotDeps, chat: TgChat, fro
   }
 }
 
-/** One private DM turn: rate limit → brain (with history + one legacy retry) → chunked reply. */
-export async function handlePrivateMessage(deps: TelegramBotDeps, msg: TgMessage): Promise<void> {
-  const chatId = msg.chat.id;
-  const text = (msg.text ?? "").trim();
-  if (!text) return;
-  const lang = resolveTurnLanguage(text, msg.from);
-
-  // Commands first — they never consume the rate budget.
+/** Built-in DM commands (/start, /help, /clear) — answered inline, never
+ *  consuming the rate budget. Returns true when the text was a command. */
+async function handleBuiltinCommand(deps: TelegramBotDeps, chatId: number, text: string, lang: "ar" | "en"): Promise<boolean> {
   if (text === "/start" || text === "/help") {
     await sendChatMessage(deps, chatId, buildStartDm(lang), {
       keyboard: [[
@@ -456,28 +461,27 @@ export async function handlePrivateMessage(deps: TelegramBotDeps, msg: TgMessage
         { text: lang === "ar" ? "📢 القناة" : "📢 Channel", url: "https://t.me/engahmedetap" },
       ]],
     });
-    return;
+    return true;
   }
   if (text === "/clear") {
     dmHistories.delete(chatId);
     await sendChatMessage(deps, chatId, lang === "ar" ? "تم مسح ذاكرة المحادثة — نبدأ من جديد ✅" : "Conversation memory cleared — starting fresh ✅", { disablePreview: true });
-    return;
+    return true;
   }
+  return false;
+}
 
-  if (!dmAllowed(chatId)) {
-    await sendChatMessage(deps, chatId, buildRateLimitNotice(lang), { disablePreview: true });
-    return;
-  }
-
-  // Typing indicator — the brain can take tens of seconds in thinking mode.
-  void deps.api.call("sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => undefined);
-
-  const history = dmHistories.get(chatId);
-  const prior = history && history.expiresAt > Date.now() ? history.messages : [];
-  const turns = [...prior, { role: "user" as const, content: text }];
-
+/** Run the brain with the ATTEMPT-COUNTED retry contract: a FAST failure
+ *  (endpoint down, connection refused) retries after a short pause; a SLOW
+ *  failure (the endpoint already burned its provider walk) is not retried.
+ *  Returns the reply, or null when the brain never recovered. */
+async function askBrainWithRetry(
+  deps: TelegramBotDeps,
+  turns: Array<{ role: "user" | "assistant"; content: string }>,
+  lang: "ar" | "en",
+  startedAt: number,
+): Promise<string | null> {
   let reply: string | null = null;
-  const startedAt = (deps.now ?? Date.now)();
   let attempt = 0;
   while (reply === null && attempt < BRAIN_MAX_ATTEMPTS && (deps.now ?? Date.now)() - startedAt < BRAIN_RETRY_DEADLINE_MS) {
     const attemptStart = (deps.now ?? Date.now)();
@@ -493,6 +497,33 @@ export async function handlePrivateMessage(deps: TelegramBotDeps, msg: TgMessage
       if ((deps.now ?? Date.now)() - attemptStart > BRAIN_SLOW_ATTEMPT_MS) break;
     }
   }
+  return reply;
+}
+
+/** One private DM turn: rate limit → brain (with history + one legacy retry) → chunked reply. */
+export async function handlePrivateMessage(deps: TelegramBotDeps, msg: TgMessage): Promise<void> {
+  const chatId = msg.chat.id;
+  const text = (msg.text ?? "").trim();
+  if (!text) return;
+  const lang = resolveTurnLanguage(text, msg.from);
+
+  // Commands first — they never consume the rate budget.
+  if (await handleBuiltinCommand(deps, chatId, text, lang)) return;
+
+  if (!dmAllowed(chatId)) {
+    await sendChatMessage(deps, chatId, buildRateLimitNotice(lang), { disablePreview: true });
+    return;
+  }
+
+  // Typing indicator — the brain can take tens of seconds in thinking mode.
+  void deps.api.call("sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => undefined);
+
+  const history = dmHistories.get(chatId);
+  const prior = history && history.expiresAt > Date.now() ? history.messages : [];
+  const turns = [...prior, { role: "user" as const, content: text }];
+
+  const startedAt = (deps.now ?? Date.now)();
+  const reply = await askBrainWithRetry(deps, turns, lang, startedAt);
 
   if (reply === null) {
     await sendChatMessage(deps, chatId, buildDownNotice(lang), { disablePreview: true });
@@ -502,9 +533,11 @@ export async function handlePrivateMessage(deps: TelegramBotDeps, msg: TgMessage
   const plain = plainForTelegram(reply);
   rememberTurn(chatId, text, plain);
   const chunks = splitForTelegram(plain);
+  // Sequential chunks with an explicit 350ms pause between sends — deliberate
+  // Telegram pacing so a long multi-part answer never trips the flood limits.
   for (let i = 0; i < chunks.length; i++) {
-    await sendChatMessage(deps, chatId, chunks[i], { disablePreview: true });
-    if (i < chunks.length - 1) await new Promise((r) => setTimeout(r, 350));
+    await sendChatMessage(deps, chatId, chunks[i], { disablePreview: true }); // NOSONAR: intentional sequential/throttled processing
+    if (i < chunks.length - 1) await new Promise((r) => setTimeout(r, 350)); // NOSONAR: intentional sequential/throttled processing
   }
 }
 
@@ -514,7 +547,7 @@ export async function handleTelegramUpdate(deps: TelegramBotDeps, update: TgUpda
     if (update.chat_join_request) {
       return await handleJoinRequest(deps, update.chat_join_request.chat, update.chat_join_request.from);
     }
-    if (update.message && update.message.chat.type === "private") {
+    if (update.message?.chat.type === "private") {
       const fromBot = update.message.from?.is_bot === true;
       if (!fromBot) await handlePrivateMessage(deps, update.message);
       return true;
@@ -561,6 +594,44 @@ function createRealApi(token: string): TelegramApi {
 
 let workerRunning = false;
 
+/** Absorb a !ok getUpdates response: conflict backoff, Unauthorized reboot, or
+ *  a generic retry_after pause. Returns "reboot" when the token was rejected
+ *  (the boot phase re-arms), otherwise "continue" with the updated conflict
+ *  count (failure absorbed — keep polling). */
+async function absorbFailedPoll(
+  res: TgApiResponse,
+  conflicts: number,
+): Promise<{ action: "continue" | "reboot"; conflicts: number }> {
+  const desc = res.description ?? "";
+  if (desc.includes("Conflict")) {
+    return { action: "continue", conflicts: await absorbPollConflict(conflicts) };
+  }
+  if (desc.includes("Unauthorized")) {
+    noteWorkerError("getUpdates Unauthorized — restarting boot phase");
+    logger.error("[TelegramBot] token rejected by getUpdates — re-booting worker");
+    return { action: "reboot", conflicts };
+  }
+  await workerIo.sleep((res.parameters?.retry_after ?? 5) * 1_000);
+  return { action: "continue", conflicts };
+}
+
+/** Conflict handling (another poller holds the token): 60s per strike, then a
+ *  long cool-down that resets the strike counter — a stray second poller must
+ *  not permanently kill the production worker (Telegram hands the conflict to
+ *  BOTH clients). */
+async function absorbPollConflict(conflicts: number): Promise<number> {
+  const count = conflicts + 1;
+  workerState.conflicts += 1;
+  noteWorkerError("getUpdates conflict — another poller is active");
+  logger.warn("[TelegramBot] getUpdates conflict — another poller is active", { conflicts: workerState.conflicts });
+  if (count >= MAX_CONFLICTS) {
+    await workerIo.sleep(CONFLICT_COOLDOWN_MS);
+    return Math.floor(MAX_CONFLICTS / 2); // resume after the cool-down
+  }
+  await workerIo.sleep(60_000);
+  return count;
+}
+
 /** The long-poll loop. Exits ONLY via stopTelegramBot() or a rejected token
  *  (Unauthorized → back to the boot phase). Every other failure is absorbed
  *  in-place with a delay, so the loop outlives Telegram outages. */
@@ -581,34 +652,18 @@ async function pollLoop(deps: TelegramBotDeps): Promise<void> {
       continue;
     }
     if (!res.ok) {
-      const retryAfter = res.parameters?.retry_after;
-      const desc = res.description ?? "";
-      if (desc.includes("Conflict")) {
-        conflicts += 1;
-        workerState.conflicts += 1;
-        noteWorkerError("getUpdates conflict — another poller is active");
-        logger.warn("[TelegramBot] getUpdates conflict — another poller is active", { conflicts: workerState.conflicts });
-        if (conflicts >= MAX_CONFLICTS) {
-          conflicts = Math.floor(MAX_CONFLICTS / 2); // resume after the cool-down
-          await workerIo.sleep(CONFLICT_COOLDOWN_MS);
-          continue;
-        }
-        await workerIo.sleep(60_000);
-        continue;
-      }
-      if (desc.includes("Unauthorized")) {
-        noteWorkerError("getUpdates Unauthorized — restarting boot phase");
-        logger.error("[TelegramBot] token rejected by getUpdates — re-booting worker");
-        return;
-      }
-      await workerIo.sleep((retryAfter ?? 5) * 1_000);
+      const outcome = await absorbFailedPoll(res, conflicts);
+      conflicts = outcome.conflicts;
+      if (outcome.action === "reboot") return;
       continue;
     }
     workerState.lastPollOkAt = Date.now();
     conflicts = 0;
     const updates = (res.result as TgUpdate[] | undefined) ?? [];
     for (const update of updates) {
-      await handleTelegramUpdate(deps, update);
+      // Updates confirm the offset in order — a crash re-delivers unhandled
+      // ones on reboot, so per-update sequential handling is by design.
+      await handleTelegramUpdate(deps, update); // NOSONAR: intentional sequential/throttled processing
       offset = update.update_id + 1;
       workerState.lastHandledUpdateId = update.update_id;
       workerState.handledUpdates += 1;
@@ -616,38 +671,51 @@ async function pollLoop(deps: TelegramBotDeps): Promise<void> {
   }
 }
 
+/** One getMe attempt — never throws: fetch failures wrap the REAL cause
+ *  (DNS / TCP / TLS) inside err.cause, so surface it, otherwise "fetch failed"
+ *  hides the actual network fault. Failures come back as !ok responses. */
+async function tryGetMe(deps: TelegramBotDeps): Promise<TgApiResponse> {
+  try {
+    return await deps.api.call("getMe");
+  } catch (err) {
+    const base = err instanceof Error ? err.message : String(err);
+    const cause = err instanceof Error && err.cause instanceof Error ? ` [${err.cause.message}]` : "";
+    return { ok: false, description: `${base}${cause}` };
+  }
+}
+
+/** Boot phase: patient getMe retries (HF Space cold starts where the
+ *  network/DNS is not ready in the first seconds) on a growing-delay ladder;
+ *  auth failures retry slowly (the token may be fixed out-of-band). Returns
+ *  the successful getMe response, or null when supervision was stopped
+ *  mid-boot. */
+async function bootWithPatience(deps: TelegramBotDeps): Promise<TgApiResponse | null> {
+  let bootDelayIdx = 0;
+  while (workerRunning) {
+    workerState.bootAttempts += 1;
+    const me = await tryGetMe(deps);
+    if (me.ok) return workerRunning ? me : null; // a stop racing a good boot still ends supervision
+    const desc = (me.description ?? "unknown").slice(0, 120);
+    noteWorkerError(`getMe: ${desc}`);
+    logger.warn("[TelegramBot] getMe failed — will retry", { attempt: workerState.bootAttempts, error: desc });
+    const authFail = /Unauthorized|Not Found|401/i.test(desc);
+    const delay = authFail ? BOOT_AUTH_FAILURE_MS : BOOT_RETRY_DELAYS_MS[Math.min(bootDelayIdx, BOOT_RETRY_DELAYS_MS.length - 1)];
+    bootDelayIdx += 1;
+    workerState.status = "backoff";
+    await workerIo.sleep(delay); // NOSONAR: intentional sequential/throttled processing
+  }
+  return null;
+}
+
 /** Supervisor: boot with patience → poll → on ANY exit re-boot, forever.
  *  This is the root-cure for the silent-death incident: no single failure
  *  (cold-start network, one bad getMe, an escaping rejection) can leave the
  *  bot down while the process lives. */
 async function supervisorBody(deps: TelegramBotDeps): Promise<void> {
-  let bootDelayIdx = 0;
   while (workerRunning) {
     workerState.status = "starting";
-    let me: TgApiResponse = { ok: false, description: "not attempted" };
-    while (workerRunning) {
-      workerState.bootAttempts += 1;
-      try {
-        me = await deps.api.call("getMe");
-      } catch (err) {
-        // fetch failures wrap the REAL cause (DNS / TCP / TLS) inside err.cause —
-        // surface it, otherwise "fetch failed" hides the actual network fault.
-        const base = err instanceof Error ? err.message : String(err);
-        const cause = err instanceof Error && err.cause instanceof Error ? ` [${err.cause.message}]` : "";
-        me = { ok: false, description: `${base}${cause}` };
-      }
-      if (me.ok) break;
-      const desc = (me.description ?? "unknown").slice(0, 120);
-      noteWorkerError(`getMe: ${desc}`);
-      logger.warn("[TelegramBot] getMe failed — will retry", { attempt: workerState.bootAttempts, error: desc });
-      const authFail = /Unauthorized|Not Found|401/i.test(desc);
-      const delay = authFail ? BOOT_AUTH_FAILURE_MS : BOOT_RETRY_DELAYS_MS[Math.min(bootDelayIdx, BOOT_RETRY_DELAYS_MS.length - 1)];
-      bootDelayIdx += 1;
-      workerState.status = "backoff";
-      await workerIo.sleep(delay);
-    }
-    if (!workerRunning) break;
-    bootDelayIdx = 0;
+    const me = await bootWithPatience(deps);
+    if (me === null) break; // supervision stopped mid-boot
     const bot = me.result as { username?: string } | undefined;
     workerState.botUsername = bot?.username ?? null;
     logger.info("[TelegramBot] polling worker started", { bot: workerState.botUsername });
@@ -666,7 +734,7 @@ async function supervisorBody(deps: TelegramBotDeps): Promise<void> {
     noteWorkerError("poll loop exited unexpectedly — supervisor restarting it");
     logger.warn("[TelegramBot] poll loop exited — supervisor restarting", { after: "15s" });
     workerState.status = "backoff";
-    await workerIo.sleep(POLL_LOOP_RESTART_MS);
+    await workerIo.sleep(POLL_LOOP_RESTART_MS); // NOSONAR: intentional sequential/throttled processing
   }
   if (!workerRunning) {
     workerState.status = "stopped";
@@ -703,7 +771,7 @@ export function beginTelegramSupervision(deps: TelegramBotDeps): boolean {
  * no-op while a worker is alive. Returns false when disabled (no token or
  * TELEGRAM_BOT_POLLING=0) — the reason is recorded in the liveness state.
  */
-export async function startTelegramBot(): Promise<boolean> {
+export function startTelegramBot(): boolean {
   if (workerRunning) return false;
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) {
