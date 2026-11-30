@@ -17,8 +17,13 @@
  * connection cannot be MITM'd. The /test echo remains a blind oracle only —
  * it can no longer be aimed at internal targets at all.
  *
- * Used for the BYOK lanes (chat + stream + test). The platform's own provider
- * cascade fetches admin-configured baseUrls and keeps its existing guard.
+ * Used for the BYOK lanes (chat + stream + test) AND — security-audit
+ * 2026-11-30, platform-cascade-dns-pinning — the platform's own provider
+ * cascade. Admin-configured baseUrls carry the provider API key on every dial
+ * (chat/stream/discovery/test), so they now share this dispatcher too: the
+ * string-level isPublicProviderUrl guard alone left a DNS-rebinding gap where
+ * a hostname resolving to a private address passed validation and was dialed
+ * with the key attached.
  */
 
 import dns from "node:dns";

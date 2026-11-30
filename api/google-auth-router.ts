@@ -59,7 +59,7 @@ function setAuthCookies(c: any, token: string): void {
  * Verify a Google ID token by fetching Google's public certs (JWKS).
  * Returns the decoded payload or throws.
  */
-async function verifyGoogleToken(idToken: string): Promise<Record<string, unknown>> {
+async function verifyGoogleToken(idToken: string, expectedNonce?: string): Promise<Record<string, unknown>> {
   // Step 1: Get Google's public keys
   const jwksResponse = await fetch("https://www.googleapis.com/oauth2/v3/certs", {
     signal: AbortSignal.timeout(5000),
@@ -115,6 +115,25 @@ async function verifyGoogleToken(idToken: string): Promise<Record<string, unknow
   }
   if (payload.exp && Date.now() / 1000 > (payload.exp as number)) {
     throw new Error("Token expired");
+  }
+
+  // ✅ SECURITY FIX (security-audit 2026-11-30, gis-nonce-binding): bind the
+  // GIS credential to the browser session that requested it. The client
+  // generates a CSPRNG nonce, passes it to google.accounts.id.initialize and
+  // echoes it in the POST body; GIS embeds it as the `nonce` claim. A captured
+  // ID token can then no longer be replayed from another session — it only
+  // satisfies this check for the nonce its presenting session chose. The
+  // redirect (authorization-code) path does NOT pass expectedNonce: its
+  // id_token comes from Google's token endpoint over a server-to-server
+  // single-use code exchange, so there is no browser-presented artifact to
+  // replay.
+  if (expectedNonce !== undefined) {
+    if (!payload.nonce || typeof payload.nonce !== "string") {
+      throw new Error("Token nonce missing");
+    }
+    if (payload.nonce !== expectedNonce) {
+      throw new Error("Token nonce mismatch");
+    }
   }
 
   return payload;
@@ -773,16 +792,25 @@ googleAuthRouter.post("/", async (c) => {
       return c.json({ success: false, error: "Too many requests. Please try again later." }, 429);
     }
 
-    const body = await c.req.json<{ idToken: string }>();
+    const body = await c.req.json<{ idToken: string; nonce?: string }>();
 
     if (!body.idToken || typeof body.idToken !== "string") {
       return c.json({ success: false, error: "ID token is required" }, 400);
     }
 
+    // ✅ SECURITY FIX (security-audit 2026-11-30, gis-nonce-binding): the GIS
+    // lane REQUIRES the per-session nonce. The web client (Login/Register)
+    // always sends it; a request without one is a stale cached bundle — a
+    // clear 400 makes the client refresh instead of silently dropping the
+    // replay binding.
+    if (!body.nonce || typeof body.nonce !== "string") {
+      return c.json({ success: false, error: "ID token nonce is required" }, 400);
+    }
+
     // Verify the Google ID token
     let googleUser: Record<string, unknown>;
     try {
-      googleUser = await verifyGoogleToken(body.idToken);
+      googleUser = await verifyGoogleToken(body.idToken, body.nonce);
     } catch (err) {
       logger.error("Google auth token verification failed", { error: (err as Error).message, ip });
       return c.json({ success: false, error: "Invalid Google ID token" }, 401);

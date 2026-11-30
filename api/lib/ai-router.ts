@@ -42,6 +42,9 @@ import { callerAwareTimeout, withCallerAbort } from "./abort-utils.js";
 import { sanitizeReplyOutput } from "./chatbot-prompts.js";
 import { looksComplete } from "./finalize-reply.js";
 import { logger } from "./logger.js";
+// ✅ SECURITY FIX (security-audit 2026-11-30, platform-cascade-dns-pinning):
+// every platform-lane provider dial goes through the DNS-pinned egress.
+import { pinnedPublicFetch } from "./public-url-dispatcher.js";
 import { stripThinkBlocks, ThinkStreamFilter } from "./think-filter.js";
 import { reportTokenUsage } from "./token-usage.js";
 
@@ -469,7 +472,12 @@ export async function discoverProviderModels(provider: Pick<AiProvider, "id" | "
   }
   try {
     const url = `${withoutTrailingSlashes(provider.baseUrl)}/models`;
-    const resp = await fetch(url, {
+    // ✅ SECURITY FIX (security-audit 2026-11-30, platform-cascade-dns-pinning):
+    // dial through the DNS-pinned dispatcher like the BYOK lane — the string
+    // guard above validates the URL, this pins the connection to the resolved
+    // public address so a rebinding hostname cannot aim the key-bearing
+    // request at an internal target.
+    const resp = await pinnedPublicFetch(url, {
       headers: { Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json" },
       signal: AbortSignal.timeout(20_000),
       // ✅ SECURITY FIX (audit run-1): discovery fetches carry the provider
@@ -1117,7 +1125,7 @@ async function rawUpstreamFetch(p: AttemptParams): Promise<{ ok: true; response:
       const ctrl = new AbortController();
       const headerTimer = setTimeout(() => ctrl.abort(new Error("upstream header timeout")), attemptTimeoutMs);
       try {
-        response = await fetch(url, {
+        response = await pinnedPublicFetch(url, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${p.provider.apiKey}`,
@@ -1139,7 +1147,9 @@ async function rawUpstreamFetch(p: AttemptParams): Promise<{ ok: true; response:
         clearTimeout(headerTimer);
       }
     } else {
-      response = await fetch(url, {
+      // ✅ SECURITY FIX (security-audit 2026-11-30, platform-cascade-dns-pinning):
+      // non-stream path shares the pinned dispatcher — same SSRF gap.
+      response = await pinnedPublicFetch(url, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${p.provider.apiKey}`,

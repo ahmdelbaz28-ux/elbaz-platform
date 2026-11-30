@@ -556,8 +556,16 @@ export const localAuthRouter = createRouter({
       const dummyHash = await getDummyHash();
       let valid = false;
       try {
-        valid = user
-          ? await verifyPassword(input.password, user.passwordHash ?? "")
+        // ✅ SECURITY FIX (security-audit 2026-11-30, google-only-account-500):
+        // Google-only rows carry passwordHash = NULL, and bcryptjs rejects an
+        // empty hash — which used to surface as HTTP 500: a distinct,
+        // delay-free, unthrottled answer that (a) confirmed the username
+        // exists AND has no local password and (b) skipped
+        // recordAccountLoginFailure below. Treat NULL exactly like a missing
+        // user: run the dummy-hash path and land in the same uniform 401 +
+        // per-account throttle as every other credential failure.
+        valid = user && user.passwordHash
+          ? await verifyPassword(input.password, user.passwordHash)
           : await verifyPassword(input.password, dummyHash).then(() => false);
       } catch (err) {
         logger.error("[Auth] Password verification error", { error: (err as Error).message });

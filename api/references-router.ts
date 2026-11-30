@@ -43,7 +43,11 @@ export const referencesRouter = createRouter({
       }
 
       if (input?.search) {
-        const searchTerm = `%${input.search}%`;
+        // ✅ Consistency fix (security-audit 2026-11-30): escape LIKE wildcards
+        // like course-browse/search-router — a raw % / _ would otherwise widen
+        // the match beyond the user's typed term.
+        const escapedSearch = input.search.replaceAll(/[%_\\]/g, (char) => `\\${char}`);
+        const searchTerm = `%${escapedSearch}%`;
         conditions.push(
           or(
             like(referenceFiles.title, searchTerm),

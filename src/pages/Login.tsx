@@ -13,6 +13,9 @@ import { fetchPublicEnv } from "@/lib/google-env";
 import { identifyUser, trackPlatform } from "@/lib/clarity";
 import { initiateGoogleOAuth } from "@/lib/google-auth";
 import { bilingualByLang } from "@/lib/i18n";
+// ✅ SECURITY FIX (security-audit 2026-11-30, gis-nonce-binding): CSPRNG nonce
+// for the GIS credential/session binding.
+import { secureRandomHex } from "@/lib/random";
 import { trpc } from "@/providers/trpc";
 
 interface GoogleCredentialResponse {
@@ -295,7 +298,9 @@ export default function Login() {
     setGoogleLoading(true);
     setError("");
     try {
-      const res = await fetch("/api/google-auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idToken: response.credential }) });
+      // ✅ SECURITY FIX (security-audit 2026-11-30, gis-nonce-binding): echo the
+      // initialize-time nonce so the server binds this ID token to THIS session.
+      const res = await fetch("/api/google-auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idToken: response.credential, nonce: gisNonceRef.current }) });
       const data = await res.json();
       if (data.success && data.user) {
         applyGoogleAuthSuccess(data.user, { queryClient, lang, navigate });
@@ -317,6 +322,11 @@ export default function Login() {
     } finally { setGoogleLoading(false); }
   }, [lang, navigate, queryClient]);
 
+  // ✅ SECURITY FIX (security-audit 2026-11-30, gis-nonce-binding): the nonce
+  // generated at GIS initialize time, echoed in the /api/google-auth POST so
+  // the server can bind the ID token to this session.
+  const gisNonceRef = useRef<string>("");
+
   useEffect(() => {
     if (!googleClientId) return;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -324,7 +334,14 @@ export default function Login() {
     const waitForGoogle = () => {
       if (disposed) return;
       if (globalThis.google?.accounts?.id) {
-        globalThis.google.accounts.id.initialize({ client_id: googleClientId, callback: handleGoogleCallback, auto_select: false, cancel_on_tap_outside: true });
+        // ✅ SECURITY FIX (security-audit 2026-11-30, gis-nonce-binding): a
+        // per-initialization CSPRNG nonce binds every issued ID token to THIS
+        // browser session — a captured credential cannot be replayed from
+        // elsewhere because the server echoes the same nonce and GIS embeds
+        // it in the JWT.
+        const nonce = secureRandomHex(16);
+        gisNonceRef.current = nonce;
+        globalThis.google.accounts.id.initialize({ client_id: googleClientId, callback: handleGoogleCallback, auto_select: false, cancel_on_tap_outside: true, nonce });
       } else if (!document.querySelector('script[src*="accounts.google.com/gsi/client"]')) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         if (typeof (globalThis as any).__loadGsi === 'function') (globalThis as any).__loadGsi();

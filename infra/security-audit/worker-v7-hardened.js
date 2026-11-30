@@ -354,7 +354,13 @@ function addCacheHeaders(newHeaders, url) {
 function addSecurityHeaders(response, url) {
   const newHeaders = new Headers(response.headers);
   newHeaders.set('X-Content-Type-Options', 'nosniff');
-  newHeaders.set('X-Frame-Options', 'SAMEORIGIN');  // v7: was DENY
+  // ✅ SECURITY FIX (security-audit 2026-11-30, xfo-preserve-origin-decision):
+  // only set XFO when the origin did not. The origin deliberately DROPS
+  // X-Frame-Options on the sec-fetch-dest:iframe lane and serves
+  // frame-ancestors https://huggingface.co for the HF Space embed; XFO beats
+  // CSP frame-ancestors in browsers, so blanket-overwriting with SAMEORIGIN
+  // would re-break the embed the moment this worker is routed onto a domain.
+  if (!newHeaders.has('X-Frame-Options')) newHeaders.set('X-Frame-Options', 'SAMEORIGIN');  // v7: was DENY
   newHeaders.set('X-XSS-Protection', '1; mode=block');
   newHeaders.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   newHeaders.set('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), display-capture=(self), payment=()');

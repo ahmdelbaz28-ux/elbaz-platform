@@ -11,7 +11,7 @@ import { describe, it, expect, vi } from "vitest";
 
 // classifyRawModel is exported from ai-router.ts — importing the module must
 // NOT require a database (lazy DB handle) by design.
-import { classifyRawModel, maskApiKey, parseUpstreamSseLine, looksComplete, PROVIDER_CATALOG, SPECIALIST_CHAT_RE, isChatLaneModel, isDiscoveredModelId, resetDiscoveredModelRegistry, isOpenRouterDailyLimited, resetOpenRouterDailyLimit, sniffOpenRouterDailyLimit, isKilocodeProvider, isProviderDailyLimited, resetProviderDailyLimits } from "./ai-router.js";
+import { classifyRawModel, maskApiKey, parseUpstreamSseLine, looksComplete, PROVIDER_CATALOG, SPECIALIST_CHAT_RE, isChatLaneModel, isOpenRouterDailyLimited, resetOpenRouterDailyLimit, sniffOpenRouterDailyLimit, isKilocodeProvider, isProviderDailyLimited, resetProviderDailyLimits } from "./ai-router.js";
 
 describe("AI Router — classifyRawModel", () => {
   it("classifies OpenRouter multimodal metadata as vision (authoritative signal)", () => {
@@ -266,9 +266,15 @@ describe("AI Router — SPECIALIST_CHAT_RE (wrong-specialization guard)", () => 
 
 describe("AI Router — live model registry (catalog-drift guard)", () => {
   it("trusts the static list until discovery runs, then gates on the live catalog", async () => {
-    resetDiscoveredModelRegistry();
-    // No discovery knowledge → the static list is the best knowledge.
-    expect(isDiscoveredModelId("groq", "llama-3.3-70b-versatile")).toBe(true);
+    // ✅ (security-audit 2026-11-30, platform-cascade-dns-pinning): the
+    // discovery dial now goes through the DNS-pinned dispatcher instead of
+    // global fetch, so the stub targets the actual egress boundary
+    // (pinnedPublicFetch), not globalThis.fetch. The mocks are registered
+    // BEFORE the (re)import of ai-router so the discovery call, and the
+    // isDiscoveredModelId assertions, run against the SAME module instance —
+    // the live registry is module state, so a mixed instance pair would
+    // assert against an empty registry.
+    vi.resetModules();
 
     // Discovery sees a rotated catalog: gpt-oss survives, llama-3.3 is gone.
     const payload = {
@@ -277,25 +283,33 @@ describe("AI Router — live model registry (catalog-drift guard)", () => {
         { id: "allam-2-7b", architecture: { output_modalities: ["text"] }, context_length: 4096 },
       ],
     };
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(payload), { status: 200 })));
     const fakeDb = () => ({
       select: () => ({ from: () => ({ where: () => Promise.resolve([]) }) }),
       insert: () => ({ values: async () => ({}) }),
       update: () => ({ set: () => ({ where: () => ({ execute: async () => {} }) }) }),
     });
+    vi.doMock("./public-url-dispatcher.js", () => ({
+      pinnedPublicFetch: vi.fn(async () => new Response(JSON.stringify(payload), { status: 200 })),
+    }));
     vi.doMock("../queries/connection.js", () => ({ getDb: () => fakeDb() }));
     try {
-      const { discoverProviderModels } = await import("./ai-router.js");
+      const { discoverProviderModels, isDiscoveredModelId, resetDiscoveredModelRegistry: resetRegistry } = await import("./ai-router.js");
+
+      resetRegistry();
+      // No discovery knowledge → the static list is the best knowledge.
+      expect(isDiscoveredModelId("groq", "llama-3.3-70b-versatile")).toBe(true);
+
       await discoverProviderModels({ id: 1, slug: "groq", baseUrl: "https://api.groq.com/openai/v1", apiKey: "k" } as never);
+
+      expect(isDiscoveredModelId("groq", "openai/gpt-oss-120b")).toBe(true);
+      expect(isDiscoveredModelId("groq", "llama-3.3-70b-versatile")).toBe(false); // rotated out — never dialed again
+      expect(isDiscoveredModelId("openrouter", "anything")).toBe(true);           // other providers unaffected
+      resetRegistry();
     } finally {
       vi.doUnmock("../queries/connection.js");
+      vi.doUnmock("./public-url-dispatcher.js");
       vi.resetModules();
     }
-    expect(isDiscoveredModelId("groq", "openai/gpt-oss-120b")).toBe(true);
-    expect(isDiscoveredModelId("groq", "llama-3.3-70b-versatile")).toBe(false); // rotated out — never dialed again
-    expect(isDiscoveredModelId("openrouter", "anything")).toBe(true);           // other providers unaffected
-    resetDiscoveredModelRegistry();
-    vi.unstubAllGlobals();
   });
 });
 

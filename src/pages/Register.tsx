@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff, Gift, Hourglass, Zap } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { fetchPublicEnv } from "@/lib/google-env";
@@ -12,6 +12,9 @@ import { isNativePlatform, setStoredToken } from "@/lib/auth-storage";
 import { identifyUser, trackPlatform } from "@/lib/clarity";
 import { initiateGoogleOAuth } from "@/lib/google-auth";
 import { bilingualByLang } from "@/lib/i18n";
+// ✅ SECURITY FIX (security-audit 2026-11-30, gis-nonce-binding): CSPRNG nonce
+// for the GIS credential/session binding.
+import { secureRandomHex } from "@/lib/random";
 import { hasPasswordStrengthChars, isValidEmail } from "@/lib/validation";
 import { trpc } from "@/providers/trpc";
 
@@ -162,13 +165,14 @@ async function runGoogleRegisterCallback(
     setGoogleLoading: (v: boolean) => void;
     setError: (v: string) => void;
     setPendingApproval: (v: boolean) => void;
+    nonceRef: { current: string };
   },
 ): Promise<void> {
   const { lang, navigate, queryClient } = deps;
   if (!response.credential) return;
   deps.setGoogleLoading(true); deps.setError("");
   try {
-    const res = await fetch("/api/google-auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idToken: response.credential }) });
+    const res = await fetch("/api/google-auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idToken: response.credential, nonce: deps.nonceRef.current }) });
     const data = await res.json();
     if (data.success && data.user) {
       trackPlatform("google_register_success");
@@ -216,6 +220,10 @@ export default function Register() {
   // replaced by the respectful welcome panel (in the user's language) and NO
   // session is established (the server issues no cookies/token either).
   const [pendingApproval, setPendingApproval] = useState(false);
+  // ✅ SECURITY FIX (security-audit 2026-11-30, gis-nonce-binding): the nonce
+  // generated at GIS initialize time, echoed in the /api/google-auth POST so
+  // the server can bind the ID token to this session.
+  const gisNonceRef = useRef<string>("");
 
   // ── Referral capture: /register?ref=CODE ──
   // Persisted to localStorage so the code survives the Google-OAuth round
@@ -262,7 +270,7 @@ export default function Register() {
 
   // ✅ Sonar S3776: thin wrapper — the full GIS callback lives at module scope.
   const handleGoogleCallback = useCallback(
-    (response: GoogleCredentialResponse) => runGoogleRegisterCallback(response, { lang, navigate, queryClient, setGoogleLoading, setError, setPendingApproval }),
+    (response: GoogleCredentialResponse) => runGoogleRegisterCallback(response, { lang, navigate, queryClient, setGoogleLoading, setError, setPendingApproval, nonceRef: gisNonceRef }),
     [lang, navigate, queryClient],
   );
 
@@ -273,7 +281,14 @@ export default function Register() {
     const waitForGoogle = () => {
       if (disposed) return;
       if (globalThis.google?.accounts?.id) {
-        globalThis.google.accounts.id.initialize({ client_id: googleClientId, callback: handleGoogleCallback, auto_select: false, cancel_on_tap_outside: true });
+        // ✅ SECURITY FIX (security-audit 2026-11-30, gis-nonce-binding): a
+        // per-initialization CSPRNG nonce binds every issued ID token to THIS
+        // browser session — a captured credential cannot be replayed from
+        // elsewhere because the server echoes the same nonce and GIS embeds
+        // it in the JWT.
+        const nonce = secureRandomHex(16);
+        gisNonceRef.current = nonce;
+        globalThis.google.accounts.id.initialize({ client_id: googleClientId, callback: handleGoogleCallback, auto_select: false, cancel_on_tap_outside: true, nonce });
       } else if (!document.querySelector('script[src*="accounts.google.com/gsi/client"]')) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         if (typeof (globalThis as any).__loadGsi === 'function') (globalThis as any).__loadGsi();
