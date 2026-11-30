@@ -187,11 +187,11 @@ async function getAuthActionLimiter(action: Exclude<RateLimitAction, "api">): Pr
  * checkRateLimit branch — extracting it also keeps checkRateLimit under the
  * S3776 cognitive-complexity bar.
  */
-async function consumeOrThrow(
+function consumeOrThrow(
   action: RateLimitAction,
   error: unknown,
   buildMessage: (waitSec: number) => string,
-): Promise<void> {
+): void {
   const msBeforeNext = (error as { msBeforeNext?: number })?.msBeforeNext;
   if (typeof msBeforeNext === "number" && msBeforeNext > 0) {
     throw new TRPCError({
@@ -225,7 +225,7 @@ async function checkRateLimit(ip: string, action: RateLimitAction): Promise<void
     try {
       await rateLimitPerWindow("register-global", "platform", 200, 3600);
     } catch (error_: unknown) {
-      await consumeOrThrow(action, error_, (s) => `Too many registration attempts. Please try again in ${s}s.`);
+      consumeOrThrow(action, error_, (s) => `Too many registration attempts. Please try again in ${s}s.`);
     }
   }
 
@@ -235,7 +235,7 @@ async function checkRateLimit(ip: string, action: RateLimitAction): Promise<void
       const authLimiter = await getAuthActionLimiter(action);
       await authLimiter.consume(`${ip}`);
     } catch (error_: unknown) {
-      await consumeOrThrow(action, error_, (s) => `Too many ${action} attempts. Please try again in ${s}s.`);
+      consumeOrThrow(action, error_, (s) => `Too many ${action} attempts. Please try again in ${s}s.`);
     }
   }
 
@@ -243,7 +243,7 @@ async function checkRateLimit(ip: string, action: RateLimitAction): Promise<void
   try {
     await rateLimit(`${ip}:${action}`);
   } catch (error_: unknown) {
-    await consumeOrThrow(action, error_, () => "Too many requests. Please try again later.");
+    consumeOrThrow(action, error_, () => "Too many requests. Please try again later.");
   }
 }
 
