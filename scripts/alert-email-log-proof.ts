@@ -68,6 +68,8 @@ let buf = "";
 let seen = "";
 // Consume the SSE stream in the background (fire-and-forget — the probe
 // script only needs the buffered `seen` lines while registration runs).
+// S9383: the trailing .catch keeps the promise handled; it is unreachable
+// because the reader loop below swallows every error itself.
 (async () => {
   try {
     for (;;) {
@@ -82,7 +84,7 @@ let seen = "";
       buf = buf.slice(buf.lastIndexOf("\n") + 1);
     }
   } catch { /* stream ended */ }
-})();
+})().catch(() => { /* unreachable: reader loop never rejects */ });
 
 // Give the stream a moment to attach, then trigger the registration.
 await new Promise((r) => setTimeout(r, 4000));
