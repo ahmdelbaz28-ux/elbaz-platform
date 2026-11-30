@@ -564,7 +564,7 @@ export const localAuthRouter = createRouter({
         // recordAccountLoginFailure below. Treat NULL exactly like a missing
         // user: run the dummy-hash path and land in the same uniform 401 +
         // per-account throttle as every other credential failure.
-        valid = user && user.passwordHash
+        valid = user?.passwordHash
           ? await verifyPassword(input.password, user.passwordHash)
           : await verifyPassword(input.password, dummyHash).then(() => false);
       } catch (err) {

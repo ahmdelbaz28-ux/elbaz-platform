@@ -180,6 +180,29 @@ async function getAuthActionLimiter(action: Exclude<RateLimitAction, "api">): Pr
   return limiter;
 }
 
+/**
+ * Convert a rate-limiter rejection into the caller-facing TOO_MANY_REQUESTS
+ * error (with the wait time), or log a non-rate-limit failure and stay open
+ * (limiter outages must not take the endpoint down). Shared by every
+ * checkRateLimit branch — extracting it also keeps checkRateLimit under the
+ * S3776 cognitive-complexity bar.
+ */
+async function consumeOrThrow(
+  action: RateLimitAction,
+  error: unknown,
+  buildMessage: (waitSec: number) => string,
+): Promise<void> {
+  const msBeforeNext = (error as { msBeforeNext?: number })?.msBeforeNext;
+  if (typeof msBeforeNext === "number" && msBeforeNext > 0) {
+    throw new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message: buildMessage(Math.ceil(msBeforeNext / 1000)),
+      cause: { retryAfterMs: msBeforeNext, action },
+    });
+  }
+  logger.warn(`[RateLimiter] Non-rate-limit error for ${action}`, { error: (error as Error)?.message || String(error) });
+}
+
 async function checkRateLimit(ip: string, action: RateLimitAction): Promise<void> {
   const { env } = await import("./env.js");
   if (!redisClient && !redisWarningLogged) {
@@ -202,15 +225,7 @@ async function checkRateLimit(ip: string, action: RateLimitAction): Promise<void
     try {
       await rateLimitPerWindow("register-global", "platform", 200, 3600);
     } catch (error_: unknown) {
-      const msBeforeNext = (error_ as { msBeforeNext?: number })?.msBeforeNext;
-      if (typeof msBeforeNext === "number" && msBeforeNext > 0) {
-        throw new TRPCError({
-          code: "TOO_MANY_REQUESTS",
-          message: `Too many registration attempts. Please try again in ${Math.ceil(msBeforeNext / 1000)}s.`,
-          cause: { retryAfterMs: msBeforeNext, action },
-        });
-      }
-      logger.warn("[RateLimiter] register backstop non-rate-limit error", { error: (error_ as Error)?.message || String(error_) });
+      await consumeOrThrow(action, error_, (s) => `Too many registration attempts. Please try again in ${s}s.`);
     }
   }
 
@@ -220,15 +235,7 @@ async function checkRateLimit(ip: string, action: RateLimitAction): Promise<void
       const authLimiter = await getAuthActionLimiter(action);
       await authLimiter.consume(`${ip}`);
     } catch (error_: unknown) {
-      const msBeforeNext = (error_ as { msBeforeNext?: number })?.msBeforeNext;
-      if (typeof msBeforeNext === "number" && msBeforeNext > 0) {
-        throw new TRPCError({
-          code: "TOO_MANY_REQUESTS",
-          message: `Too many ${action} attempts. Please try again in ${Math.ceil(msBeforeNext / 1000)}s.`,
-          cause: { retryAfterMs: msBeforeNext, action },
-        });
-      }
-      logger.warn(`[RateLimiter] Non-rate-limit error for ${action}`, { error: (error_ as Error)?.message || String(error_) });
+      await consumeOrThrow(action, error_, (s) => `Too many ${action} attempts. Please try again in ${s}s.`);
     }
   }
 
@@ -236,15 +243,7 @@ async function checkRateLimit(ip: string, action: RateLimitAction): Promise<void
   try {
     await rateLimit(`${ip}:${action}`);
   } catch (error_: unknown) {
-    const msBeforeNext = (error_ as { msBeforeNext?: number })?.msBeforeNext;
-    if (typeof msBeforeNext === "number" && msBeforeNext > 0) {
-      throw new TRPCError({
-        code: "TOO_MANY_REQUESTS",
-        message: "Too many requests. Please try again later.",
-        cause: { retryAfterMs: msBeforeNext },
-      });
-    }
-    logger.warn(`[RateLimiter] Non-rate-limit error for ${action}`, { error: (error_ as Error)?.message || String(error_) });
+    await consumeOrThrow(action, error_, () => "Too many requests. Please try again later.");
   }
 }
 
