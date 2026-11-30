@@ -67,7 +67,10 @@ function probeUrl(target) {
   if (url.host !== BASE_URL.host) {
     throw new Error(`blocked probe host: ${url.host}`);
   }
-  return url.pathname + url.search;
+  // S8476 fix: fetch() in Node rejects relative URLs — return the absolute
+  // URL rebuilt from BASE. The scheme + same-host guards above still run,
+  // so the request can never be steered to another origin.
+  return url.toString();
 }
 
 async function get(path, opts = {}) {
