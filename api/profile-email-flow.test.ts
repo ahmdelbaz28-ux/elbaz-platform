@@ -132,7 +132,7 @@ describe("profile email-flow root-cure regression guards", () => {
     expect(resultCheckIdx).toBeLessThan(localAuthSource.indexOf("return { success: true, emailVerificationRequired: true, message: result.message };"));
     // normalized response shape on every branch
     expect(localAuthSource).toContain('return { success: true, emailVerificationRequired: false, message: "Profile updated." };');
-    expect(localAuthSource).toContain("return { success: false, emailVerificationRequired: false, message: safeMessage.message };");
+    expect(localAuthSource).toContain("return { success: false, emailVerificationRequired: false, message: result.message };");
   });
 
   it("Profile.tsx never reloads the page after profile/verification mutations", () => {

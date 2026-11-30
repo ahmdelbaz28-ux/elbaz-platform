@@ -6,7 +6,6 @@
 import { getSystemPrompt } from "../api/lib/chatbot-prompts.js";
 import { routeSkills, SKILL_REGISTRY } from "../api/lib/chatbot-skillnet.js";
 
-function size(p: string): number { return p.length; }
 function tokens(p: string): number { return Math.round(p.length / 4); }
 
 const packIds = ["arc-flash-pack", "protection-coordination-pack", "load-flow-pack", "solar-pv-pack"];
@@ -31,8 +30,7 @@ console.log("=== BEFORE/AFTER — SKILLNET ROUTING (v3.5.0) ===\n");
 const fallbackThinkingAr = getSystemPrompt("ar", "thinking");
 const fallbackThinkingEn = getSystemPrompt("en", "thinking");
 const fallbackInstantAr = getSystemPrompt("ar", "instant");
-const before35ThinkingAr = fallbackThinkingAr.length; // fallback = superset
-console.log(`Fallback thinking AR: ${fallbackThinkingAr.length} chars (~${tokens(fallbackThinkingAr)} tokens)`);
+console.log(`Fallback thinking AR: ${fallbackThinkingAr.length} chars (~${tokens(fallbackThinkingAr)} tokens)`); // fallback = superset
 console.log(`Fallback thinking EN: ${fallbackThinkingEn.length} chars (~${tokens(fallbackThinkingEn)} tokens)`);
 console.log(`Fallback instant AR:  ${fallbackInstantAr.length} chars (~${tokens(fallbackInstantAr)} tokens)`);
 console.log(`New pack content (4 packs, AR+EN full): ${packsChars} chars\n`);

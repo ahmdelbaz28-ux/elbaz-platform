@@ -66,7 +66,9 @@ const reader = (stream.body as unknown as ReadableStream<Uint8Array>).getReader(
 const dec = new TextDecoder();
 let buf = "";
 let seen = "";
-const streamDone = (async () => {
+// Consume the SSE stream in the background (fire-and-forget — the probe
+// script only needs the buffered `seen` lines while registration runs).
+(async () => {
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -85,7 +87,6 @@ const streamDone = (async () => {
 // Give the stream a moment to attach, then trigger the registration.
 await new Promise((r) => setTimeout(r, 4000));
 console.log("triggering registration:", USERNAME);
-const t0 = Date.now();
 const res = await fetch(`${BASE}/api/trpc/auth.register`, {
   method: "POST",
   headers: H,
