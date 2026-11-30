@@ -103,12 +103,15 @@ export default function Profile() {
   // only rendered for UNVERIFIED accounts, so the email link was the only
   // path. This local flag (session-scoped) arms the change-confirmation box
   // for verified users too, right after the change is requested.
-  const [emailChangePending, setEmailChangePending] = useState(false);
-  useEffect(() => {
+  // Session-scoped flag, read lazily at mount — derived directly from
+  // sessionStorage in the initializer instead of a setState-in-effect
+  // (avoids the cascading render on first mount).
+  const [emailChangePending, setEmailChangePending] = useState<boolean>(() => {
     try {
-      if (sessionStorage.getItem("elbaz_email_change_pending") === "1") setEmailChangePending(true);
+      return sessionStorage.getItem("elbaz_email_change_pending") === "1";
     } catch { /* private mode */ }
-  }, []);
+    return false;
+  });
 
   useEffect(() => {
     if (cooldown <= 0) return;

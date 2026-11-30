@@ -329,8 +329,7 @@ async function changeEmailWithVerification(
       return { success: false, emailVerificationRequired: false, message: augmentAdminEmailMessage(result.message, result.providerReason) };
     }
     // regular users: CLEANED result — no diagnostics fields (no operational intel)
-    const { needsDomainVerification: _ndv, providerReason: _pr, success: _s, ...safeMessage } = result;
-    return { success: false, emailVerificationRequired: false, message: safeMessage.message };
+    return { success: false, emailVerificationRequired: false, message: result.message };
   }
   return { success: true, emailVerificationRequired: true, message: result.message };
 }
@@ -985,8 +984,9 @@ export const localAuthRouter = createRouter({
       if (ctx.user.role === "admin") {
         return { ...result, message: augmentAdminEmailMessage(result.message, result.providerReason) };
       }
-      const { needsDomainVerification: _ndv, providerReason: _pr, ...clean } = result;
-      return clean;
+      // CLEANED result — the two diagnostics fields are dropped, only the
+      // truthy verdict + message travel to non-admin clients.
+      return { success: result.success, message: result.message };
     }
     return result;
   }),

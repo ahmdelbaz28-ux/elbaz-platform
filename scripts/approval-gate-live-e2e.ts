@@ -153,7 +153,7 @@ check("duplicate register → 409 CONFLICT", dup.status === 409, `status=${dup.s
 
 // ── 4. EMAIL ACTION LINK ARMOR ───────────────────────────────────────────────
 console.log("4) درع رابط الإجراء البريدي /api/approval/action");
-async function actionProbe(token: string, label: string): Promise<{ status: number; html: string }> {
+async function actionProbe(token: string): Promise<{ status: number; html: string }> {
   const res = await fetch(`${BASE}/api/approval/action?token=${encodeURIComponent(token)}`, {
     headers: H,
     signal: AbortSignal.timeout(30_000),
@@ -162,7 +162,7 @@ async function actionProbe(token: string, label: string): Promise<{ status: numb
   return { status: res.status, html };
 }
 
-const tampered = await actionProbe(`${USERNAME}.approve.1700000000000.deadbeefsig`, "tampered");
+const tampered = await actionProbe(`${USERNAME}.approve.1700000000000.deadbeefsig`);
 check("tampered token → 400 inert page", tampered.status === 400, `status=${tampered.status}`);
 check(
   "inert page wording (no oracle)",
@@ -170,10 +170,10 @@ check(
   tampered.html.replace(/<[^><]*>/g, " ").slice(0, 120),
 );
 
-const malformed = await actionProbe("garbage", "malformed");
+const malformed = await actionProbe("garbage");
 check("malformed token → 400 inert page", malformed.status === 400, `status=${malformed.status}`);
 
-const emptySig = await actionProbe("123.approve.1700000000000.", "empty-signature");
+const emptySig = await actionProbe("123.approve.1700000000000.");
 check("empty signature → 400 inert page", emptySig.status === 400, `status=${emptySig.status}`);
 
 // ── 5. OWNER ALERT LOG PROOF (HF runtime logs) ───────────────────────────────
