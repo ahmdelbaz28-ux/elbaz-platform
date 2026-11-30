@@ -13,17 +13,14 @@ import { resolveOptionalUser } from "./context.js";
 import { clearChatHistory, getChatHistory, getLatestSummaryText, persistChatRound } from "./lib/chat-history.js";
 import { type ChatApiMessage, type ContentPart, getChatResponse, getStreamResponse } from "./lib/chatbot.js";
 import { getUserByokConfig } from "./lib/chatbot-byok.js";
-import { enforceCablesCitations, hasCablesIntent } from "./lib/chatbot-cables.js";
+import { hasCablesIntent } from "./lib/chatbot-cables.js";
+import { enforceAllCitations } from "./lib/chatbot-context.js";
 import { type ChatbotErrorCode, chatbotError, logSafeError, scrubCredentials } from "./lib/chatbot-errors.js";
 import { courseIntentFromMessages } from "./lib/chatbot-intent.js";
 // ✅ Extracted (2026-11): input normalization lives in api/lib/chatbot-normalize.js —
 // pure + unit-testable without the router's import graph (no Hono, no DB).
 import { type NormalizeFailure, ARABIC_CHAR_RE, MAX_MESSAGE_CHARS, MAX_TOTAL_CHARS, normalizeChatInput } from "./lib/chatbot-normalize.js";
 import { containsPromptLeak, promptLeakRefusal } from "./lib/chatbot-prompts.js";
-import { enforceRefsCitations } from "./lib/chatbot-refs.js";
-// ✅ v1.1.2: deterministic citation compliance — the stream terminator seam
-// appends the pinned problem's citation when the model omitted it.
-import { enforcePinnedCitation } from "./lib/chatbot-saadat.js";
 import { parseScreenContext } from "./lib/chatbot-screen.js";
 import { extractRoutingSignal } from "./lib/chatbot-skillnet.js";
 import { getClientIpFromHono as getChatbotIp } from "./lib/client-ip";
@@ -989,23 +986,20 @@ chatbotRouter.post("/stream", async (c) => {
         // client-facing terminator, so appendOnly enforcement runs HERE —
         // the appended citation streams as a final text event AND lands in
         // the persisted copy. Refusals / concept queries are never cited
-        // (anti-attribution guard inside enforcePinnedCitation).
+        // (anti-attribution guard inside the pinned enforcer).
+        // ✅ DEEPENED: the pinned → cables → refs order lives in the deep
+        // module chatbot-context.ts (one composition for both sites).
         const emitEnforcedCitations = (): void => {
           if (leakDetected) return;
           const seamSignal = extractRoutingSignal(messages);
           const seamCablesIntent = hasCablesIntent(seamSignal);
-          const enforced = enforceRefsCitations(
-            enforceCablesCitations(
-              enforcePinnedCitation(accumulatedReply, seamSignal, language === "ar" ? "ar" : "en", mode, { appendOnly: true }),
-              seamSignal,
-              language === "ar" ? "ar" : "en",
-              mode,
-            ),
-            seamSignal,
-            language === "ar" ? "ar" : "en",
+          const enforced = enforceAllCitations(accumulatedReply, {
+            signal: seamSignal,
+            lang: language === "ar" ? "ar" : "en",
             mode,
-            { cablesIntentActive: seamCablesIntent },
-          );
+            cablesIntentActive: seamCablesIntent,
+            appendOnly: true,
+          });
           if (enforced !== accumulatedReply) {
             const extra = enforced.slice(accumulatedReply.length);
             accumulatedReply = enforced;

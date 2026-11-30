@@ -35,13 +35,10 @@ import { env } from "../lib/env";
 import { withCallerAbort } from "./abort-utils.js";
 import { disableWebPluginFor, isChatLaneModel, isDiscoveredModelId, isOpenRouterDailyLimited, isWebPluginDisabled, noteOpenRouterDailyLimit, routeChatCompletion, WEB_PLUGIN_BODY } from "./ai-router.js";
 import { type ByokConfig, tryByokChat } from "./chatbot-byok.js";
-import { buildCablesContextBlock, enforceCablesCitations, hasCablesIntent } from "./chatbot-cables.js";
+import { assembleChatContext, enforceAllCitations, type AssembledChatContext } from "./chatbot-context.js";
 import { webIntentFromMessages } from "./chatbot-intent.js";
-import { type ChatbotMode, getSystemPrompt, MODE_TUNING, type ModeTuning } from "./chatbot-prompts.js";
-import { buildRefsContextBlock, enforceRefsCitations, hasRefsIntent, routeRefsQuery } from "./chatbot-refs.js";
-import { buildSaadatContextBlock, enforcePinnedCitation } from "./chatbot-saadat.js";
+import { type ChatbotMode, MODE_TUNING, type ModeTuning } from "./chatbot-prompts.js";
 import type { ParsedScreenContext } from "./chatbot-screen.js";
-import { extractRoutingSignal } from "./chatbot-skillnet.js";
 import { buildAugmentedTextMessages, buildVisionFailureMessages, readImageViaVisionModels } from "./chatbot-vision.js";
 import { logger } from "./logger.js";
 import { stripThinkBlocks } from "./think-filter.js";
@@ -1130,40 +1127,30 @@ interface TextCascadeRequest {
  * Build the cascade system prompt: mode + skillnet routing signal + the
  * intent-gated expert cores. Returns the prompt plus the cables-gate flag
  * the citation enforcer needs.
+ *
+ * ✅ DEEPENED (architecture round 2026-11-30): the assembly recipe (routing
+ * signal → saadat → cables (cross-gated) → refs → getSystemPrompt) moved
+ * into the deep module chatbot-context.ts — one recipe for every lane, with
+ * a lane-parity test guarding byte-identical output. `cablesCrossGate: true`
+ * preserves THIS lane's v3.9.2 owner discipline (the four stream lanes stay
+ * ungated, exactly as they shipped).
  */
 function buildCascadePrompt(
   request: TextCascadeRequest,
   mode: ChatbotMode,
-  lang: "ar" | "en",
-  routingSignal: string,
-): { systemPrompt: string; cablesIntentActive: boolean } {
-  // ✅ SAADAT ACADEMIC CORE (v1.1.0): academic-intent-gated RAG block from
-  // the Solutions-Manual knowledge base ("" for non-academic queries →
-  // prompt unchanged). Built once here; the same block serves every lane.
-  const saadatContext = buildSaadatContextBlock(routingSignal, lang, mode);
-  // ✅ CABLES & EGYPTIAN-CODE EXPERT CORE (v1.0.0): cables-intent-gated block
-  // from the Elsewedy-catalogue + Egyptian-Code knowledge bases ("" for
-  // non-cables queries → prompt unchanged). Built once here; the same block
-  // serves every lane; the deterministic CALC-SHEET rides inside it.
-  // ✅ v3.9.2 OWNER DISCIPLINE ("no unimportant file reads"): when the refs
-  // routes own the question (Saudi DPS / ABB / Schneider / Gilany), the
-  // cables block stays EMPTY unless the query names an explicit cable noun —
-  // load words («محركات», «إنارة») alone never drag the Elsewedy/EgyCode KB
-  // into a Saudi-DPS or catalogue question (symmetric to the refs-side
-  // cablesIntentActive exclusion below — cross-gating in BOTH directions).
-  const cablesIntentActive = hasCablesIntent(routingSignal);
-  const refsRouteActive = hasRefsIntent(routingSignal) && routeRefsQuery(routingSignal, cablesIntentActive).docs.length > 0;
-  const cablesContext = buildCablesContextBlock(routingSignal, lang, mode, { refsRouteActive });
-  // ✅ TECHNICAL REFERENCES EXPERT CORE (v1.0.0): references-intent-gated block
-  // from the Saudi DPS-01 / ABB / Schneider knowledge bases + the full
-  // page-level index of all reference documents ("" for non-reference
-  // queries → prompt unchanged). When the cables layer is already active its
-  // Elsewedy/EgyCode corpora are excluded here (no double token burn).
-  const refsContext = buildRefsContextBlock(routingSignal, lang, mode, { cablesIntentActive });
-  // ✅ ROOT-CURE (2026-11-13): the vision flag now threads into the prompt —
-  // vision pass-2 requests carry the screen-teacher / image-analysis block.
-  const systemPrompt = getSystemPrompt(request.language, mode, request.catalog, request.vision === true, request.historySummary, request.screen, request.screenCapture, routingSignal, false, request.catalogMode, saadatContext, cablesContext, refsContext);
-  return { systemPrompt, cablesIntentActive };
+): AssembledChatContext {
+  return assembleChatContext({
+    messages: request.messages,
+    language: request.language,
+    mode,
+    catalog: request.catalog,
+    vision: request.vision === true,
+    historySummary: request.historySummary,
+    screen: request.screen,
+    screenCapture: request.screenCapture,
+    catalogMode: request.catalogMode,
+    cablesCrossGate: true,
+  });
 }
 
 /**
@@ -1184,18 +1171,9 @@ function finishSaadatCitation(
   cablesIntentActive: boolean,
 ): { success: boolean; reply: string; model: string } {
   return buildSuccessResult({
-    reply: enforceRefsCitations(
-      enforceCablesCitations(
-        enforcePinnedCitation(reply, routingSignal, lang, mode),
-        routingSignal,
-        lang,
-        mode,
-      ),
-      routingSignal,
-      lang,
-      mode,
-      { cablesIntentActive },
-    ),
+    // ✅ DEEPENED: the pinned → cables → refs enforcement order lives in the
+    // deep module chatbot-context.ts (one composition for both sites).
+    reply: enforceAllCitations(reply, { signal: routingSignal, lang, mode, cablesIntentActive }),
     model,
   });
 }
@@ -1312,8 +1290,9 @@ async function runTextCascade(request: TextCascadeRequest): Promise<{ success: b
   const lang: "ar" | "en" = request.language === "ar" ? "ar" : "en";
   // ✅ SKILLNET ROUTING (v3.5.0): the latest user message is the routing
   // signal — the skill router injects only the relevant domain cores/packs.
-  const routingSignal = extractRoutingSignal(request.messages);
-  const { systemPrompt, cablesIntentActive } = buildCascadePrompt(request, mode, lang, routingSignal);
+  // ✅ DEEPENED: the signal now comes back from the assembly itself — one
+  // extraction feeds both the prompt and the citation enforcement.
+  const { systemPrompt, cablesIntentActive, routingSignal } = buildCascadePrompt(request, mode);
   // ✅ v1.1.2 DETERMINISTIC CITATION COMPLIANCE (live E2E finding): prompt-side
   // prefill alone is not deterministic — thinking-lane models omitted the
   // [Saadat, ...] tag in 3 of 4 pinned-problem live answers (numbers were

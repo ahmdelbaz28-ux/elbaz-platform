@@ -57,13 +57,10 @@ import {
   validateOpenRouterKey,
 } from "./chatbot.js";
 import { type ByokConfig, tryByokStream } from "./chatbot-byok.js";
-import { buildCablesContextBlock, hasCablesIntent } from "./chatbot-cables.js";
+import { assembleChatContext } from "./chatbot-context.js";
 import { webIntentFromMessages } from "./chatbot-intent.js";
-import { getSystemPrompt, MODE_TUNING, type ModeTuning, sanitizeReplyOutput } from "./chatbot-prompts.js";
-import { buildRefsContextBlock } from "./chatbot-refs.js";
-import { buildSaadatContextBlock } from "./chatbot-saadat.js";
+import { MODE_TUNING, type ModeTuning, sanitizeReplyOutput } from "./chatbot-prompts.js";
 import type { ParsedScreenContext } from "./chatbot-screen.js";
-import { extractRoutingSignal } from "./chatbot-skillnet.js";
 import { buildAugmentedTextMessages, buildVisionFailureMessages, readImageViaVisionModels } from "./chatbot-vision.js";
 import { logger } from "./logger.js";
 import { ThinkStreamFilter } from "./think-filter.js";
@@ -250,17 +247,10 @@ export async function pickWorkingModel({
   // ✅ SKILLNET ROUTING (v3.5.0): the previously-unused messages parameter is
   // now the routing signal source — the legacy backbone gets the same routed
   // prompt as the dynamic router path.
-  const routingSignal = extractRoutingSignal(messages);
-  // ✅ SAADAT ACADEMIC CORE (v1.1.0): academic-intent-gated RAG block from
-  // the Solutions-Manual knowledge base ("" → prompt unchanged).
-  const saadatContext = buildSaadatContextBlock(routingSignal, language === "ar" ? "ar" : "en", mode);
-  // ✅ CABLES & EGYPTIAN-CODE EXPERT CORE (v1.0.0): cables-intent-gated block
-  // (CALC-SHEET + catalogue/Code excerpts) — "" → prompt unchanged.
-  const cablesContext = buildCablesContextBlock(routingSignal, language === "ar" ? "ar" : "en", mode);
-  const cablesIntentActive = hasCablesIntent(routingSignal);
-  const refsContext = buildRefsContextBlock(routingSignal, language === "ar" ? "ar" : "en", mode, { cablesIntentActive });
-  // ✅ ROOT-CURE (2026-11-13): the vision flag threads into the legacy prompt.
-  const systemPrompt = getSystemPrompt(language, mode, catalog, vision === true, historySummary, screen, screenCapture, routingSignal, false, catalogMode, saadatContext, cablesContext, refsContext);
+  // ✅ DEEPENED (architecture round 2026-11-30): the whole assembly recipe
+  // (signal → saadat → cables → refs → getSystemPrompt) is ONE call into the
+  // deep module chatbot-context.ts — byte-identical output, parity-tested.
+  const { systemPrompt } = assembleChatContext({ messages, language, mode, catalog, vision: vision === true, historySummary, screen, screenCapture, catalogMode });
 
   if (mode === "instant") {
     // ─── INSTANT: fastest first — Groq → OpenRouter (fast model) → NVIDIA ───
@@ -991,22 +981,18 @@ async function buildVisionPass2Context(request: StreamRequest): Promise<{
   // routingFloor=true: an image WAS attached — the historical pass-2 prompt
   // always carried the full core set, so the technical floor is forced even
   // when the reader failed and the description is just the honesty note.
-  const routingSignal = extractRoutingSignal(pass2Messages);
-  // ✅ SAADAT ACADEMIC CORE (v1.1.0): an attached image often contains a
-  // handwritten problem from the textbook — the academic RAG block rides
-  // along whenever the caption/description text matches academic intent.
-  const saadatContext = buildSaadatContextBlock(routingSignal, request.language === "ar" ? "ar" : "en", mode);
-  // ✅ CABLES & EGYPTIAN-CODE EXPERT CORE (v1.0.0): the caption/description
-  // text can describe a panel or cable drawing — the cables block rides along
-  // on the same intent gate as the text path.
-  const cablesContext = buildCablesContextBlock(routingSignal, request.language === "ar" ? "ar" : "en", mode);
-  const cablesIntentActive = hasCablesIntent(routingSignal);
-  const refsContext = buildRefsContextBlock(routingSignal, request.language === "ar" ? "ar" : "en", mode, { cablesIntentActive });
+  // ✅ SKILLNET ROUTING (v3.5.0): the augmented pass-2 messages carry the
+  // vision model's screen description — the router matches software/study
+  // names from BOTH the user's caption and the screen text itself.
+  // routingFloor=true: an image WAS attached — the historical pass-2 prompt
+  // always carried the full core set, so the technical floor is forced even
+  // when the reader failed and the description is just the honesty note.
   // ✅ ROOT-CURE (2026-11-13, vision block was dead in production): the vision
   // pass-2 IS a vision request — the screen-teacher block (live frames) or
   // the generic image-analysis block (ordinary attachments) must reach the
   // persona prompt on EVERY lane (dynamic router, legacy backbone, fallback).
-  const systemPrompt = getSystemPrompt(request.language, mode, request.catalog, true, request.historySummary, request.screen, request.screenCapture, routingSignal, true, request.catalogMode, saadatContext, cablesContext, refsContext);
+  // ✅ DEEPENED: one assembly call — routingFloor/vision named, parity-tested.
+  const { systemPrompt } = assembleChatContext({ messages: pass2Messages, language: request.language, mode, catalog: request.catalog, vision: true, routingFloor: true, historySummary: request.historySummary, screen: request.screen, screenCapture: request.screenCapture, catalogMode: request.catalogMode });
 
   // ✅ TOKEN OPTIMIZATION (v3.6.0): web grounding gated by intent — the
   // description+question text decides (versions/prices/news need live data;
@@ -1106,15 +1092,14 @@ async function getVisionStreamResponse(request: StreamRequest): Promise<StreamRe
 async function tryByokLane(request: StreamRequest, byok: ByokConfig): Promise<StreamResult | null> {
   const routerMode: "thinking" | "instant" = request.mode === "instant" ? "instant" : "thinking";
   const byokTuning = MODE_TUNING[routerMode];
-  const byokSignal = extractRoutingSignal(request.messages);
-  const byokSaadatContext = buildSaadatContextBlock(byokSignal, request.language === "ar" ? "ar" : "en", routerMode);
-  const byokCablesContext = buildCablesContextBlock(byokSignal, request.language === "ar" ? "ar" : "en", routerMode);
-  const byokCablesIntentActive = hasCablesIntent(byokSignal);
-  const byokRefsContext = buildRefsContextBlock(byokSignal, request.language === "ar" ? "ar" : "en", routerMode, { cablesIntentActive: byokCablesIntentActive });
+  // ✅ DEEPENED: identical system prompt via the deep assembly module — the
+  // BYOK lane keeps the historical ungated cables build (vision=false,
+  // routingFloor=false), byte-identical to the pre-refactor recipe.
+  const { systemPrompt: byokSystemPrompt } = assembleChatContext({ messages: request.messages, language: request.language, mode: routerMode, catalog: request.catalog, vision: false, historySummary: request.historySummary, screen: request.screen, screenCapture: request.screenCapture, catalogMode: request.catalogMode });
   const byokResult = await tryByokStream({
     config: byok,
     messages: request.messages,
-    systemPrompt: getSystemPrompt(request.language, routerMode, request.catalog, false, request.historySummary, request.screen, request.screenCapture, byokSignal, false, request.catalogMode, byokSaadatContext, byokCablesContext, byokRefsContext),
+    systemPrompt: byokSystemPrompt,
     tuning: byokTuning,
     abortSignal: request.abortSignal,
   });
@@ -1144,14 +1129,11 @@ async function tryDynamicRouterStream(request: StreamRequest): Promise<StreamRes
   // saadatContext but this lane dropped it, so streamed academic answers
   // served by a pool provider lost ALL book grounding (methodology, ±0.5%
   // numbers, prefilled citation). Same build as runTextCascade in chatbot.ts.
-  const routerSignal = extractRoutingSignal(request.messages);
-  const routerSaadatContext = buildSaadatContextBlock(routerSignal, request.language === "ar" ? "ar" : "en", routerMode);
-  const routerCablesContext = buildCablesContextBlock(routerSignal, request.language === "ar" ? "ar" : "en", routerMode);
-  const routerCablesIntentActive = hasCablesIntent(routerSignal);
-  const routerRefsContext = buildRefsContextBlock(routerSignal, request.language === "ar" ? "ar" : "en", routerMode, { cablesIntentActive: routerCablesIntentActive });
+  // ✅ DEEPENED: one assembly call — same recipe as every other lane.
+  const { systemPrompt: routerSystemPrompt } = assembleChatContext({ messages: request.messages, language: request.language, mode: routerMode, catalog: request.catalog, vision: false, historySummary: request.historySummary, screen: request.screen, screenCapture: request.screenCapture, catalogMode: request.catalogMode });
   const routed = await routeChatStream({
     messages: request.messages,
-    systemPrompt: getSystemPrompt(request.language, routerMode, request.catalog, false, request.historySummary, request.screen, request.screenCapture, routerSignal, false, request.catalogMode, routerSaadatContext, routerCablesContext, routerRefsContext),
+    systemPrompt: routerSystemPrompt,
     mode: routerMode,
     vision: false,
     language: request.language,
