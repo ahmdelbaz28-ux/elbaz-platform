@@ -79,7 +79,11 @@ export const articlesRouter = createRouter({
         conditions.push(eq(articles.category, input.category));
       }
       if (input?.search) {
-        const term = `%${input.search}%`;
+        // ✅ Consistency fix (security-audit 2026-11-30): escape LIKE wildcards
+        // like course-browse/search-router — a raw % / _ would otherwise widen
+        // the match beyond the user's typed term.
+        const escapedSearch = input.search.replaceAll(/[%_\\]/g, (char) => `\\${char}`);
+        const term = `%${escapedSearch}%`;
         conditions.push(or(
           like(articles.titleAr, term),
           like(articles.titleEn, term),

@@ -190,6 +190,30 @@ async function checkRateLimit(ip: string, action: RateLimitAction): Promise<void
     // Fall through to in-memory rate limiter (initialized in getRateLimiter)
   }
 
+  // ✅ SECURITY FIX (security-audit 2026-11-30, register-flood-backstop): the
+  // per-IP buckets key on a client-influenceable identity on the direct-to-
+  // origin lane (the HF space router passes forwarding headers through
+  // unchanged — measured in shield.ts), so rotating spoofed IPs opens a fresh
+  // bucket per request. A GLOBAL backstop caps total register attempts per
+  // hour platform-wide: far above any legitimate volume (one IP is already
+  // capped at 10/15min) while bounding approval-queue pollution and the
+  // per-registration owner-alert fan-out.
+  if (action === "register") {
+    try {
+      await rateLimitPerWindow("register-global", "platform", 200, 3600);
+    } catch (error_: unknown) {
+      const msBeforeNext = (error_ as { msBeforeNext?: number })?.msBeforeNext;
+      if (typeof msBeforeNext === "number" && msBeforeNext > 0) {
+        throw new TRPCError({
+          code: "TOO_MANY_REQUESTS",
+          message: `Too many registration attempts. Please try again in ${Math.ceil(msBeforeNext / 1000)}s.`,
+          cause: { retryAfterMs: msBeforeNext, action },
+        });
+      }
+      logger.warn("[RateLimiter] register backstop non-rate-limit error", { error: (error_ as Error)?.message || String(error_) });
+    }
+  }
+
   // For sensitive auth actions, use the stricter per-action limiter.
   if (action !== "api") {
     try {

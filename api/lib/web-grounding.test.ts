@@ -26,6 +26,16 @@ import {
 import { getSystemPrompt } from "./chatbot-prompts.js";
 import type { AiModel, AiProvider } from "@db/schema";
 
+// ✅ (security-audit 2026-11-30, platform-cascade-dns-pinning): the upstream
+// dial inside rawUpstreamFetch goes through the DNS-pinned dispatcher instead
+// of global fetch. Mock that egress boundary here (hoisted vi.mock +
+// vi.hoisted so the shared mock exists before the import graph resolves) —
+// stubbing globalThis.fetch no longer reaches the pinned lane.
+const { pinnedFetchMock } = vi.hoisted(() => ({ pinnedFetchMock: vi.fn() }));
+vi.mock("./public-url-dispatcher.js", () => ({
+  pinnedPublicFetch: pinnedFetchMock,
+}));
+
 // ── Fixtures ───────────────────────────────────────────────────────────────
 
 const GEN: RouteGenParams = { temperature: 0.3, maxTokens: 512, attemptTimeoutMs: 5_000, globalBudgetMs: 10_000 };
@@ -118,6 +128,7 @@ describe("attemptUpstream web-plugin breaker", () => {
   });
   afterEach(() => {
     disableWebPluginFor(0);
+    pinnedFetchMock.mockReset();
     vi.restoreAllMocks();
   });
 
@@ -126,10 +137,9 @@ describe("attemptUpstream web-plugin breaker", () => {
   }
 
   it("retries the SAME model WITHOUT the plugin on 402 and engages the breaker", async () => {
-    const fetchMock = vi.fn()
+    const fetchMock = pinnedFetchMock.mockReset()
       .mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 402, message: "Not enough credits" } }), { status: 402 }))
       .mockResolvedValueOnce(okReply());
-    vi.stubGlobal("fetch", fetchMock);
 
     const res = await attemptUpstream({ provider: openrouterProvider, model, systemPrompt: "s", messages: MESSAGES, gen: GEN, stream: false, webSearch: true });
     expect(res.ok).toBe(true); // the retry saved the attempt
@@ -143,9 +153,8 @@ describe("attemptUpstream web-plugin breaker", () => {
   });
 
   it("blames the model (fail, no retry) on 402 when webSearch was NOT requested", async () => {
-    const fetchMock = vi.fn()
+    const fetchMock = pinnedFetchMock.mockReset()
       .mockResolvedValueOnce(new Response(JSON.stringify({ error: "boom" }), { status: 402 }));
-    vi.stubGlobal("fetch", fetchMock);
 
     const res = await attemptUpstream({ provider: openrouterProvider, model, systemPrompt: "s", messages: MESSAGES, gen: GEN, stream: false });
     expect(res.ok).toBe(false);
@@ -155,8 +164,8 @@ describe("attemptUpstream web-plugin breaker", () => {
   });
 
   it("does NOT retry non-plugin failures (429 stays a plain rate-limit skip)", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "rate" }), { status: 429 }));
-    vi.stubGlobal("fetch", fetchMock);
+    const fetchMock = pinnedFetchMock.mockReset()
+      .mockResolvedValue(new Response(JSON.stringify({ error: "rate" }), { status: 429 }));
 
     const res = await attemptUpstream({ provider: openrouterProvider, model, systemPrompt: "s", messages: MESSAGES, gen: GEN, stream: false, webSearch: true });
     expect(res.ok).toBe(false);
@@ -164,8 +173,8 @@ describe("attemptUpstream web-plugin breaker", () => {
   });
 
   it("never attaches the plugin to a non-OpenRouter provider even when requested", async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(okReply());
-    vi.stubGlobal("fetch", fetchMock);
+    const fetchMock = pinnedFetchMock.mockReset()
+      .mockResolvedValueOnce(okReply());
 
     const res = await attemptUpstream({ provider: groqProvider, model: { ...model, modelId: "llama-3.3-70b" } as unknown as AiModel, systemPrompt: "s", messages: MESSAGES, gen: GEN, stream: false, webSearch: true });
     expect(res.ok).toBe(true);
