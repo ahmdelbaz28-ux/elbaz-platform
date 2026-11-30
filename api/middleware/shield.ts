@@ -191,7 +191,22 @@ function isHostGateExempt(
   // email buttons work from ANY host: canonical domain, raw *.hf.space origin
   // (APPROVAL_ACTION_BASE_URL links), or a future mirror.
   const isApprovalAction = path.startsWith("/api/approval/action");
-  return isEmbedFrame || isInternal || isPaymobWebhook || isYtSyncIngest || isApprovalAction;
+  // ✅ ROOT-CURE (confirmation round 2026-11-30, live embed probe): the
+  // Sec-Fetch-Dest: iframe exemption above lets the space-embed DOCUMENT
+  // load, but every same-origin request that document then fires — the SPA's
+  // JS/CSS assets (Sec-Fetch-Dest: script/style) and its /api/* calls
+  // (Sec-Fetch-Dest: empty, Sec-Fetch-Site: same-origin) — still arrives on
+  // the raw space host and was shield-404'd (measured: huggingface.co/spaces
+  // visitors got a rendered shell with no app; csp-report POSTs rejected).
+  // The iframe exemption's own stated intent is "keeps the HF Space page
+  // embed working", so close the gap with the SAME browser-controlled-header
+  // trade-off it already documents (scripted clients CAN spoof Sec-Fetch-*;
+  // real closure = CF Worker secret header, see the v1.1.3 note below).
+  // Exempt same-origin subresources of the raw space host only — the
+  // canonical domain keeps passing through the host allowlist untouched.
+  const isSpaceEmbedSameOrigin =
+    host0.endsWith(".hf.space") && getHeader("sec-fetch-site") === "same-origin";
+  return isEmbedFrame || isSpaceEmbedSameOrigin || isInternal || isPaymobWebhook || isYtSyncIngest || isApprovalAction;
 }
 
 function decideHostGate(

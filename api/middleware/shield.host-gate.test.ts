@@ -107,6 +107,58 @@ describe("shield host gate (EDGE_HOST_ENFORCE=1) — v1.1.3 hardening", () => {
     expect(res.headers.get("location")).toBe(`https://ahmedelbaz.qzz.io/courses`);
   });
 
+  // ── space-embed same-origin lane (confirmation round 2026-11-30) ──────────
+  // The iframe document loads via the Sec-Fetch-Dest: iframe exemption, but
+  // the SPA shell it renders then fires same-origin assets + /api/* calls on
+  // the raw space host. Those used to be shield-404'd (measured live: HF
+  // Space page visitors got a dead shell + rejected csp-report POSTs).
+
+  it("space-embed same-origin subresources on the raw host pass the gate (not 302/404)", async () => {
+    // script-shaped subresource against an API route — proves the gate itself
+    // allowed it (buildApp has no /assets route, so use the defined routes)
+    const scriptRes = await buildApp().request("/api/health", {
+      headers: { host: RAW_HOST, "sec-fetch-site": "same-origin", "sec-fetch-dest": "script" },
+    });
+    expect(scriptRes.status).toBe(200);
+
+    // non-API same-origin GET must NOT be 302-redirected (asset lane)
+    const pageRes = await buildApp().request("/courses", {
+      headers: { host: RAW_HOST, "sec-fetch-site": "same-origin", "sec-fetch-dest": "script" },
+    });
+    expect(pageRes.status).toBe(200);
+    expect(await pageRes.json()).toEqual({ page: "courses" });
+  });
+
+  it("space-embed same-origin /api fetch on the raw host passes the gate", async () => {
+    const res = await buildApp().request("/api/health", {
+      headers: { host: RAW_HOST, "sec-fetch-site": "same-origin", "sec-fetch-dest": "empty" },
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it("headerless direct probe on the raw host is still disguised-404 (lane is not a blank cheque)", async () => {
+    const res = await buildApp().request("/api/health", {
+      headers: { host: RAW_HOST },
+    });
+    expect(res.status).toBe(404);
+    const body = await res.json() as { error: string };
+    expect(body.error).toBe("Not Found");
+  });
+
+  it("cross-site sec-fetch-site on the raw host is still disguised-404", async () => {
+    const res = await buildApp().request("/api/health", {
+      headers: { host: RAW_HOST, "sec-fetch-site": "cross-site", "sec-fetch-dest": "empty" },
+    });
+    expect(res.status).toBe(404);
+  });
+
+  it("canonical-domain same-origin traffic keeps passing via the host allowlist (untouched)", async () => {
+    const res = await buildApp().request("/api/health", {
+      headers: { host: CANON, "sec-fetch-site": "same-origin", "sec-fetch-dest": "empty" },
+    });
+    expect(res.status).toBe(200);
+  });
+
   it("flag unset → gate fully disabled (default rollout safety)", async () => {
     vi.stubEnv("EDGE_HOST_ENFORCE", "");
     const res = await buildApp().request("/api/health", {
