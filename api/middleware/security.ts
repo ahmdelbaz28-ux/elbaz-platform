@@ -4,7 +4,22 @@ import { env } from "../lib/env.js";
 
 export const securityMiddleware = createMiddleware(async (c, next) => {
   c.header("X-Content-Type-Options", "nosniff");
-  c.header("X-Frame-Options", "DENY");
+  // ✅ ROOT-CURE (confirmation round 2026-11-30, live embed probe): the HF
+  // Space page (huggingface.co/spaces/…) embeds the app in an iframe, and the
+  // unconditional X-Frame-Options: DENY below + frame-ancestors 'none' made
+  // every browser REFUSE to render that frame (measured: document 200 but no
+  // subresource ever fetched + a frame-ancestors csp-report per load —
+  // visitors saw a dead shell). For embed-frame requests (sec-fetch-dest:
+  // iframe) drop XFO entirely and let the conditional frame-ancestors in
+  // applyCspHeaders allow huggingface.co ONLY — every other framer stays
+  // blocked (their iframe documents also carry sec-fetch-dest: iframe but
+  // their origin is not huggingface.co), so clickjacking protection is
+  // unchanged for all non-embed responses.
+  if (c.req.header("sec-fetch-dest") === "iframe") {
+    c.header("X-Frame-Options", undefined);
+  } else {
+    c.header("X-Frame-Options", "DENY");
+  }
   c.header("X-XSS-Protection", "1; mode=block");
   c.header("Referrer-Policy", "strict-origin-when-cross-origin");
   // ⚠️ ROOT-CURE (2026-11-13): Chromium gates getDisplayMedia (screen share)
@@ -45,7 +60,7 @@ export const securityMiddleware = createMiddleware(async (c, next) => {
 
   // CSP + Report-To (+ no-cache on the HTML branch). Returns the minted nonce
   // when the nonce-based HTML CSP applied, null otherwise.
-  const cspNonce = applyCspHeaders((name, value) => c.header(name, value), isApi, !!isAsset, wantsHtml);
+  const cspNonce = applyCspHeaders((name, value) => c.header(name, value), isApi, !!isAsset, wantsHtml, c.req.header("sec-fetch-dest") === "iframe");
   if (cspNonce) c.set("cspNonce", cspNonce);
 
   if (env.NODE_ENV === "production") {
@@ -132,6 +147,7 @@ function applyCspHeaders(
   isApi: boolean,
   isAsset: boolean,
   wantsHtml: boolean,
+  isEmbedFrame: boolean,
 ): string | null {
   if (wantsHtml && !isApi && !isAsset) {
     const nonce = randomBytes(16).toString("base64url");
@@ -168,7 +184,11 @@ function applyCspHeaders(
       // s.ytimg.com widget bundle). Everything else stays locked down.
       "frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com",
       "connect-src 'self' https://api.openrouter.ai https://*.aivencloud.com https://www.clarity.ms https://www.googleapis.com https://accounts.google.com",
-      "frame-ancestors 'none'",
+      // ✅ ROOT-CURE (confirmation round 2026-11-30): embed-frame documents
+      // (sec-fetch-dest: iframe — the HF Space page surface) need
+      // huggingface.co in frame-ancestors or the browser refuses to render
+      // the frame outright; every other parent origin stays blocked.
+      isEmbedFrame ? "frame-ancestors https://huggingface.co" : "frame-ancestors 'none'",
       "base-uri 'self'",
       "form-action 'self' https://accounts.google.com",
       "report-uri /api/csp-report",
@@ -217,7 +237,9 @@ function applyCspHeaders(
       // nonce block above for the full rationale).
       "frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com",
       "connect-src 'self' https://api.openrouter.ai https://*.aivencloud.com https://www.clarity.ms https://www.googleapis.com https://accounts.google.com",
-      "frame-ancestors 'none'",
+      // ✅ Same conditional frame-ancestors as the nonce CSP branch above
+      // (embed documents need huggingface.co; everything else stays 'none').
+      isEmbedFrame ? "frame-ancestors https://huggingface.co" : "frame-ancestors 'none'",
       "base-uri 'self'",
       "form-action 'self' https://accounts.google.com",
       "report-uri /api/csp-report",
