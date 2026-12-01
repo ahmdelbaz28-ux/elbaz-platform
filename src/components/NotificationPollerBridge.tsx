@@ -36,6 +36,15 @@ function announceApprovalRequest(
   );
 }
 
+/** ✅ S3776 (Sonar): verbs as a LOOKUP MAP — a switch + per-case ternaries
+ *  pushed the function's cognitive complexity over the scanner's budget. */
+const MEDIA_ACTION_LABELS: Record<string, { readonly ar: string; readonly en: string }> = {
+  youtube: { ar: "شاهد الحلقة الآن", en: "Watch now" },
+  lesson: { ar: "افتح الكورس", en: "Open course" },
+  file: { ar: "حمّل الملف", en: "Get the file" },
+  software: { ar: "حمّل البرنامج", en: "Download" },
+};
+
 /** ✅ ACTION VERBS: every clickable event gets a verb, not just a URL. */
 function actionLabelFor(
   url: string | null,
@@ -46,18 +55,9 @@ function actionLabelFor(
   if (!url) return undefined;
   if (target.approvalRequest) return isRtl ? "مراجعة الطلب" : "Review request";
   if (target.approvalAccepted) return isRtl ? "ابدأ التعلم" : "Start learning";
-  switch (type) {
-    case "youtube":
-      return isRtl ? "شاهد الحلقة الآن" : "Watch now";
-    case "lesson":
-      return isRtl ? "افتح الكورس" : "Open course";
-    case "file":
-      return isRtl ? "حمّل الملف" : "Get the file";
-    case "software":
-      return isRtl ? "حمّل البرنامج" : "Download";
-    default:
-      return undefined;
-  }
+  const labels = MEDIA_ACTION_LABELS[type];
+  if (!labels) return undefined;
+  return isRtl ? labels.ar : labels.en;
 }
 
 /** Approval decisions are time-critical — 12s dwell; media gets longer too. */

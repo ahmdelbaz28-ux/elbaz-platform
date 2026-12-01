@@ -1,5 +1,5 @@
 import { Bell, BookOpen, Gift, Sparkles, X, Youtube } from "lucide-react";
-import { createContext, type KeyboardEvent, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { visualRandom } from "@/lib/random";
 
@@ -68,6 +68,7 @@ function ToastItem({
   const isRTL = lang === "ar";
   // Capture the optional action — TS narrowing does not survive the callback.
   const action = toast.action;
+  const clickable = Boolean(toast.onOpen);
 
   // Declare dismiss handler before useEffect so it can be referenced safely
   // inside the auto-dismiss timeout (React Compiler / no-use-before-define).
@@ -79,21 +80,14 @@ function ToastItem({
   // ✅ ACTIONABLE CARD (owner directive 2026-12-01): the whole toast opens the
   // notification's destination; after opening, the toast dismisses (its job
   // is done — the bell history keeps the record).
+  // ✅ NO manual Enter/Space handler: a real <button> already fires click on
+  // both keys natively — adding one would double-fire the navigation.
+  const { onOpen } = toast;
   const handleOpen = useCallback(() => {
-    if (!toast.onOpen) return;
-    toast.onOpen();
+    if (!onOpen) return;
+    onOpen();
     handleDismiss();
-  }, [toast.onOpen, handleDismiss]);
-
-  const handleCardKeyDown = useCallback(
-    (e: KeyboardEvent) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        handleOpen();
-      }
-    },
-    [handleOpen],
-  );
+  }, [onOpen, handleDismiss]);
 
   useEffect(() => {
     requestAnimationFrame(() => setVisible(true));
@@ -103,71 +97,106 @@ function ToastItem({
     return () => clearTimeout(timer);
   }, [toast.duration, handleDismiss]);
 
-  return (
-    <div
-      // ✅ S6847/S6845 (Sonar): an actionable card IS an interactive element —
-      // it gets role="button" (mouse + keyboard handlers + tabIndex belong on
-      // it). Pure announcements keep role="alert". aria-live="polite" stays
-      // on BOTH so screen readers announce new toasts either way.
-      role={toast.onOpen ? "button" : "alert"}
-      aria-live="polite"
-      dir={isRTL ? "rtl" : "ltr"}
-      // ✅ MOBILE COMPACT (owner report 2026-11-26): the card used to be a
-      // fixed 320px-wide, unclamped box — a long YouTube message (~200 chars)
-      // rendered ~7 text lines ≈ a 220px card, and the up-to-4-toast stack
-      // completely walled off a phone screen. The card is now fluid-width and
-      // tight on mobile (full width minus 32px margins, p-3, 2-line message)
-      // and unchanged on ≥sm (320px, p-4, 3-line message).
-      className={`notification-toast pointer-events-auto flex w-full items-start gap-2.5 rounded-xl border border-[rgba(6,182,212,0.15)] bg-[rgba(7,11,18,0.85)] p-3 text-start shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-xl transition-all duration-300 sm:w-[320px] sm:gap-3 sm:p-4 ${
-        visible && !exiting
-          ? "translate-y-0 opacity-100"
-          : "translate-y-3 opacity-0"
-      } ${toast.onOpen ? "cursor-pointer select-none outline-none focus-visible:border-[rgba(6,182,212,0.45)] focus-visible:ring-2 focus-visible:ring-[rgba(6,182,212,0.35)]" : ""}`}
-      onClick={toast.onOpen ? handleOpen : undefined}
-      onKeyDown={toast.onOpen ? handleCardKeyDown : undefined}
-      tabIndex={toast.onOpen ? 0 : undefined}
-    >
-      {/* Icon — compact on mobile */}
-      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[rgba(6,182,212,0.1)] sm:h-8 sm:w-8">
-        <ToastIcon type={toast.type} />
-      </div>
+  // ✅ S6819/S6847/S6845 (Sonar): an actionable toast is a REAL <button>
+  // (no ARIA role needed, keyboard support is native); a pure announcement
+  // stays a div with role="alert". Both share the same card visuals below —
+  // the dismiss button is an absolutely-positioned SIBLING in both paths, so
+  // no interactive element is ever nested inside another.
+  const cardVisual =
+    "notification-toast flex w-full items-start gap-2.5 rounded-xl border border-[rgba(6,182,212,0.15)] bg-[rgba(7,11,18,0.85)] p-3 text-start shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-xl sm:w-[320px] sm:gap-3 sm:p-4";
+  const stateClasses =
+    visible && !exiting ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0";
+  const wrapperClasses = `pointer-events-auto relative w-full transition-all duration-300 ${stateClasses}`;
 
-      {/* Content — title and message are line-clamped so a long server message
-          (e.g. YouTube episode titles) can never inflate the card height. */}
-      <div className="min-w-0 flex-1">
-        <p className="line-clamp-1 text-[13px] font-semibold leading-snug text-[#e8f0fe]">
-          {toast.title}
-        </p>
-        <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-[#94a3b8] sm:line-clamp-3">
-          {toast.message}
-        </p>
-        {action && (
-          <button
-            onClick={(e) => {
-              // The action button performs the SAME navigation as the card —
-              // stop the propagation so handleOpen does not fire twice.
-              e.stopPropagation();
-              action.onClick();
-            }}
-            className="mt-1.5 text-[12px] font-semibold text-[#06b6d4] transition-colors hover:text-[#22d3ee] sm:mt-2"
-          >
-            {action.label}
-          </button>
-        )}
-      </div>
+  // Icon — compact on mobile
+  const iconEl = (
+    <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[rgba(6,182,212,0.1)] sm:h-8 sm:w-8">
+      <ToastIcon type={toast.type} />
+    </div>
+  );
 
-      {/* Dismiss */}
+  // ✅ S3358 (Sonar): the action affordance is built with if/else — a ternary
+  // nested inside a ternary (clickable ? action ? … : … : action ? … : …)
+  // would trip the scanner's nested-ternary rule.
+  let actionEl: ReactNode = null;
+  if (clickable) {
+    // ✅ ACTIONABLE CARD (owner directive 2026-12-01): the WHOLE card is
+    // the button — the action label is a non-interactive affordance hint
+    // (a nested button would be invalid HTML inside it).
+    if (action) {
+      actionEl = (
+        <span className="mt-1.5 block text-[12px] font-semibold text-[#06b6d4] sm:mt-2">
+          {action.label}
+        </span>
+      );
+    }
+  } else if (action) {
+    actionEl = (
       <button
-        onClick={(e) => {
-          // Dismiss ONLY dismisses — never open the destination underneath it.
-          e.stopPropagation();
-          handleDismiss();
-        }}
-        aria-label={lang === "ar" ? "إغلاق" : "Dismiss"}
-        className="shrink-0 rounded-md p-1 text-[#475569] transition-colors hover:bg-[rgba(255,255,255,0.05)] hover:text-[#94a3b8]"
+        onClick={() => action.onClick()}
+        className="mt-1.5 text-[12px] font-semibold text-[#06b6d4] transition-colors hover:text-[#22d3ee] sm:mt-2"
       >
-        <X className="h-3.5 w-3.5" />
+        {action.label}
       </button>
+    );
+  }
+
+  // Content — title and message are line-clamped so a long server message
+  // (e.g. YouTube episode titles) can never inflate the card height.
+  const contentEl = (
+    <div className="min-w-0 flex-1">
+      <p className="line-clamp-1 pe-6 text-[13px] font-semibold leading-snug text-[#e8f0fe]">
+        {toast.title}
+      </p>
+      <p className="mt-1 line-clamp-2 pe-6 text-[12px] leading-relaxed text-[#94a3b8] sm:line-clamp-3">
+        {toast.message}
+      </p>
+      {actionEl}
+    </div>
+  );
+
+  const dismissEl = (
+    <button
+      type="button"
+      onClick={handleDismiss}
+      aria-label={lang === "ar" ? "إغلاق" : "Dismiss"}
+      className="absolute end-1.5 top-1.5 rounded-md p-1 text-[#475569] transition-colors hover:bg-[rgba(255,255,255,0.05)] hover:text-[#94a3b8]"
+    >
+      <X className="h-3.5 w-3.5" />
+    </button>
+  );
+
+  if (clickable) {
+    return (
+      <div className={wrapperClasses}>
+        <button
+          type="button"
+          dir={isRTL ? "rtl" : "ltr"}
+          onClick={handleOpen}
+          aria-label={`${toast.title} – ${toast.message}`}
+          className={`${cardVisual} cursor-pointer select-none outline-none focus-visible:border-[rgba(6,182,212,0.45)] focus-visible:ring-2 focus-visible:ring-[rgba(6,182,212,0.35)]`}
+        >
+          {iconEl}
+          {contentEl}
+        </button>
+        {dismissEl}
+      </div>
+    );
+  }
+
+  return (
+    // ✅ MOBILE COMPACT (owner report 2026-11-26): the card used to be a
+    // fixed 320px-wide, unclamped box — a long YouTube message (~200 chars)
+    // rendered ~7 text lines ≈ a 220px card, and the up-to-4-toast stack
+    // completely walled off a phone screen. The card is now fluid-width and
+    // tight on mobile (full width minus 32px margins, p-3, 2-line message)
+    // and unchanged on ≥sm (320px, p-4, 3-line message).
+    <div role="alert" aria-live="polite" dir={isRTL ? "rtl" : "ltr"} className={wrapperClasses}>
+      <div className={cardVisual}>
+        {iconEl}
+        {contentEl}
+      </div>
+      {dismissEl}
     </div>
   );
 }
