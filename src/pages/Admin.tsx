@@ -897,7 +897,14 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
       </motion.aside>
 
       {/* Main Content */}
-      <main className="flex-1 transition-all" style={{ marginLeft: isDesktop ? collapsedSidebarWidth : 0 }}>
+      {/* ✅ ROOT FIX (owner report 2026-12-01, mobile edges cut off): a flex
+          item defaults to min-width:auto, so the wide admin tables forced
+          <main> wider than the phone viewport — EVERY tab stretched past the
+          right screen edge and looked clipped. min-w-0 lets this column
+          shrink to the real viewport; wide children (tables, long URLs) now
+          scroll inside their own overflow-x-auto wrappers instead of
+          breaking the page layout. */}
+      <main className="min-w-0 flex-1 transition-all" style={{ marginLeft: isDesktop ? collapsedSidebarWidth : 0 }}>
         {/* Mobile top bar with hamburger to open the drawer */}
         <div className="sticky top-0 z-30 flex items-center gap-3 border-b border-border bg-[rgba(10,14,23,0.9)] backdrop-blur-xl px-4 py-3 lg:hidden">
           <button
@@ -1288,14 +1295,20 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                     )}
                   </div>
 
+                  {/* ✅ RESPONSIVE TABLE (owner report 2026-12-01): the 6-column
+                      users table is wider than a phone viewport — it now
+                      scrolls INSIDE its card (overflow-x-auto + min-w) and the
+                      low-priority "Joined" column hides below sm, so the page
+                      edges stay clean on every screen size. */}
                   <div className="rounded-xl border border-border bg-primary overflow-hidden">
-                    <table className="w-full text-start text-sm">
+                    <div className="overflow-x-auto">
+                    <table className="w-full min-w-[720px] text-start text-sm sm:min-w-[880px]">
                       <thead>
                         <tr className="border-b border-border bg-[#0d1117]">
                           <th className="p-4 text-text-muted text-start font-medium">{isRTL ? "المستخدم" : "User"}</th>
                           <th className="p-4 text-text-muted text-start font-medium">{t("email")}</th>
                           <th className="p-4 text-text-muted text-start font-medium">{t("role")}</th>
-                          <th className="p-4 text-text-muted text-start font-medium">{isRTL ? "تاريخ التسجيل" : "Joined"}</th>
+                          <th className="hidden p-4 text-text-muted text-start font-medium sm:table-cell">{isRTL ? "تاريخ التسجيل" : "Joined"}</th>
                           {/* ✅ ROOT-CURE (owner report 2026-11-26): the gate state
                               is now visible on EVERY row — a pending user can no
                               longer masquerade as a done account (the exact blind
@@ -1318,7 +1331,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                                 </div>
                               </div>
                             </td>
-                            <td className="p-4 text-text-muted">{u.email || "—"}</td>
+                            <td className="break-words p-4 text-text-muted">{u.email || "—"}</td>
                             <td className="p-4">
                               <Select value={u.role} onValueChange={(val) => updateUserRole.mutate({ userId: u.id, role: val as "user" | "admin" })}>
                                 <SelectTrigger className="w-28 border-border bg-background text-foreground text-xs">
@@ -1330,7 +1343,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                                 </SelectContent>
                               </Select>
                             </td>
-                            <td className="p-4 text-text-faint text-xs">{u.createdAt ? new Date(u.createdAt).toLocaleDateString() : "—"}</td>
+                            <td className="hidden p-4 text-text-faint text-xs sm:table-cell">{u.createdAt ? new Date(u.createdAt).toLocaleDateString() : "—"}</td>
                             <td className="p-4">
                               <UserApprovalGateCell user={u} isRTL={isRTL} approvePending={approveUserMutation.isPending} onApprove={(userId) => approveUserMutation.mutate({ userId })} />
                             </td>
@@ -1341,6 +1354,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                         ))}
                       </tbody>
                     </table>
+                    </div>
                   </div>
                 </div>
               )}
@@ -1485,7 +1499,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
 
                     {/* Playlist link */}
                     {ytSync?.playlistUrl && (
-                      <p className="text-xs text-text-muted" dir="ltr">
+                      <p className="break-all text-xs text-text-muted" dir="ltr">
                         <span className="inline-flex items-center gap-1">
                           <ExternalLink className="h-3 w-3" />
                           <a href={ytSync.playlistUrl} target="_blank" rel="noreferrer" className="text-accent-secondary hover:underline">{ytSync.playlistUrl}</a>
@@ -1592,7 +1606,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                             <p className="text-sm font-semibold text-foreground">{isRTL ? a.titleAr : a.titleEn}</p>
                             <Badge className={a.isPublished ? "bg-[rgba(16,185,129,0.15)] text-emerald-500 text-[10px]" : "bg-[rgba(245,158,11,0.15)] text-amber-500 text-[10px]"}>{a.isPublished ? bilingual("منشور", "Published", isRTL) : bilingual("مسودة", "Draft", isRTL)}</Badge>
                           </div>
-                          <p className="text-xs text-text-muted mt-1" dir="ltr">/articles/{a.slug} · {a.category} · {a.viewCount} {isRTL ? "مشاهدة" : "views"}</p>
+                          <p className="break-all text-xs text-text-muted mt-1" dir="ltr">/articles/{a.slug} · {a.category} · {a.viewCount} {isRTL ? "مشاهدة" : "views"}</p>
                         </div>
                         <div className="flex gap-1">
                           <Button size="sm" variant="ghost" className="h-8 text-xs text-accent-secondary" onClick={() => toggleArticlePublish.mutate({ id: a.id, isPublished: !a.isPublished })}>{a.isPublished ? bilingual("إلغاء النشر", "Unpublish", isRTL) : bilingual("نشر", "Publish", isRTL)}</Button>
@@ -1776,7 +1790,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                       <div key={row.id} className={`flex flex-wrap items-center gap-2 rounded-lg border border-border bg-primary px-3 py-2 text-xs${ri >= 12 ? " cv-auto-row" : ""}`}>
                         <span className="text-text-faint shrink-0">{row.createdAt ? new Date(row.createdAt).toLocaleString() : "—"}</span>
                         <Badge variant="outline" className="border-border text-[10px] text-accent-secondary shrink-0">{row.actorUsername}</Badge>
-                        <span dir="ltr" className="font-mono text-[11px] text-foreground shrink-0">{row.procedure}</span>
+                        <span dir="ltr" className="min-w-0 max-w-full truncate font-mono text-[11px] text-foreground">{row.procedure}</span>
                         <Badge className={row.status === "ok" ? "bg-[rgba(16,185,129,0.15)] text-emerald-500 text-[10px]" : "bg-[rgba(244,63,94,0.15)] text-rose-500 text-[10px]"}>{row.status}</Badge>
                         <Badge variant="outline" className="border-border text-[10px] text-text-faint shrink-0">{row.kind}</Badge>
                         {row.inputSummary && <span dir="ltr" className="font-mono text-[10px] text-text-faint truncate flex-1 min-w-[140px]" title={row.inputSummary}>{row.inputSummary}</span>}
@@ -1804,8 +1818,8 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                     {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
                     {(allTickets || []).map((ticket: any) => (
                       <motion.div key={ticket.id} whileHover={{ y: -2 }} className="rounded-xl border border-border bg-primary p-5">
-                        <div className="flex items-start justify-between">
-                          <div className="flex-1">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
                               <Badge className={`text-xs ${ticketStatusBadgeClass[ticket.status] ?? "bg-[#1a2233] text-text-faint"}`}>{ticket.status}</Badge>
                               <Badge variant="outline" className="border-border text-[10px] text-text-muted">{ticket.category}</Badge>
@@ -1814,7 +1828,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                             <h3 className="mt-2 font-medium text-foreground">{ticket.subject}</h3>
                             <p className="mt-1 text-sm text-text-muted line-clamp-2">{ticket.message}</p>
                           </div>
-                          <div className="flex gap-2 ml-4">
+                          <div className="flex shrink-0 gap-2">
                             {ticket.status === "open" && <Button size="sm" variant="ghost" onClick={() => updateTicket.mutate({ id: ticket.id, status: "in_progress" })} className="text-accent-secondary hover:bg-[rgba(6,182,212,0.05)]"><CheckCircle className="mr-1 h-4 w-4" />{isRTL ? "بدء" : "Start"}</Button>}
                             {ticket.status === "in_progress" && <Button size="sm" variant="ghost" onClick={() => updateTicket.mutate({ id: ticket.id, status: "resolved" })} className="text-emerald-500 hover:bg-[rgba(16,185,129,0.05)]"><CheckCircle className="mr-1 h-4 w-4" />{isRTL ? "حل" : "Resolve"}</Button>}
                           </div>
@@ -1933,8 +1947,12 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                     </div>
                   </div>
 
+                  {/* ✅ RESPONSIVE TABLE (owner report 2026-12-01): 7 columns —
+                      scrolls inside its card on phones instead of stretching
+                      the page past the right edge. */}
                   <div className="rounded-xl border border-border bg-primary overflow-hidden">
-                    <table className="w-full text-start text-sm">
+                    <div className="overflow-x-auto">
+                    <table className="w-full min-w-[840px] text-start text-sm">
                       <thead>
                         <tr className="border-b border-border bg-[#0d1117]">
                           <th className="p-4 text-text-muted text-start font-medium">ID</th>
@@ -1958,7 +1976,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                             <td className="p-4 text-text-muted">
                               {p.paymentMethod}
                               {(p.phoneNumber || meta.reference) && (
-                                <span className="block text-xs text-text-faint" dir="ltr">
+                                <span className="block break-all text-xs text-text-faint" dir="ltr">
                                   {p.phoneNumber}{p.phoneNumber && meta.reference ? " · " : ""}{meta.reference}
                                 </span>
                               )}
@@ -2001,6 +2019,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                         })}
                       </tbody>
                     </table>
+                    </div>
                   </div>
                 </div>
               )}
@@ -2278,8 +2297,12 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                     </div>
                     <Button onClick={() => { setEditingPromo({ code: "", discount: 10, type: "percentage", maxUses: 100, status: "active", validFrom: "", validUntil: "" }); setShowPromoForm(true); }} className="bg-[#06b6d4] text-background hover:bg-[#22d3ee]"><Plus className="mr-2 h-4 w-4" />{isRTL ? "إنشاء كود" : "Create Code"}</Button>
                   </div>
+                  {/* ✅ RESPONSIVE TABLE (owner report 2026-12-01): scrolls
+                      inside its card on phones instead of stretching the
+                      page. */}
                   <div className="rounded-xl border border-border bg-primary overflow-hidden">
-                    <table className="w-full text-start text-sm">
+                    <div className="overflow-x-auto">
+                    <table className="w-full min-w-[600px] text-start text-sm">
                       <thead>
                         <tr className="border-b border-border bg-[#0d1117]">
                           <th className="p-4 text-text-muted text-start font-medium">{isRTL ? "الكود" : "Code"}</th>
@@ -2307,6 +2330,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                         ))}
                       </tbody>
                     </table>
+                    </div>
                   </div>
                 </div>
               )}
@@ -2466,8 +2490,8 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                               {fb.model && <span className="text-text-muted">{fb.model}</span>}
                               <span className="ms-auto text-text-muted">{new Date(fb.createdAt).toLocaleString(isRTL ? "ar-EG" : "en-GB")}</span>
                             </div>
-                            <p className="mt-2 text-sm text-foreground"><span className="text-text-muted">{isRTL ? "السؤال: " : "Q: "}</span>{fb.question}</p>
-                            <p className="mt-1 line-clamp-3 text-xs text-text-muted"><span>{isRTL ? "الرد: " : "A: "}</span>{fb.answer}</p>
+                            <p className="mt-2 break-words text-sm text-foreground"><span className="text-text-muted">{isRTL ? "السؤال: " : "Q: "}</span>{fb.question}</p>
+                            <p className="mt-1 line-clamp-3 break-words text-xs text-text-muted"><span>{isRTL ? "الرد: " : "A: "}</span>{fb.answer}</p>
                             {fb.comment && (
                               <p className="mt-2 rounded-lg bg-amber-400/10 border border-amber-400/20 px-3 py-1.5 text-xs text-amber-300">💬 {fb.comment}</p>
                             )}
