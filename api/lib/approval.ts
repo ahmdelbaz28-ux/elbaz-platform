@@ -67,6 +67,17 @@ export type ApprovalGateVerdict =
   | { allowed: false; gate: "pending" | "rejected" };
 
 /**
+ * OWNER SWITCH (2026-12-01) — the live mode of the approval gate:
+ *   • "approval_required" (DEFAULT — the 2026-11-24 owner contract):
+ *       every self-service registration waits for an explicit approval.
+ *   • "open": the owner switched the gate OFF from the dashboard —
+ *       registrations approve themselves and pending accounts pass through.
+ *       A REJECTED account stays blocked in BOTH modes: rejection is the
+ *       owner's permanent decision and the switch never overrides it.
+ */
+export type ApprovalGateMode = "approval_required" | "open";
+
+/**
  * The ONE gate every session-issuance path must pass. Admins bypass it: the
  * authority that approves accounts can never be locked out of its own
  * dashboard (also covers the seeded admin whose row predates the column).
@@ -80,18 +91,25 @@ export type ApprovalGateVerdict =
  * those rows to 'pending' (one time), so the owner sees them in the approval
  * queue; from that point on, approval is granted exactly once and the account
  * is never asked again (decideApproval 'approve' — no re-confirmation loop).
+ *
+ * ✅ OWNER SWITCH (2026-12-01): `mode` defaults to "approval_required" so
+ * every existing call site stays fail-closed; the session-issuance paths and
+ * the every-request boundary pass the LIVE mode from approvalGateConfig.
+ * Under "open" only the pending/unknown class is released — rejected accounts
+ * stay blocked and admins keep bypassing.
  */
-export function approvalGateVerdict(user: GateUser): ApprovalGateVerdict {
+export function approvalGateVerdict(user: GateUser, mode: ApprovalGateMode = "approval_required"): ApprovalGateVerdict {
   if (user.role === "admin") return { allowed: true };
   if (user.approvalStatus === "rejected") return { allowed: false, gate: "rejected" };
   if (user.approvalStatus === "approved") return { allowed: true };
+  if (mode === "open") return { allowed: true };
   // pending, NULL, missing, or any unknown value → pending gate (fail-closed).
   return { allowed: false, gate: "pending" };
 }
 
 /** Convenience wrapper — true when the user may receive a session NOW. */
-export function sessionAllowed(user: GateUser): boolean {
-  return approvalGateVerdict(user).allowed;
+export function sessionAllowed(user: GateUser, mode: ApprovalGateMode = "approval_required"): boolean {
+  return approvalGateVerdict(user, mode).allowed;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -254,7 +254,7 @@ export function AiProvidersPanel() {
                   <span className="text-xs text-text-muted font-mono">{p.apiKeyMasked || "—"}</span>
                 </div>
                 <div className="text-xs text-text-muted mt-1 truncate font-mono">{p.baseUrl}</div>
-                {p.lastError && <div className="text-xs text-rose-400 mt-1 truncate max-w-xl" title={p.lastError}>{p.lastError}</div>}
+                {p.lastError && <div className="max-w-full truncate text-xs text-rose-400 mt-1 sm:max-w-xl" title={p.lastError}>{p.lastError}</div>}
               </div>
               <div className="flex items-center gap-1.5">
                 <Switch checked={p.enabled} onCheckedChange={(v) => toggleProvider.mutate({ id: p.id, enabled: v })} aria-label="toggle provider" />
@@ -271,7 +271,9 @@ export function AiProvidersPanel() {
 
             {p.models.length > 0 && (
               <div className="overflow-x-auto">
-                <table className="w-full text-start text-sm">
+                {/* ✅ RESPONSIVE (owner report 2026-12-01): 6 columns — scrolls
+                    inside its card on phones instead of stretching the page. */}
+                <table className="w-full min-w-[640px] text-start text-sm">
                   <thead>
                     <tr className="border-b border-border/60 bg-[#0d1117]">
                       <th className="p-2.5 text-text-muted text-start font-medium text-xs">{isRTL ? "النموذج" : "Model"}</th>
@@ -294,8 +296,13 @@ export function AiProvidersPanel() {
                           </div>
                         </td>
                         <td className="p-2.5">
+                          {/* ✅ ICON FIX (owner report 2026-12-01, "سهم خارج الإطار":
+                              the tier trigger was w-[72px] — "1 Strong" / "2 متوسط"
+                              plus the Radix chevron could not fit inside the box and
+                              the arrow visually spilled past the border. 104px fits
+                              every bilingual label with the chevron inside. */}
                           <Select value={String(m.tier)} onValueChange={(v) => updateModel.mutate({ id: m.id, tier: Number(v) })}>
-                            <SelectTrigger className="h-7 w-[72px] text-xs border-border bg-background text-foreground"><SelectValue /></SelectTrigger>
+                            <SelectTrigger className="h-7 w-[104px] text-xs border-border bg-background text-foreground"><SelectValue /></SelectTrigger>
                             <SelectContent className="border-border bg-primary">
                               <SelectItem value="1" className="text-foreground text-xs">{isRTL ? "1 قوي" : "1 Strong"}</SelectItem>
                               <SelectItem value="2" className="text-foreground text-xs">{isRTL ? "2 متوسط" : "2 Mid"}</SelectItem>
@@ -335,7 +342,7 @@ export function AiProvidersPanel() {
                 <span className="text-text-faint font-mono">{new Date(e.ts).toLocaleTimeString()}</span>
                 {routerEventIcon(e.kind)}
                 <span className="font-mono text-text-muted">{e.provider}/{e.model}</span>
-                <span className="text-text-faint truncate max-w-[380px]">{e.detail}</span>
+                <span className="max-w-full truncate text-text-faint sm:max-w-[380px]">{e.detail}</span>
               </div>
             ))}
           </div>

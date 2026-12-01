@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
 import { trpc } from "@/providers/trpc";
@@ -151,6 +151,11 @@ const SIDEBAR_ITEMS = [
   { id: "audit", icon: ShieldCheck, labelEn: "Audit Log", labelAr: "سجل العمليات" },
 ];
 
+/** ✅ URL-SYNCED TABS (owner report 2026-12-01): the valid /admin/:tabId
+ *  slugs — the single source of truth for tab routing (unknown slugs render
+ *  the dashboard instead of a broken tab). */
+const ADMIN_TAB_IDS: readonly string[] = SIDEBAR_ITEMS.map((i) => i.id);
+
 // Sidebar sections — grouped nav so the entries don't read as one flat wall.
 const SIDEBAR_GROUPS: { labelAr: string; labelEn: string; ids: string[] }[] = [
   { labelAr: "عام", labelEn: "Overview", ids: ["dashboard"] },
@@ -167,7 +172,34 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   const { isAuthenticated, isAdmin, isLoading } = useAuth();
   const { t, lang } = useTranslation();
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState("dashboard");
+  const location = useLocation();
+  // ✅ ROOT FIX (owner report 2026-12-01, "مش بعرف أرجع للقايمة السابقة"):
+  // the tabs were pure React state — the URL NEVER changed, so the browser
+  // history had no entry per tab and the phone's back button exited the site
+  // entirely. activeTab is now DERIVED from /admin/<tabId>: every tab switch
+  // pushes a history entry (sidebar click / quick action / deep link), the
+  // phone back button walks back through tabs and out to the previous page,
+  // and any tab is deep-linkable (/admin/users, /admin/payments…).
+  // The in-content back arrow complements it with a one-tap "previous screen".
+  const urlTab = location.pathname.match(/^\/admin\/([a-z-]+)/i)?.[1] ?? null;
+  const activeTab = ADMIN_TAB_IDS.includes(urlTab ?? "") ? (urlTab as string) : "dashboard";
+
+  // Single navigation helper — every tab switch goes through the URL.
+  const goToTab = useCallback((id: string) => {
+    if (!ADMIN_TAB_IDS.includes(id) || id === activeTab) return;
+    navigate(`/admin/${id}`);
+  }, [navigate, activeTab]);
+
+  // Back arrow: use the browser's history when this SPA actually has one
+  // (react-router stamps `idx` into history.state); when /admin was the
+  // landing entry (idx 0 — nothing to go back to) land on the dashboard tab
+  // instead of exiting the site.
+  const goBack = useCallback(() => {
+    const idx = (window.history.state && typeof window.history.state.idx === "number") ? window.history.state.idx : 0;
+    if (idx > 0) navigate(-1);
+    else navigate("/admin/dashboard", { replace: true });
+  }, [navigate]);
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   // Mobile: sidebar becomes an off-canvas drawer (slides from the side) instead of
   // a permanently visible column that squeezes the content on small screens.
@@ -217,6 +249,27 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   });
   const pendingApprovals = approvalsData?.items ?? [];
   const pendingApprovalsCount = approvalsData?.total ?? 0;
+
+  // ✅ OWNER SWITCH (owner request 2026-12-01): a dashboard toggle for the
+  // WHOLE approval gate. ON (default): every registration waits for the
+  // owner's approval — the 2026-11-24 contract. OFF: registrations enter
+  // directly (existing pending accounts too); explicitly REJECTED accounts
+  // stay blocked in both modes. Server-side state in the approvalGate
+  // settings section; the mutation evicts the auth caches so the flip is
+  // effective on the very next request.
+  const { data: gateData, isLoading: gateLoading } = trpc.admin.approvalGate.useQuery(undefined, { enabled: !!isAdmin });
+  const gateEnabled = gateData?.enabled ?? true; // optimistic default = the server's fail-closed default
+  const setGateMutation = trpc.admin.setApprovalGate.useMutation({
+    onSuccess: (res) => {
+      utils.admin.approvalGate.invalidate();
+      utils.admin.pendingApprovals.invalidate();
+      utils.admin.users.invalidate();
+      toast.success(res.enabled
+        ? (isRTL ? "بوابة الموافقة مفعّلة — أي تسجيل جديد ينتظر موافقتك قبل الدخول" : "Approval gate ON — every new registration now waits for your approval")
+        : (isRTL ? "بوابة الموافقة معطّلة — التسجيلات الجديدة تدخل مباشرة (المرفوضون يظلون ممنوعين)" : "Approval gate OFF — new registrations enter directly (rejected accounts stay blocked)"));
+    },
+    onError: (err) => toast.error(err.message),
+  });
   // ✅ EMAIL DELIVERY VISIBILITY (owner report 2026-11-26): the last email
   // send outcomes from the server's bounded ledger — the approval card can
   // now TELL the owner whether the alert email really went out and, when it
@@ -857,7 +910,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                     key={item.id}
                     whileHover={{ x: 4 }}
                     whileTap={{ scale: 0.98 }}
-                    onClick={() => { setActiveTab(item.id); if (!isDesktop) setMobileSidebarOpen(false); }}
+                    onClick={() => { goToTab(item.id); if (!isDesktop) setMobileSidebarOpen(false); }}
                     title={isDesktop && sidebarCollapsed ? bilingual(item.labelAr, item.labelEn, isRTL) : undefined}
                     className={`admin-sidebar-item w-full ${isActive ? "active" : ""}`}
                   >
@@ -905,8 +958,20 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
           scroll inside their own overflow-x-auto wrappers instead of
           breaking the page layout. */}
       <main className="min-w-0 flex-1 transition-all" style={{ marginLeft: isDesktop ? collapsedSidebarWidth : 0 }}>
-        {/* Mobile top bar with hamburger to open the drawer */}
-        <div className="sticky top-0 z-30 flex items-center gap-3 border-b border-border bg-[rgba(10,14,23,0.9)] backdrop-blur-xl px-4 py-3 lg:hidden">
+        {/* Mobile top bar with back arrow + hamburger to open the drawer */}
+        <div className="sticky top-0 z-30 flex items-center gap-1 border-b border-border bg-[rgba(10,14,23,0.9)] backdrop-blur-xl px-3 py-3 lg:hidden">
+          {/* ✅ BACK ARROW (owner report 2026-12-01): one-tap return to the
+              previous screen — walks back through visited tabs first, then
+              out to the page that led here. Falls back to the dashboard tab
+              when /admin was the landing entry (nothing to go back to). */}
+          <button
+            data-testid="admin-back"
+            onClick={goBack}
+            aria-label={isRTL ? "رجوع للصفحة السابقة" : "Go back"}
+            className="shrink-0 rounded-lg p-2 text-text-secondary transition-colors hover:bg-white/5 hover:text-foreground"
+          >
+            {isRTL ? <ChevronRight className="h-5 w-5" /> : <ChevronLeft className="h-5 w-5" />}
+          </button>
           <button
             data-testid="admin-mobile-menu"
             onClick={() => setMobileSidebarOpen(true)}
@@ -1047,7 +1112,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                           key={action.tab}
                           whileHover={{ y: -3 }}
                           whileTap={{ scale: 0.98 }}
-                          onClick={() => setActiveTab(action.tab)}
+                          onClick={() => goToTab(action.tab)}
                           className="admin-quick-action group p-5 text-start"
                           style={{ "--stat-accent-rgb": hexToRgb(action.color) } as CSSProperties}
                         >
@@ -1068,7 +1133,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                     <div className="admin-panel-card p-5 sm:p-6">
                       <div className="mb-2 flex items-center justify-between">
                         <h3 className="text-base font-semibold text-foreground">{isRTL ? "أحدث المستخدمين" : "Newest users"}</h3>
-                        <button onClick={() => setActiveTab("users")} className="text-xs font-medium text-[#22d3ee] hover:underline">
+                        <button onClick={() => goToTab("users")} className="text-xs font-medium text-[#22d3ee] hover:underline">
                           {isRTL ? "عرض الكل" : "View all"}
                         </button>
                       </div>
@@ -1098,7 +1163,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                     <div className="admin-panel-card p-5 sm:p-6">
                       <div className="mb-2 flex items-center justify-between">
                         <h3 className="text-base font-semibold text-foreground">{isRTL ? "آخر المدفوعات" : "Latest payments"}</h3>
-                        <button onClick={() => setActiveTab("payments")} className="text-xs font-medium text-[#22d3ee] hover:underline">
+                        <button onClick={() => goToTab("payments")} className="text-xs font-medium text-[#22d3ee] hover:underline">
                           {isRTL ? "عرض الكل" : "View all"}
                         </button>
                       </div>
@@ -1149,25 +1214,64 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                           </span>
                         )}
                       </div>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="border-amber-500/40 text-amber-200 hover:bg-amber-500/10"
-                        data-testid="enable-approval-notifications"
-                        onClick={async () => {
-                          const perm = await requestDeviceNotificationPermission();
-                          if (perm === "granted") {
-                            playApprovalChime();
-                            toast.success(isRTL ? "تم تفعيل تنبيهات الجهاز والصوت — سيصلك إشعار فور تسجيل أي مستخدم" : "Device notifications + sound enabled — you'll be alerted on every registration");
-                          } else {
-                            toast.info(isRTL ? "لم يُسمح بإشعارات الجهاز — سيصلك التنبيه داخل المنصة مع الصوت فقط" : "Device notifications not granted — in-app alerts with sound will still fire");
-                          }
-                        }}
-                      >
-                        <BellRing className="h-4 w-4" />
-                        {isRTL ? "تفعيل صوت وتنبيهات الجهاز" : "Enable sound + device alerts"}
-                      </Button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {/* ✅ OWNER SWITCH (owner request 2026-12-01): turn the
+                            whole approval gate ON/OFF from the dashboard.
+                            ON (default): registrations need your approval.
+                            OFF: registrations enter directly; rejected accounts
+                            stay blocked. Server-enforced + instant (auth caches
+                            evicted on flip). */}
+                        <div
+                          className="flex items-center gap-2.5 rounded-lg border border-border bg-background/60 px-3 py-1.5"
+                          data-testid="approval-gate-switch"
+                        >
+                          <Switch
+                            checked={gateEnabled}
+                            onCheckedChange={(v) => setGateMutation.mutate({ enabled: v })}
+                            disabled={gateLoading || setGateMutation.isPending}
+                            aria-label={isRTL ? "تفعيل/تعطيل بوابة الموافقة" : "Toggle the approval gate"}
+                          />
+                          <div className="leading-tight">
+                            <p className="text-xs font-semibold text-foreground" data-testid="approval-gate-state">
+                              {gateEnabled ? (isRTL ? "بوابة الموافقة: مفعّلة" : "Approval gate: ON") : (isRTL ? "بوابة الموافقة: معطّلة" : "Approval gate: OFF")}
+                            </p>
+                            <p className="text-[10px] text-text-muted">
+                              {gateEnabled
+                                ? (isRTL ? "كل تسجيل جديد ينتظر موافقتك" : "new registrations wait for you")
+                                : (isRTL ? "التسجيلات تدخل مباشرة" : "registrations enter directly")}
+                            </p>
+                          </div>
+                        </div>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="border-amber-500/40 text-amber-200 hover:bg-amber-500/10"
+                          data-testid="enable-approval-notifications"
+                          onClick={async () => {
+                            const perm = await requestDeviceNotificationPermission();
+                            if (perm === "granted") {
+                              playApprovalChime();
+                              toast.success(isRTL ? "تم تفعيل تنبيهات الجهاز والصوت — سيصلك إشعار فور تسجيل أي مستخدم" : "Device notifications + sound enabled — you'll be alerted on every registration");
+                            } else {
+                              toast.info(isRTL ? "لم يُسمح بإشعارات الجهاز — سيصلك التنبيه داخل المنصة مع الصوت فقط" : "Device notifications not granted — in-app alerts with sound will still fire");
+                            }
+                          }}
+                        >
+                          <BellRing className="h-4 w-4" />
+                          {isRTL ? "تفعيل صوت وتنبيهات الجهاز" : "Enable sound + device alerts"}
+                        </Button>
+                      </div>
                     </div>
+                    {/* ✅ OWNER SWITCH: when the gate is OFF the queue header
+                        must say so — otherwise an empty pending list reads like
+                        a broken pipeline instead of a deliberate open door. */}
+                    {!gateEnabled && (
+                      <div className="border-b border-cyan-500/20 bg-[rgba(6,182,212,0.06)] px-4 py-2 text-xs leading-relaxed text-cyan-300" data-testid="approval-gate-off-banner">
+                        {isRTL
+                          ? "البوابة معطّلة حالياً: أي حساب يسجّل الآن يدخل المنصة مباشرة بدون انتظار موافقتك — والحسابات المعلّقة القديمة تقدر تدخل هي كمان. الحسابات المرفوضة تبقى ممنوعة، وإعادة تفعيل البوابة توقف الدخول المباشر فوراً."
+                          : "The gate is OFF: anyone who signs up now enters the platform immediately — including previously pending accounts. Rejected accounts stay blocked, and switching the gate back ON stops direct entry instantly."}
+                      </div>
+                    )}
                     {/* ✅ EMAIL DELIVERY VISIBILITY: the alert-email verdict is
                         shown ON the approval card — a failed send is never
                         silent again (reason straight from the provider). */}

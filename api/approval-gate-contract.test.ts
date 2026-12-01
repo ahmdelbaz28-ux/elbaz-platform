@@ -48,7 +48,9 @@ describe("admin approval gate — source contract pins", () => {
 
   it("register issues NO token and NO cookies for the pending account", () => {
     const registerBody = localAuth.slice(localAuth.indexOf("register: publicQuery"), localAuth.indexOf("login: publicQuery"));
-    expect(registerBody).toContain("pendingApproval: true");
+    // ✅ OWNER SWITCH: the flag is now the LIVE gate state — true (pending
+    // queue) with the gate ON, false (direct entry) with the gate OFF.
+    expect(registerBody).toContain("pendingApproval: gateCfg.enabled");
     // the OLD flow minted a token inside register — must be gone
     expect(registerBody).not.toContain("createToken(");
     expect(registerBody).not.toContain("serializeAuthCookie(");
@@ -86,7 +88,11 @@ describe("admin approval gate — source contract pins", () => {
   });
 
   it("login gate uses the stable sentinels and never burns the failure throttle", () => {
-    const gateBlock = localAuth.slice(localAuth.indexOf("const gate = approvalGateVerdict(user);"), localAuth.indexOf("const gate = approvalGateVerdict(user);") + 700);
+    // ✅ OWNER SWITCH (2026-12-01): the verdict now runs in the LIVE gate
+    // mode — gate OFF releases pending accounts. The sentinel message and the
+    // "no throttle burn" guarantees are unchanged.
+    const gateAnchor = "const gate = approvalGateVerdict(user, gateMode);";
+    const gateBlock = localAuth.slice(localAuth.indexOf(gateAnchor), localAuth.indexOf(gateAnchor) + 700);
     expect(gateBlock).toContain('message: gate.gate === "pending" ? "APPROVAL_PENDING" : "APPROVAL_REJECTED"');
     expect(gateBlock).not.toContain("recordAccountLoginFailure");
   });
@@ -94,8 +100,9 @@ describe("admin approval gate — source contract pins", () => {
   // ── 3. Google flows are gated too ──
   it("issueSessionForUser fails closed on the gate BEFORE TOTP/token work", () => {
     const fnIdx = googleAuth.indexOf("async function issueSessionForUser");
-    const fnBody = googleAuth.slice(fnIdx, fnIdx + 1200);
-    const gateIdx = fnBody.indexOf("approvalGateVerdict(user as GateUser)");
+    const fnBody = googleAuth.slice(fnIdx, fnIdx + 1400);
+    // ✅ OWNER SWITCH: the verdict carries the LIVE gate mode argument.
+    const gateIdx = fnBody.indexOf("approvalGateVerdict(user as GateUser, gateMode)");
     const totpIdx = fnBody.indexOf("totpEnrolledFor(user.id)");
     const tokenIdx = fnBody.indexOf("createToken({");
     expect(gateIdx).toBeGreaterThan(-1);
@@ -109,12 +116,16 @@ describe("admin approval gate — source contract pins", () => {
     // ~711 and by-googleId sign-in at ~821) route through it, so every
     // session path still categorizes identically.
     expect(googleAuth).toContain('error: err.gate === "pending" ? "approval_pending" : "approval_rejected"');
+    // ✅ OWNER SWITCH (2026-12-01): a THIRD path now routes through it — the
+    // GIS sign-up created while the gate is OFF gets its session issued
+    // directly (approved at creation). Same categorization contract.
     const sessionCallCount = (googleAuth.match(/return issueSessionResponse\(/g) ?? []).length;
-    expect(sessionCallCount).toBe(2);
+    expect(sessionCallCount).toBe(3);
   });
 
   it("OAuth callback gates BEFORE createToken and redirects the marker to /login", () => {
-    const gateIdx = googleAuth.indexOf("const gate = approvalGateVerdict({ id: userId, username, role: userRole, approvalStatus: approvalStatusForGate });");
+    // ✅ OWNER SWITCH: the verdict now passes the LIVE gate mode.
+    const gateIdx = googleAuth.indexOf("const gate = approvalGateVerdict({ id: userId, username, role: userRole, approvalStatus: approvalStatusForGate }, oauthGateMode);");
     const tokenIdx = googleAuth.indexOf("const token = await createToken({ userId, username, role: userRole, tokenVersion: tokenVersionForSession })");
     expect(gateIdx).toBeGreaterThan(-1);
     expect(gateIdx).toBeLessThan(tokenIdx);
@@ -125,7 +136,9 @@ describe("admin approval gate — source contract pins", () => {
   });
 
   it("Google sign-ups insert pending and alert the owner in BOTH flows", () => {
-    const pendingInserts = (googleAuth.match(/approvalStatus: "pending"/g) ?? []).length;
+    // ✅ OWNER SWITCH: the inserts now spread `initialApprovalFields` — the
+    // pending literal drives the gate-ON branch (default) in BOTH flows.
+    const pendingInserts = (googleAuth.match(/\{ approvalStatus: "pending" as const \}/g) ?? []).length;
     expect(pendingInserts).toBe(2);
     const notifyCalls = (googleAuth.match(/notifyAdminsOfRegistration\(\{/g) ?? []).length;
     expect(notifyCalls).toBe(2);

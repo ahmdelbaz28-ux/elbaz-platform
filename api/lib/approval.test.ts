@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import {
   approvalGateVerdict,
+  sessionAllowed,
   signApprovalActionToken,
   verifyApprovalActionToken,
   isApprovalStatus,
@@ -79,6 +80,36 @@ describe("approval gate verdict", () => {
     expect(isApprovalStatus("pending")).toBe(true);
     expect(isApprovalStatus("PENDING")).toBe(false);
     expect(isApprovalStatus("")).toBe(false);
+  });
+
+  // ── ✅ OWNER SWITCH (2026-12-01): the dashboard toggle for the whole gate ──
+  describe("owner switch — gate mode", () => {
+    it("default mode stays fail-closed (existing call sites keep the old contract)", () => {
+      expect(approvalGateVerdict(u({ approvalStatus: "pending" }))).toEqual({ allowed: false, gate: "pending" });
+      expect(approvalGateVerdict(u({ approvalStatus: null }))).toEqual({ allowed: false, gate: "pending" });
+    });
+
+    it("mode 'open' releases pending accounts (direct entry while the gate is OFF)", () => {
+      expect(approvalGateVerdict(u({ approvalStatus: "pending" }), "open")).toEqual({ allowed: true });
+      // NULL / legacy / unknown rows are 'not yet decided' — released too.
+      expect(approvalGateVerdict(u({ approvalStatus: null }), "open")).toEqual({ allowed: true });
+      expect(approvalGateVerdict({ id: 7, username: "someone", role: "user" }, "open")).toEqual({ allowed: true });
+    });
+
+    it("mode 'open' NEVER releases a rejected account (rejection is permanent)", () => {
+      expect(approvalGateVerdict(u({ approvalStatus: "rejected" }), "open")).toEqual({ allowed: false, gate: "rejected" });
+    });
+
+    it("mode 'open' keeps admins and approved accounts flowing", () => {
+      expect(approvalGateVerdict(u({ role: "admin", approvalStatus: "pending" }), "open")).toEqual({ allowed: true });
+      expect(approvalGateVerdict(u({ approvalStatus: "approved" }), "open")).toEqual({ allowed: true });
+    });
+
+    it("sessionAllowed mirrors the verdict in both modes", () => {
+      expect(sessionAllowed(u({ approvalStatus: "pending" }), "open")).toBe(true);
+      expect(sessionAllowed(u({ approvalStatus: "pending" }), "approval_required")).toBe(false);
+      expect(sessionAllowed(u({ approvalStatus: "rejected" }), "open")).toBe(false);
+    });
   });
 });
 

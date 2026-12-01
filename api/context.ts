@@ -6,6 +6,7 @@ import { parse } from "cookie";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { AUTH_COOKIE_NAME, serializeAuthCookie, serializeAuthFlagCookie } from './lib/cookies';
+import { getApprovalGateConfig } from "./lib/approval-gate-config";
 import { createToken, getTokenRemainingSeconds, type TokenPayload, verifyExpiredToken, verifyToken } from "./lib/jwt";
 import { logger } from "./lib/logger";
 import { getDb } from "./queries/connection";
@@ -244,6 +245,18 @@ export function evictUserAuthCache(userId: number): void {
 }
 
 /**
+ * ✅ OWNER SWITCH (2026-12-01): the approval-gate toggle must be visible to
+ * cached sessions the INSTANT the owner flips it (not after the 30s user-cache
+ * TTL) — a pending account the owner just released must be able to sign in
+ * immediately. The gate decision lives inside loadUserFromDb (cache-miss
+ * only), so the setApprovalGate admin mutation calls this to drop EVERY cached
+ * session and force a fresh DB evaluation with the new gate mode.
+ */
+export function evictAllUserAuthCache(): void {
+  userCache.clear();
+}
+
+/**
  * ✅ ROOT-CURE (2026-11-13, "logged out every time despite Remember this
  * device"): a transient database failure inside the auth pipeline used to be
  * swallowed by createContext's blanket catch, leaving ctx.user undefined for
@@ -324,8 +337,19 @@ async function loadUserFromDb(
   // Revocation latency is bounded by the SAME mechanisms as tokenVersion:
   // every status flip (reject, the v18 backfill) bumps tokenVersion, which
   // changes the cache key and kills the session on the very next request.
+  //
+  // ✅ OWNER SWITCH (2026-12-01): the gate consults the LIVE mode from the
+  // admin dashboard (approvalGate siteSettings section). When the owner
+  // switches the gate OFF, pending accounts pass through immediately —
+  // EXCEPT rejected ones (a rejection is a permanent owner decision, never
+  // overridden by the switch). The config read is cache-backed and FAILS
+  // CLOSED: on any read error the gate stays ON (approval required).
+  // setApprovalGate evicts the whole user cache, so this re-evaluates on the
+  // very next request after a toggle.
   if (user.role !== "admin" && user.approvalStatus !== "approved") {
-    return null;
+    const gateCfg = await getApprovalGateConfig();
+    const gateOpen = gateCfg.enabled === false && user.approvalStatus !== "rejected";
+    if (!gateOpen) return null;
   }
 
   // ✅ SECURITY FIX (audit run-2): explicit curated projection — replaces the

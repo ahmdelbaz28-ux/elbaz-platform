@@ -11,13 +11,15 @@ import { TRPCError } from "@trpc/server";
 import { and, asc, count, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { SafeUser } from "./context";
-import { evictUserAuthCache } from "./context";
+import { evictAllUserAuthCache, evictUserAuthCache } from "./context";
 import { adminAlertEmail, decideApproval, notifyAdminsOfRegistration } from "./lib/approval";
+import { getApprovalGateConfig } from "./lib/approval-gate-config";
 import { maybeSendWelcomeEmail } from "./lib/email-drip";
 import { env } from "./lib/env";
 import { logger, maskEmail } from "./lib/logger";
 import { adminMutation, adminQuery } from "./middleware";
 import { getDb } from "./queries/connection";
+import { invalidateSettingsCache } from "./lib/cache";
 
 export const adminUsersProcedures = {
   // Users list — used by Admin.tsx frontend (trpc.admin.users.useQuery)
@@ -348,5 +350,39 @@ export const adminUsersProcedures = {
         });
       });
       return { success: true, status: "pending" as const };
+    }),
+
+  // ── ✅ OWNER SWITCH (2026-12-01): the approval-gate toggle ────────────────
+  // The owner's dashboard switch for the WHOLE gate. ON (default, the
+  // 2026-11-24 contract): registrations land pending and need an explicit
+  // approval. OFF: registrations approve themselves and already-pending
+  // accounts pass through (rejected accounts stay blocked — a rejection is
+  // the owner's permanent decision). State lives in the `approvalGate`
+  // siteSettings section (cache-backed reader: lib/approval-gate-config.ts,
+  // fails closed to ON); flipping it ALSO evicts the whole user auth cache so
+  // cached sessions re-evaluate on the very next request.
+  approvalGate: adminQuery
+    .query(async () => {
+      const cfg = await getApprovalGateConfig();
+      return { enabled: cfg.enabled };
+    }),
+
+  setApprovalGate: adminMutation
+    .input(z.object({ enabled: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      const db = getDb();
+      // Same single-statement UPSERT the settings router uses (the table has
+      // a UNIQUE (section, key) contract).
+      await db.execute(
+        sql`INSERT INTO siteSettings (\`section\`, \`key\`, \`value\`, \`type\`, \`sortOrder\`)
+         VALUES ('approvalGate', 'enabled', ${input.enabled ? "true" : "false"}, 'text', 0)
+         ON DUPLICATE KEY UPDATE \`value\` = VALUES(\`value\`)`,
+      );
+      // Drop BOTH caches: the settings cache (config re-read) and the user
+      // auth cache (every session re-evaluates the gate on its next request).
+      await invalidateSettingsCache();
+      evictAllUserAuthCache();
+      logger.info("[Admin] approval gate switched", { enabled: input.enabled, by: ctx.user.id });
+      return { success: true, enabled: input.enabled };
     }),
 };
