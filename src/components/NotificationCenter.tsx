@@ -1064,7 +1064,12 @@ export function useRealtimeNotifications(
               type: event.type,
               title: event.title ?? "",
               message: event.message ?? "",
-              url: event.url,
+              // ✅ FIX (acceptance notice, 2026-12-01): the server stores the
+              // action URL inside `data.url` (pushNotificationEvent contract)
+              // — flatten it so the toast/bell entry is clickable. The
+              // acceptance notification navigates the approved user to /login,
+              // and the admin registration alert keeps its /admin deep link.
+              url: event.url ?? ((event.data as { url?: string } | null | undefined)?.url),
               channelUrl: event.channelUrl,
               data: event.data,
             });
