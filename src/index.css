@@ -677,6 +677,24 @@ html {
     min-height: 44px;
     min-width: 44px;
   }
+  /* ✅ ROOT FIX (owner report 2026-12-01, "select-all checkbox ضخم ومش احترافي
+     ومش قادر أختار كذا يوزر"): form CONTROLS are exempt from the 44px inflate.
+     A 16px checkbox stretched to 44px looks broken, distorts the approval rows
+     and made multi-select unreliable on phones. The touch target is restored
+     with a transparent ::before hit-pad around the TRUE visual size — same
+     44px thumb-reach, zero visual distortion (the Apple-HIG pattern). */
+  button[role="checkbox"],
+  button[role="switch"] {
+    position: relative;
+    min-height: 0;
+    min-width: 0;
+  }
+  button[role="checkbox"]::before,
+  button[role="switch"]::before {
+    content: "";
+    position: absolute;
+    inset: -14px; /* 16px control + 14px pad on each side = 44px hit area */
+  }
 }
 
 /* ── Mobile-native platform baseline (mobile-native skill) ── */
