@@ -121,6 +121,21 @@ checkoutAttempts: 0,
 verifyCalls: [], // every payment.verify transactionId polled
 unlockedCourseIds: [], // courses whose stub-verify answered "completed"
 gatewayMode: "live", // "live" | "unavailable" — future stub variants
+// ── Approval-gate queue (approvals E2E / visual checks) ──
+approvalGateEnabled: true, // mirrors admin.approvalGate.enabled
+};
+
+// Pending-join-request queue fixture — mirrors the REAL wire shape of
+// admin.pendingApprovals (admin-users.ts): items carry the fields the
+// dashboard row renders (avatar initial, @username · email · date,
+// email-verified badge) and total mirrors the pending count.
+const STUB_PENDING_APPROVALS = {
+items: [
+  { id: 501, username: "student_omar", name: "عمر خالد", email: "omar@example.com", role: "user", preferredLanguage: "ar", createdAt: "2026-11-28T09:15:00.000Z", emailVerifiedAt: "2026-11-28T09:20:00.000Z" },
+  { id: 502, username: "student_mona", name: "منى سامي", email: "mona@example.com", role: "user", preferredLanguage: "ar", createdAt: "2026-11-29T14:40:00.000Z", emailVerifiedAt: null },
+  { id: 503, username: "student_youssef", name: null, email: "youssef@example.com", role: "user", preferredLanguage: "en", createdAt: "2026-11-30T18:05:00.000Z", emailVerifiedAt: "2026-11-30T18:30:00.000Z" },
+],
+total: 3,
 };
 
 const STUB_COURSE = {
@@ -569,6 +584,19 @@ switch (proc) {
       trpcSend(res, STUB_BROADCASTS);
       return true;
     }
+    case "admin.pendingApprovals": {
+      trpcSend(res, STUB_PENDING_APPROVALS);
+      return true;
+    }
+    case "admin.approvalGate": {
+      trpcSend(res, { enabled: trpcStub.approvalGateEnabled });
+      return true;
+    }
+    case "admin.setApprovalGate": {
+      trpcStub.approvalGateEnabled = Boolean(input?.enabled ?? true);
+      trpcSend(res, { enabled: trpcStub.approvalGateEnabled });
+      return true;
+    }
     case "admin.sendBroadcast": {
       // Wire-contract telemetry: records EXACTLY what the client posted so
       // the E2E can pin the ROOT FIX (real composer type, optional url).
@@ -582,10 +610,36 @@ switch (proc) {
 }
 }
 
+// ── Notification poll stub (chime E2E) ───────────────────────────────────────
+// The poller bridge fetches /api/notifications/poll on mount (no cursor →
+// first poll). OPT-IN: only ?e2eChime=1 answers with one approvalRequest
+// event — the exact shape api/lib/approval.ts's notifyAdminsOfRegistration
+// pushes — so the sound test can pin the real path (bridge → chime) without
+// the toast hijacking unrelated specs (it intercepted the audit-tab click).
+// Every other poll answers empty, like a quiet real server.
+function stubNotificationPoll(req, res, url) {
+  if (url.pathname !== "/api/notifications/poll") return false;
+  const events = url.searchParams.get("e2eChime") === "1"
+    ? [{
+        id: `e2e-approval-${Date.now()}`,
+        type: "system",
+        title: "طلب انضمام جديد للمنصة",
+        message: "عمر خالد سجل في المنصة ويحتاج موافقتك",
+        url: "/admin/users?approvals=1",
+        data: { approvalRequest: { username: "student_omar", name: "عمر خالد" } },
+        createdAt: new Date().toISOString(),
+      }]
+    : [];
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ events }));
+  return true;
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   const path = decodeURIComponent(url.pathname);
 
+  if (stubNotificationPoll(req, res, url)) return;
   if (await handleApiStubs(req, res, url, path)) return;
   serveStatic(req, res, path);
 });
