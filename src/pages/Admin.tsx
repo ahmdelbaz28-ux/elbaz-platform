@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
@@ -1414,7 +1415,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                               checked={approvalSelectAllState}
                               onCheckedChange={() => toggleAllApprovalSelection()}
                               aria-label={isRTL ? "تحديد كل الطلبات المعروضة" : "Select all displayed requests"}
-                              className="border-amber-400/50 data-[state=checked]:bg-amber-400 data-[state=checked]:text-[#04121c] data-[state=checked]:border-amber-400"
+                              className="size-4 rounded border-amber-400/60 bg-[rgba(245,158,11,0.05)] transition-all data-[state=checked]:border-amber-400 data-[state=checked]:bg-amber-400 data-[state=checked]:text-[#04121c] data-[state=checked]:shadow-[0_0_8px_rgba(245,158,11,0.55)]"
                             />
                             {isRTL ? "تحديد الكل" : "Select all"}
                           </label>
@@ -1426,25 +1427,55 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                             ON (default): registrations need your approval.
                             OFF: registrations enter directly; rejected accounts
                             stay blocked. Server-enforced + instant (auth caches
-                            evicted on flip). */}
+                            evicted on flip).
+                            ✅ PROFESSIONAL GLOW (owner report 2026-12-01): the
+                            control is now unmissable at a glance — when the
+                            gate is ENFORCING, the whole card, the live status
+                            dot and the switch itself glow amber; OFF is plain
+                            gray. No more hunting for a dim circle. */}
                         <div
-                          className="flex items-center gap-2.5 rounded-lg border border-border bg-background/60 px-3 py-1.5"
+                          className={`flex items-center gap-3 rounded-xl border px-3.5 py-2 transition-all duration-300 ${
+                            gateEnabled
+                              ? "border-amber-400/50 bg-[rgba(245,158,11,0.08)] shadow-[0_0_16px_rgba(245,158,11,0.16),inset_0_0_10px_rgba(245,158,11,0.05)]"
+                              : "border-border bg-background/60"
+                          }`}
                           data-testid="approval-gate-switch"
                         >
-                          <Switch
-                            checked={gateEnabled}
-                            onCheckedChange={(v) => setGateMutation.mutate({ enabled: v })}
-                            disabled={gateLoading || setGateMutation.isPending}
-                            aria-label={isRTL ? "تفعيل/تعطيل بوابة الموافقة" : "Toggle the approval gate"}
-                          />
+                          {/* Live status dot — pulses while the gate enforces */}
+                          <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+                            {gateEnabled && (
+                              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-50" />
+                            )}
+                            <span
+                              className={`relative inline-flex h-2.5 w-2.5 rounded-full transition-colors ${
+                                gateEnabled ? "bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.9)]" : "bg-slate-600"
+                              }`}
+                            />
+                          </span>
                           <div className="leading-tight">
-                            <p className="text-xs font-semibold text-foreground" data-testid="approval-gate-state">
+                            <p
+                              className={`text-xs font-bold transition-colors ${
+                                gateEnabled ? "text-amber-300" : "text-text-secondary"
+                              }`}
+                              data-testid="approval-gate-state"
+                            >
                               {approvalGateStateText(gateEnabled, isRTL)}
                             </p>
                             <p className="text-[10px] text-text-muted">
                               {approvalGateHintText(gateEnabled, isRTL)}
                             </p>
                           </div>
+                          <Switch
+                            checked={gateEnabled}
+                            onCheckedChange={(v) => setGateMutation.mutate({ enabled: v })}
+                            disabled={gateLoading || setGateMutation.isPending}
+                            aria-label={isRTL ? "تفعيل/تعطيل بوابة الموافقة" : "Toggle the approval gate"}
+                            className={
+                              gateEnabled
+                                ? "data-[state=checked]:bg-amber-400 ring-1 ring-amber-300/60 data-[state=checked]:shadow-[0_0_14px_rgba(245,158,11,0.65)]"
+                                : "data-[state=unchecked]:bg-input"
+                            }
+                          />
                         </div>
                         <Button
                           variant="outline"
@@ -1536,58 +1567,73 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                       </p>
                     ) : (
                       <>
-                        {/* ✅ BULK DECISIONS: the batch toolbar — appears only
-                            when a selection exists, carries the two one-shot
-                            actions (confirm-guarded) + a clear button. */}
-                        {selectedApprovalCount > 0 && (
-                          <div
-                            className="flex flex-wrap items-center gap-2 border-b border-emerald-500/25 bg-[rgba(16,185,129,0.07)] px-4 py-2"
-                            data-testid="bulk-approval-toolbar"
-                          >
-                            <span className="text-xs font-bold text-emerald-300" data-testid="bulk-selection-count">
-                              {isRTL ? `تم تحديد ${selectedApprovalCount} طلب` : `${selectedApprovalCount} selected`}
-                            </span>
-                            <Button
-                              size="sm"
-                              className="bg-emerald-600 text-[#04121c] hover:bg-emerald-500"
-                              data-testid="bulk-approve-btn"
-                              disabled={bulkApproveMutation.isPending || bulkRejectMutation.isPending}
-                              onClick={bulkApproveSelected}
+                        {/* ✅ BULK DECISIONS — FLOATING ACTION BAR (owner report
+                            2026-12-01, "مش قادر أختار كذا يوزر وأطبق عليهم"):
+                            the toolbar used to be an INLINE row above the queue —
+                            every first selection inserted ~50px and shifted the
+                            whole list under the finger mid-tap. It is now a
+                            viewport-fixed bar (portaled to <body> so no ancestor
+                            containment can trap it): ZERO layout shift, the
+                            queue holds still while ticking rows, and the
+                            approve/reject actions stay thumb-reachable at the
+                            bottom on every screen size (Gmail-style). */}
+                        {selectedApprovalCount > 0 &&
+                          createPortal(
+                            <div
+                              className="fixed inset-x-3 bottom-3 z-40 flex items-center gap-2 rounded-2xl border border-emerald-500/45 bg-[rgba(5,16,12,0.94)] px-3.5 py-2.5 shadow-[0_12px_40px_rgba(0,0,0,0.6)] backdrop-blur-xl sm:inset-x-auto sm:left-1/2 sm:right-auto sm:w-[min(94%,620px)] sm:-translate-x-1/2"
+                              data-testid="bulk-approval-toolbar"
+                              style={{ marginBottom: "env(safe-area-inset-bottom, 0px)" }}
                             >
-                              {bulkApproveMutation.isPending ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                <UserCheck className="h-4 w-4" />
-                              )}
-                              {isRTL ? `قبول المحدد (${selectedApprovalCount})` : `Approve selected (${selectedApprovalCount})`}
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="border-red-500/40 text-red-300 hover:bg-red-500/10"
-                              data-testid="bulk-reject-btn"
-                              disabled={bulkApproveMutation.isPending || bulkRejectMutation.isPending}
-                              onClick={bulkRejectSelected}
-                            >
-                              {bulkRejectMutation.isPending ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                <UserX className="h-4 w-4" />
-                              )}
-                              {isRTL ? `رفض المحدد (${selectedApprovalCount})` : `Reject selected (${selectedApprovalCount})`}
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="text-text-muted hover:text-amber-200"
-                              data-testid="bulk-clear-selection-btn"
-                              disabled={bulkApproveMutation.isPending || bulkRejectMutation.isPending}
-                              onClick={clearApprovalSelection}
-                            >
-                              {isRTL ? "إلغاء التحديد" : "Clear selection"}
-                            </Button>
-                          </div>
-                        )}
+                              <span
+                                className="whitespace-nowrap text-xs font-bold text-emerald-300"
+                                data-testid="bulk-selection-count"
+                              >
+                                {isRTL ? `تم تحديد ${selectedApprovalCount}` : `${selectedApprovalCount} selected`}
+                              </span>
+                              <div className="ms-auto flex items-center gap-2">
+                                <Button
+                                  size="sm"
+                                  className="bg-emerald-600 text-[#04121c] hover:bg-emerald-500"
+                                  data-testid="bulk-approve-btn"
+                                  disabled={bulkApproveMutation.isPending || bulkRejectMutation.isPending}
+                                  onClick={bulkApproveSelected}
+                                >
+                                  {bulkApproveMutation.isPending ? (
+                                    <Loader2 className="h-4 w-4 animate-spin" />
+                                  ) : (
+                                    <UserCheck className="h-4 w-4" />
+                                  )}
+                                  {isRTL ? `قبول (${selectedApprovalCount})` : `Approve (${selectedApprovalCount})`}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="border-red-500/40 text-red-300 hover:bg-red-500/10"
+                                  data-testid="bulk-reject-btn"
+                                  disabled={bulkApproveMutation.isPending || bulkRejectMutation.isPending}
+                                  onClick={bulkRejectSelected}
+                                >
+                                  {bulkRejectMutation.isPending ? (
+                                    <Loader2 className="h-4 w-4 animate-spin" />
+                                  ) : (
+                                    <UserX className="h-4 w-4" />
+                                  )}
+                                  {isRTL ? `رفض (${selectedApprovalCount})` : `Reject (${selectedApprovalCount})`}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="text-text-muted hover:text-amber-200"
+                                  data-testid="bulk-clear-selection-btn"
+                                  disabled={bulkApproveMutation.isPending || bulkRejectMutation.isPending}
+                                  onClick={clearApprovalSelection}
+                                >
+                                  {isRTL ? "إلغاء" : "Clear"}
+                                </Button>
+                              </div>
+                            </div>,
+                            document.body,
+                          )}
                         <ul className="divide-y divide-border/50">
                           {pendingApprovals.map((u) => (
                             <li key={u.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3" data-testid={`approval-row-${u.username}`}>
@@ -1600,7 +1646,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                                   checked={selectedApprovalIds.has(u.id)}
                                   onCheckedChange={() => toggleApprovalSelection(u.id)}
                                   aria-label={isRTL ? `تحديد الطلب ${u.name || u.username}` : `Select request ${u.name || u.username}`}
-                                  className="border-amber-400/50 data-[state=checked]:bg-amber-400 data-[state=checked]:text-[#04121c] data-[state=checked]:border-amber-400"
+                                  className="size-4 rounded border-amber-400/60 bg-[rgba(245,158,11,0.05)] transition-all data-[state=checked]:border-amber-400 data-[state=checked]:bg-amber-400 data-[state=checked]:text-[#04121c] data-[state=checked]:shadow-[0_0_8px_rgba(245,158,11,0.55)]"
                                 />
                                 <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[rgba(245,158,11,0.12)] text-xs font-bold text-amber-300">{(u.name || u.username || "?").charAt(0).toUpperCase()}</div>
                               <div>
@@ -1654,6 +1700,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                                 variant="ghost"
                                 className="text-text-muted hover:text-amber-200"
                                 disabled={resendApprovalEmailMutation.isPending}
+                                aria-label={isRTL ? "إعادة إرسال بريد الموافقة إلى صندوقك" : "Re-send the approval email to your inbox"}
                                 title={isRTL ? "إعادة إرسال بريد الموافقة إلى صندوقك" : "Re-send the approval email to your inbox"}
                                 onClick={() => resendApprovalEmailMutation.mutate({ userId: u.id })}
                               >
