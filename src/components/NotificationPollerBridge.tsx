@@ -2,7 +2,7 @@ import { useCallback } from "react";
 import { useNavigate } from "react-router";
 import { useRealtimeNotifications, useShowNotification } from "@/components/NotificationCenter";
 import { playApprovalChime, showDeviceNotification, vibrateApproval } from "@/lib/approval-chime";
-import { resolveNotificationTarget } from "@/lib/notification-link";
+import { resolveNotificationTarget, type ResolvedEventTarget } from "@/lib/notification-link";
 
 const KNOWN_TOAST_TYPES = new Set(["youtube", "lesson", "file", "software"]);
 
@@ -13,6 +13,58 @@ function toastTypeFor(type: string): ToastType {
   if (KNOWN_TOAST_TYPES.has(type)) return type as ToastType;
   if (type === "enrollment") return "enrollment";
   return "info";
+}
+
+// ─── ✅ S3776/S3358 (Sonar): the event→toast assembly lived as one deeply
+// ─── nested callback (cognitive complexity 16 > 15) — split into flat,
+// ─── single-purpose helpers below.
+
+/** Break-through alert for a join request — chime + buzz + device-level ping. */
+function announceApprovalRequest(
+  approvalData: { username?: string; name?: string },
+  eventId: string,
+  isRtl: boolean,
+): void {
+  playApprovalChime();
+  vibrateApproval();
+  showDeviceNotification(
+    isRtl ? "طلب انضمام جديد للمنصة" : "New join request",
+    isRtl
+      ? `${approvalData.name || approvalData.username || "مستخدم جديد"} سجل في المنصة ويحتاج موافقتك`
+      : `${approvalData.name || approvalData.username || "A new user"} registered and needs your approval`,
+    `approval-${approvalData.username ?? eventId}`,
+  );
+}
+
+/** ✅ ACTION VERBS: every clickable event gets a verb, not just a URL. */
+function actionLabelFor(
+  url: string | null,
+  target: ResolvedEventTarget,
+  type: string,
+  isRtl: boolean,
+): string | undefined {
+  if (!url) return undefined;
+  if (target.approvalRequest) return isRtl ? "مراجعة الطلب" : "Review request";
+  if (target.approvalAccepted) return isRtl ? "ابدأ التعلم" : "Start learning";
+  switch (type) {
+    case "youtube":
+      return isRtl ? "شاهد الحلقة الآن" : "Watch now";
+    case "lesson":
+      return isRtl ? "افتح الكورس" : "Open course";
+    case "file":
+      return isRtl ? "حمّل الملف" : "Get the file";
+    case "software":
+      return isRtl ? "حمّل البرنامج" : "Download";
+    default:
+      return undefined;
+  }
+}
+
+/** Approval decisions are time-critical — 12s dwell; media gets longer too. */
+function toastDurationFor(target: ResolvedEventTarget, type: string): number {
+  if (target.approvalRequest) return 12_000;
+  if (type === "youtube") return 9_000;
+  return 7_000;
 }
 
 /**
@@ -68,38 +120,14 @@ export default function NotificationPollerBridge() {
       // these events because the fan-out targets admin streams only).
       const approvalData = (event.data as { approvalRequest?: { username?: string; name?: string } } | undefined)?.approvalRequest;
       if (target.approvalRequest && approvalData) {
-        playApprovalChime();
-        vibrateApproval();
-        showDeviceNotification(
-          isRtl ? "طلب انضمام جديد للمنصة" : "New join request",
-          isRtl
-            ? `${approvalData.name || approvalData.username || "مستخدم جديد"} سجل في المنصة ويحتاج موافقتك`
-            : `${approvalData.name || approvalData.username || "A new user"} registered and needs your approval`,
-          `approval-${approvalData.username ?? event.id}`,
-        );
+        announceApprovalRequest(approvalData, event.id, isRtl);
       }
 
-      // ✅ ACTION LABELS: every clickable event gets a verb, not just a URL —
-      // join requests get the decision verb ("مراجعة الطلب"), the media types
-      // keep their verbs. The toast CARD is also fully clickable now (see
-      // NotificationToast onOpen), so both paths land on the same screen.
-      const actionLabel = (() => {
-        if (!target.url) return undefined;
-        if (target.approvalRequest) return isRtl ? "مراجعة الطلب" : "Review request";
-        if (target.approvalAccepted) return isRtl ? "ابدأ التعلم" : "Start learning";
-        switch (event.type) {
-          case "youtube":
-            return isRtl ? "شاهد الحلقة الآن" : "Watch now";
-          case "lesson":
-            return isRtl ? "افتح الكورس" : "Open course";
-          case "file":
-            return isRtl ? "حمّل الملف" : "Get the file";
-          case "software":
-            return isRtl ? "حمّل البرنامج" : "Download";
-          default:
-            return undefined;
-        }
-      })();
+      const destination = target.url;
+      const actionLabel = actionLabelFor(destination, target, event.type, isRtl);
+      const openDestination = () => {
+        if (destination) openUrl(destination);
+      };
 
       showNotification({
         // Pass the server type through — the toast system colors/icons it
@@ -108,17 +136,15 @@ export default function NotificationPollerBridge() {
         title: event.title,
         message: event.message,
         eventId: event.id,
-        url: target.url ?? undefined,
+        url: destination ?? undefined,
         channelUrl: event.channelUrl,
         // ✅ ACTIONABLE TOAST (owner report 2026-12-01): the card body itself
         // is clickable whenever there is a destination — the approval toast
         // used to pop with NO way to reach the queue except hunting the bell.
-        onOpen: target.url ? () => openUrl(target.url as string) : undefined,
-        // Approval decisions are time-critical — give the admin 12s (vs 7s)
-        // before the toast auto-dismisses; it stays in the bell history.
-        duration: target.approvalRequest ? 12_000 : event.type === "youtube" ? 9000 : 7000,
-        ...(actionLabel && target.url
-          ? { action: { label: actionLabel, onClick: () => openUrl(target.url as string) } }
+        onOpen: destination ? openDestination : undefined,
+        duration: toastDurationFor(target, event.type),
+        ...(actionLabel && destination
+          ? { action: { label: actionLabel, onClick: openDestination } }
           : {}),
       });
     },

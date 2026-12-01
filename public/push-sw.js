@@ -69,18 +69,24 @@ self.addEventListener('push', (event) => {
 /**
  * ✅ DEEP-LINK FIX (owner report 2026-12-01): mirror of the client-side
  * normalizeNotificationUrl (src/lib/notification-link.ts) — the SW cannot
- * import the TS module, so the SAME rewrite lives here (kept in lockstep):
- *   /admin?tab=<id>[/query][#hash] → /admin/<id>[query][#hash]
+ * import the TS module, so the SAME rewrite lives here (kept in lockstep).
  * Unsafe schemes (javascript:/data:…) resolve to null → the default '/'.
  */
+
+/** /admin?tab=<id>[/query][#hash] → /admin/<id>[query][#hash]. */
+const LEGACY_ADMIN_TAB_RE = /^\/admin\?(?:[^#]*&)?tab=([a-z0-9-]+)(?:&([^#]*))?(#.*)?$/i;
 function normalizeNotificationUrl(url) {
   if (typeof url !== 'string') return null;
   const isSafe = url.startsWith('/') || /^https?:\/\//i.test(url);
   if (!isSafe) return null;
-  const legacy = url.match(/^\/admin\?(?:[^#]*&)?tab=([a-z0-9-]+)(?:&([^#]*))?(#.*)?$/i);
+  const legacy = LEGACY_ADMIN_TAB_RE.exec(url);
   if (legacy) {
     const [, tab, rest, hash] = legacy;
-    return `/admin/${tab}${rest ? `?${rest}` : ''}${hash || ''}`;
+    // ✅ S4624 (Sonar): plain concatenation — no nested template literals.
+    let link = '/admin/' + tab;
+    if (rest) link += '?' + rest;
+    if (hash) link += hash;
+    return link;
   }
   return url;
 }

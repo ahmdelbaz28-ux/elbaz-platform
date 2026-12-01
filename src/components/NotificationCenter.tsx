@@ -1627,7 +1627,7 @@ export default function NotificationCenter() { // NOSONAR — large component wi
           }
         }
         const url = normalizeNotificationUrl(path);
-        if (url && url.startsWith("/")) navigate(url);
+        if (url?.startsWith("/")) navigate(url);
       }
     };
     navigator.serviceWorker.addEventListener("message", handler);
