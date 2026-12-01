@@ -104,6 +104,12 @@ const DYNAMIC_ROUTE_PATTERNS: RegExp[] = [
   /^\/articles\/[^/]+$/,
   /^\/certificate\/[^/]+$/,
   /^\/verify\/[^/]+$/,
+  // ✅ URL-SYNCED ADMIN TABS (owner report 2026-12-01): every dashboard tab
+  // is a real URL now (/admin/users, /admin/payments…) — deep links and
+  // refreshes must serve the SPA shell, not the soft-404. Tab slugs are
+  // lowercase letters/dashes (ADMIN_TAB_IDS), validated client-side; unknown
+  // slugs render the dashboard. Auth still guards the route itself.
+  /^\/admin(?:\/[a-z-]+)?$/,
 ];
 
 /** Is this path a real SPA route? (unknown paths → 404 status) */
@@ -115,7 +121,13 @@ export function isKnownSpaRoute(path: string): boolean {
 /** Should this path be kept out of search indexes? */
 export function isNoindexPath(path: string): boolean {
   if (NOINDEX_ROUTES.has(path)) return true;
-  return /^\/certificate\/[^/]+$/.test(path) || /^\/verify\/[^/]+$/.test(path);
+  return (
+    /^\/certificate\/[^/]+$/.test(path) ||
+    /^\/verify\/[^/]+$/.test(path) ||
+    // ✅ URL-SYNCED ADMIN TABS: every /admin/<tab> page is owner-only —
+    // none of them may ever be indexed (not just the bare /admin).
+    /^\/admin(?:\/[a-z-]+)?$/.test(path)
+  );
 }
 
 /**
@@ -136,6 +148,8 @@ export function robotsDirectiveFor(path: string): string {
   if (/^\/certificate\/[^/]+$/.test(path) || /^\/verify\/[^/]+$/.test(path)) {
     return "noindex, nofollow";
   }
+  // ✅ URL-SYNCED ADMIN TABS: /admin/<tab> is private too — block following.
+  if (/^\/admin(?:\/[a-z-]+)?$/.test(path)) return "noindex, nofollow";
   return "noindex, follow";
 }
 
