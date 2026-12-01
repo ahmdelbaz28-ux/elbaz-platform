@@ -84,7 +84,11 @@ async function consumeLogStream(): Promise<void> {
     }
   } catch { /* stream ended */ }
 }
-void consumeLogStream();
+// ✅ S7785 (Sonar): the async call is CAPTURED (not discarded) and awaited
+// at the bottom of this top-level-await script — after the reader is
+// cancelled — raced with a short drain window so a never-ending SSE stream
+// can never hang the probe.
+const logPromise = consumeLogStream();
 
 // Give the stream a moment to attach, then trigger the registration.
 await new Promise((r) => setTimeout(r, 4000));
@@ -106,6 +110,12 @@ while (Date.now() < deadline && seen === "") {
 try {
   await reader.cancel();
 } catch { /* stream already closed */ }
+// ✅ S7785 (Sonar): top-level await on the captured stream consumer — drain
+// whatever the reader loop buffered, bounded so a live stream cannot hang us.
+await Promise.race([
+  logPromise,
+  new Promise<void>((resolve) => setTimeout(resolve, 1500)), // NOSONAR: intentional bounded drain
+]);
 
 const sent = seen.includes("alert email sent");
 const failed = seen.includes("alert email failed") || seen.includes("Email/Resend");
