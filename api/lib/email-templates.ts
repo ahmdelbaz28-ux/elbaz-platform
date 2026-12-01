@@ -285,3 +285,93 @@ export function buildAdminApprovalRequestEmail(input: AdminApprovalRequestInput)
     ].join("\n"),
   };
 }
+
+// ─── Account-approved email — the USER's acceptance notice (2026-12-01) ────
+//
+// Sent to the APPLICANT when the owner approves their join request (owner
+// directive: "اما المستخدم يتم قبوله لازم يتبعت له اشعار بالطريقة المناسبة
+// انه تم قبول دعوته للدخول للمنصة بطريقة احترافية"). The applicant was
+// pending, so they are OFFLINE at decision time — email is the channel that
+// actually reaches them. Professional verdict banner + exactly ONE call to
+// action (sign in), in the applicant's own language like every auth email.
+
+export interface AccountApprovedEmailInput {
+  name: string | null;
+  username: string;
+  /** Absolute login URL (frontend origin + /login). */
+  loginUrl: string;
+  lang: EmailLang;
+}
+
+export function buildAccountApprovedEmail(input: AccountApprovedEmailInput): EmailTemplate {
+  const safeName = escapeHtml(input.name || input.username);
+  const handle = escapeHtml(input.username);
+  const url = input.loginUrl;
+
+  const verdictBanner = `
+      <div style="background: rgba(16,185,129,0.08); border: 1px solid rgba(16,185,129,0.45); border-radius: 12px; padding: 14px 18px; margin: 18px 0; text-align: center;">
+        <p style="margin: 0; font-size: 16px; font-weight: bold; color: #10b981;">تم قبول طلب انضمامك — Join request APPROVED</p>
+      </div>`;
+
+  const arSection = `
+      <div dir="rtl">
+        ${verdictBanner}
+        <p style="font-size: 15px; line-height: 1.9;">مرحبًا ${safeName}،</p>
+        <p style="font-size: 15px; line-height: 1.9;">يسرّنا إبلاغك بأنه <b style="color: #10b981;">تم قبول طلب انضمامك رسميًا</b> إلى منصة أحمد الباز للهندسة الكهربائية. حسابك (<span dir="ltr">@${handle}</span>) أصبح مفعّلًا الآن، ويمكنك تسجيل الدخول فورًا بنفس البريد وكلمة المرور اللذين سجّلت بهما.</p>
+        <p style="font-size: 14px; line-height: 2;">بعد الدخول ستجد جميع الكورسات والدروس متاحة لك مباشرة، ولو احتجت أي مساعدة فريق الدعم جاهز لك من داخل المنصة.</p>
+      </div>`;
+
+  const enSection = `
+      <div dir="ltr">
+        <p style="font-size: 15px; line-height: 1.9;">Hi ${safeName},</p>
+        <p style="font-size: 15px; line-height: 1.9;">We are happy to inform you that <b style="color: #10b981;">your request to join the Ahmed Elbaz Electrical Engineering Platform has been officially approved</b>. Your account (<span dir="ltr">@${handle}</span>) is now active — you can sign in right away using the email and password you registered with.</p>
+        <p style="font-size: 14px; line-height: 2;">Once signed in, all courses and lessons are available to you immediately, and the support team is ready to help from inside the platform.</p>
+      </div>`;
+
+  const htmlByLang: Record<EmailLang, string> = {
+    ar: shell(`${arSection}${spamHintHtml("ar")}${button(url, "تسجيل الدخول إلى المنصة")}`, "rtl"),
+    en: shell(`${enSection}${spamHintHtml("en")}${button(url, "Sign In Now")}`, "ltr"),
+    both: shell(`${verdictBanner}${arSection}${sectionDivider()}${enSection}${spamHintHtml("both")}${button(url, "تسجيل الدخول / Sign In")}`, "ltr"),
+  };
+  const textByLang: Record<EmailLang, string> = {
+    ar: [
+      `تم قبول طلب انضمامك إلى منصة أحمد الباز`,
+      ``,
+      `مرحبًا ${safeName}، تم قبول طلب انضمامك رسميًا وحسابك (@${handle}) مفعّل الآن.`,
+      `سجّل الدخول من الرابط: ${url}`,
+      ``,
+      spamHintText("ar"),
+    ].join("\n"),
+    en: [
+      `Your join request was APPROVED — Ahmed Elbaz Platform`,
+      ``,
+      `Hi ${safeName}, your invitation to join has been officially approved and your account (@${handle}) is now active.`,
+      `Sign in here: ${url}`,
+      ``,
+      spamHintText("en"),
+    ].join("\n"),
+    both: [
+      `تم قبول طلب انضمامك إلى منصة أحمد الباز`,
+      ``,
+      `مرحبًا ${safeName}، تم قبول طلب انضمامك رسميًا وحسابك (@${handle}) مفعّل الآن.`,
+      `سجّل الدخول من الرابط: ${url}`,
+      ``,
+      spamHintText("ar"),
+      ``,
+      `———`,
+      ``,
+      `Your join request was APPROVED — Ahmed Elbaz Platform`,
+      ``,
+      `Hi ${safeName}, your invitation to join has been officially approved and your account (@${handle}) is now active.`,
+      `Sign in here: ${url}`,
+      ``,
+      spamHintText("en"),
+    ].join("\n"),
+  };
+
+  return {
+    subject: "تم قبول انضمامك إلى منصة أحمد الباز — سجّل الدخول الآن",
+    html: htmlByLang[input.lang],
+    text: textByLang[input.lang],
+  };
+}

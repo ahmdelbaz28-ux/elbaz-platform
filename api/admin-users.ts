@@ -8,11 +8,18 @@
 
 import { users } from "@db/schema";
 import { TRPCError } from "@trpc/server";
-import { and, asc, count, desc, eq, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { SafeUser } from "./context";
 import { evictAllUserAuthCache, evictUserAuthCache } from "./context";
-import { adminAlertEmail, decideApproval, notifyAdminsOfRegistration } from "./lib/approval";
+import {
+  adminAlertEmail,
+  bulkDecisionInputSchema,
+  decideApproval,
+  notifyAdminsOfRegistration,
+  summarizeBulkResults,
+} from "./lib/approval";
+import type { ApprovalAction } from "./lib/approval";
 import { getApprovalGateConfig } from "./lib/approval-gate-config";
 import { maybeSendWelcomeEmail } from "./lib/email-drip";
 import { env } from "./lib/env";
@@ -20,6 +27,58 @@ import { logger, maskEmail } from "./lib/logger";
 import { adminMutation, adminQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { invalidateSettingsCache } from "./lib/cache";
+
+/**
+ * Shared bulk runner — one implementation behind bulkApproveUsers /
+ * bulkRejectUsers so the two buttons stay perfectly symmetrical.
+ *
+ *  - Duplicate ids are collapsed (the UI cannot produce them, but the API
+ *    must stay idempotent under a retrying client).
+ *  - Emails are snapshotted BEFORE deciding (approve needs them for the
+ *    deferred welcome drip, mirroring the single approveUser path).
+ *  - Per-row decisions run through decideApproval — the SAME state machine
+ *    as the single actions: approve only lifts pending rows; reject skips
+ *    admins (protected) and already-rejected rows; the acceptance notice
+ *    (email + in-app) fires per decided row from inside decideApproval.
+ *  - Independent rows: one bad row degrades to a skip entry, never aborts
+ *    the batch.
+ */
+async function runBulkDecision(action: ApprovalAction, userIds: number[], adminUserId: number) {
+  const db = getDb();
+  const unique = [...new Set(userIds)];
+
+  const targets = await db
+    .select({ id: users.id, username: users.username, name: users.name, email: users.email })
+    .from(users)
+    .where(inArray(users.id, unique));
+  const targetById = new Map(targets.map((t) => [t.id, t]));
+
+  const entries = await Promise.all(
+    unique.map(async (userId) => ({
+      userId,
+      result: await decideApproval({ userId, action, adminUserId, source: "dashboard" }),
+    })),
+  );
+  const summary = summarizeBulkResults(entries);
+
+  if (action === "approve") {
+    for (const decidedId of summary.decidedIds) {
+      const target = targetById.get(decidedId);
+      if (target?.email) {
+        void maybeSendWelcomeEmail(decidedId, target.username, target.email, target.name || target.username);
+      }
+    }
+  }
+
+  logger.info("[Admin] bulk approval decision applied", {
+    action,
+    adminUserId,
+    requested: unique.length,
+    decided: summary.decided,
+    skipped: summary.skipped.length,
+  });
+  return summary;
+}
 
 export const adminUsersProcedures = {
   // Users list — used by Admin.tsx frontend (trpc.admin.users.useQuery)
@@ -218,6 +277,45 @@ export const adminUsersProcedures = {
         throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن رفض هذا الحساب في حالته الحالية (حسابات المشرفين محمية)" });
       }
       return { success: true, status: result.status };
+    }),
+
+  // ── ✅ BULK DECISIONS (owner directive, 2026-12-01): "امكانية ان اقدر
+  // اختار مجموعه كبيرة اللي عاوزها وعملها موافقة مرة واحدة ... واختيار كمية
+  // كبيرة ارفضهم مرة واحدة". ONE call decides the whole batch through the
+  // SAME decideApproval state machine per row (no duplicated security
+  // logic): approve only moves pending rows; reject skips admins and
+  // already-rejected rows. Decisions inside a batch are independent — one
+  // bad row never aborts the others. The per-user acceptance notification
+  // (email + in-app stream) rides decideApproval itself, so a 150-account
+  // batch fans out exactly like 150 single approvals. The deferred welcome
+  // drip mirrors the single approveUser path.
+
+  bulkApproveUsers: adminMutation
+    .input(z.object({ userIds: bulkDecisionInputSchema }))
+    .mutation(async ({ ctx, input }) => {
+      const summary = await runBulkDecision("approve", input.userIds, ctx.user.id);
+      return {
+        success: true,
+        action: "approve" as const,
+        total: summary.decided + summary.skipped.length,
+        decided: summary.decided,
+        decidedIds: summary.decidedIds,
+        skipped: summary.skipped,
+      };
+    }),
+
+  bulkRejectUsers: adminMutation
+    .input(z.object({ userIds: bulkDecisionInputSchema }))
+    .mutation(async ({ ctx, input }) => {
+      const summary = await runBulkDecision("reject", input.userIds, ctx.user.id);
+      return {
+        success: true,
+        action: "reject" as const,
+        total: summary.decided + summary.skipped.length,
+        decided: summary.decided,
+        decidedIds: summary.decidedIds,
+        skipped: summary.skipped,
+      };
     }),
 
   resendApprovalEmail: adminMutation

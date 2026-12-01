@@ -19,6 +19,7 @@ import AdminNotificationPanel from "@/components/AdminNotificationPanel";
 import { AiProvidersPanel } from "@/components/admin/AiProvidersPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -302,6 +303,87 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
     },
     onError: (err) => toast.error(err.message),
   });
+
+  // ── ✅ BULK DECISIONS (owner directive, 2026-12-01): "امكانية اختيار مجموعة
+  // كبيرة وعملها موافقة مرة واحدة — واختيار كمية كبيرة ورفضهم مرة واحدة".
+  // Checkbox per row + a select-all in the card header + a batch toolbar with
+  // confirm-guarded buttons. Selection is pruned to live pending rows on
+  // every queue refresh (the 15s poll keeps it honest) and cleared after a
+  // successful batch. Server caps a batch at 200 — the queue itself returns
+  // at most 200 rows, so one click always covers the whole visible queue.
+  const [selectedApprovalIds, setSelectedApprovalIds] = useState<Set<number>>(new Set());
+  const selectedApprovalCount = selectedApprovalIds.size;
+  // Prune to still-pending rows whenever the queue changes — an id that got
+  // decided elsewhere (email action link, second admin) must not ride the
+  // next batch silently.
+  useEffect(() => {
+    setSelectedApprovalIds((prev) => {
+      if (prev.size === 0) return prev;
+      const live = new Set(pendingApprovals.map((u) => u.id));
+      const next = new Set([...prev].filter((id) => live.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [pendingApprovals]);
+  const toggleApprovalSelection = useCallback((id: number) => {
+    setSelectedApprovalIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }, []);
+  const approvalAllSelected = pendingApprovals.length > 0 && pendingApprovals.every((u) => selectedApprovalIds.has(u.id));
+  const toggleAllApprovalSelection = useCallback(() => {
+    setSelectedApprovalIds(approvalAllSelected ? new Set() : new Set(pendingApprovals.map((u) => u.id)));
+  }, [approvalAllSelected, pendingApprovals]);
+  const clearApprovalSelection = useCallback(() => setSelectedApprovalIds(new Set()), []);
+  const bulkApproveMutation = trpc.admin.bulkApproveUsers.useMutation({
+    onSuccess: (res) => {
+      toast.success(
+        res.decided > 0
+          ? (isRTL
+            ? `تم قبول ${res.decided} حساب دفعة واحدة — وصلهم إشعار القبول ويمكنهم الدخول الآن${res.skipped.length > 0 ? ` (تم تجاهل ${res.skipped.length} حساب لم يعد في انتظار الموافقة)` : ""}`
+            : `Approved ${res.decided} accounts in one batch — acceptance notifications sent${res.skipped.length > 0 ? ` (${res.skipped.length} skipped: no longer pending)` : ""}`)
+          : (isRTL
+            ? "لم يُقبل أي حساب — الحسابات المحددة لم تعد في انتظار الموافقة"
+            : "Nothing approved — the selected accounts are no longer pending"),
+      );
+      setSelectedApprovalIds(new Set());
+      invalidateUsersLists();
+    },
+    onError: (err) => toast.error(err.message),
+  });
+  const bulkRejectMutation = trpc.admin.bulkRejectUsers.useMutation({
+    onSuccess: (res) => {
+      toast.success(
+        res.decided > 0
+          ? (isRTL
+            ? `تم رفض ${res.decided} حساب دفعة واحدة — تم منعهم من الدخول وإيقاف أي جلسة نشطة${res.skipped.length > 0 ? ` (تم تجاهل ${res.skipped.length} حساب محمي أو منتهي)` : ""}`
+            : `Rejected ${res.decided} accounts in one batch — blocked with sessions revoked${res.skipped.length > 0 ? ` (${res.skipped.length} skipped: protected/already decided)` : ""}`)
+          : (isRTL
+            ? "لم يُرفض أي حساب — الحسابات المحددة محمية أو منتهية مسبقًا"
+            : "Nothing rejected — the selected accounts are protected or already decided"),
+      );
+      setSelectedApprovalIds(new Set());
+      invalidateUsersLists();
+    },
+    onError: (err) => toast.error(err.message),
+  });
+  const bulkApproveSelected = () => {
+    const userIds = [...selectedApprovalIds];
+    if (userIds.length === 0) return;
+    if (!window.confirm(isRTL
+      ? `سيتم قبول ${userIds.length} حساب دفعة واحدة، وسيتم إرسال إشعار قبول احترافي (بريد + إشعار داخل المنصة) لكل مستخدم. متأكد من المتابعة؟`
+      : `Approve ${userIds.length} accounts in one batch — each user receives a professional acceptance notification (email + in-app). Continue?`)) return;
+    bulkApproveMutation.mutate({ userIds });
+  };
+  const bulkRejectSelected = () => {
+    const userIds = [...selectedApprovalIds];
+    if (userIds.length === 0) return;
+    if (!window.confirm(isRTL
+      ? `سيتم رفض ${userIds.length} حساب نهائيًا ومنعهم من الدخول وإيقاف أي جلسة نشطة لهم. هل أنت متأكد تمامًا؟`
+      : `Reject ${userIds.length} accounts permanently — blocked from signing in with active sessions revoked. Are you absolutely sure?`)) return;
+    bulkRejectMutation.mutate({ userIds });
+  };
   const resendApprovalEmailMutation = trpc.admin.resendApprovalEmail.useMutation({
     onSuccess: () => {
       toast.success(isRTL ? "أعيد إرسال بريد الموافقة إلى صندوقك" : "Approval email re-sent to your inbox");
@@ -1213,6 +1295,24 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                             {pendingApprovalsCount}
                           </span>
                         )}
+                        {/* ✅ BULK DECISIONS: select-all — one checkbox grabs the
+                            WHOLE visible queue (up to 200) for a one-shot
+                            approve/reject (owner directive 2026-12-01). */}
+                        {pendingApprovals.length > 0 && (
+                          <label
+                            className="ms-1 flex cursor-pointer items-center gap-1.5 text-xs font-medium text-text-secondary select-none"
+                            data-testid="approval-select-all-label"
+                          >
+                            <Checkbox
+                              data-testid="approval-select-all"
+                              checked={approvalAllSelected ? true : selectedApprovalCount > 0 ? "indeterminate" : false}
+                              onCheckedChange={() => toggleAllApprovalSelection()}
+                              aria-label={isRTL ? "تحديد كل الطلبات المعروضة" : "Select all displayed requests"}
+                              className="border-amber-400/50 data-[state=checked]:bg-amber-400 data-[state=checked]:text-[#04121c] data-[state=checked]:border-amber-400"
+                            />
+                            {isRTL ? "تحديد الكل" : "Select all"}
+                          </label>
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         {/* ✅ OWNER SWITCH (owner request 2026-12-01): turn the
@@ -1331,11 +1431,74 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                           : "No pending requests right now — new registrations will appear here instantly with a sound alert."}
                       </p>
                     ) : (
-                      <ul className="divide-y divide-border/50">
-                        {pendingApprovals.map((u) => (
-                          <li key={u.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3" data-testid={`approval-row-${u.username}`}>
-                            <div className="flex items-center gap-3">
-                              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[rgba(245,158,11,0.12)] text-xs font-bold text-amber-300">{(u.name || u.username || "?").charAt(0).toUpperCase()}</div>
+                      <>
+                        {/* ✅ BULK DECISIONS: the batch toolbar — appears only
+                            when a selection exists, carries the two one-shot
+                            actions (confirm-guarded) + a clear button. */}
+                        {selectedApprovalCount > 0 && (
+                          <div
+                            className="flex flex-wrap items-center gap-2 border-b border-emerald-500/25 bg-[rgba(16,185,129,0.07)] px-4 py-2"
+                            data-testid="bulk-approval-toolbar"
+                          >
+                            <span className="text-xs font-bold text-emerald-300" data-testid="bulk-selection-count">
+                              {isRTL ? `تم تحديد ${selectedApprovalCount} طلب` : `${selectedApprovalCount} selected`}
+                            </span>
+                            <Button
+                              size="sm"
+                              className="bg-emerald-600 text-[#04121c] hover:bg-emerald-500"
+                              data-testid="bulk-approve-btn"
+                              disabled={bulkApproveMutation.isPending || bulkRejectMutation.isPending}
+                              onClick={bulkApproveSelected}
+                            >
+                              {bulkApproveMutation.isPending ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : (
+                                <UserCheck className="h-4 w-4" />
+                              )}
+                              {isRTL ? `قبول المحدد (${selectedApprovalCount})` : `Approve selected (${selectedApprovalCount})`}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="border-red-500/40 text-red-300 hover:bg-red-500/10"
+                              data-testid="bulk-reject-btn"
+                              disabled={bulkApproveMutation.isPending || bulkRejectMutation.isPending}
+                              onClick={bulkRejectSelected}
+                            >
+                              {bulkRejectMutation.isPending ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : (
+                                <UserX className="h-4 w-4" />
+                              )}
+                              {isRTL ? `رفض المحدد (${selectedApprovalCount})` : `Reject selected (${selectedApprovalCount})`}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-text-muted hover:text-amber-200"
+                              data-testid="bulk-clear-selection-btn"
+                              disabled={bulkApproveMutation.isPending || bulkRejectMutation.isPending}
+                              onClick={clearApprovalSelection}
+                            >
+                              {isRTL ? "إلغاء التحديد" : "Clear selection"}
+                            </Button>
+                          </div>
+                        )}
+                        <ul className="divide-y divide-border/50">
+                          {pendingApprovals.map((u) => (
+                            <li key={u.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3" data-testid={`approval-row-${u.username}`}>
+                              <div className="flex items-center gap-3">
+                                {/* ✅ BULK DECISIONS: per-row selection checkbox —
+                                    tap any subset of the queue, then one button
+                                    decides them all. */}
+                                <Checkbox
+                                  data-testid={`approval-check-${u.username}`}
+                                  checked={selectedApprovalIds.has(u.id)}
+                                  onCheckedChange={() => toggleApprovalSelection(u.id)}
+                                  aria-label={isRTL ? `تحديد الطلب ${u.name || u.username}` : `Select request ${u.name || u.username}`}
+                                  className="border-amber-400/50 data-[state=checked]:bg-amber-400 data-[state=checked]:text-[#04121c] data-[state=checked]:border-amber-400"
+                                />
+                                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[rgba(245,158,11,0.12)] text-xs font-bold text-amber-300">{(u.name || u.username || "?").charAt(0).toUpperCase()}</div>
                               <div>
                                 <p className="text-sm font-medium text-foreground">
                                   {u.name || u.username}
@@ -1395,7 +1558,8 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                             </div>
                           </li>
                         ))}
-                      </ul>
+                        </ul>
+                      </>
                     )}
                   </div>
 

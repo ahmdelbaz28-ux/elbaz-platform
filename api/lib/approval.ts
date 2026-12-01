@@ -34,11 +34,13 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { users } from "@db/schema";
 import { and, eq, ne } from "drizzle-orm";
+import { z } from "zod";
 import { evictUserAuthCache } from "../context.js";
 import { pushNotificationEvent } from "../notification-poll-router.js";
 import { getDb } from "../queries/connection.js";
 import { sendEmailWithDiagnostics } from "./email.js";
 import { buildAdminApprovalRequestEmail } from "./email-templates.js";
+import { notifyUserOfApproval } from "./approval-notify.js";
 import { env } from "./env.js";
 import { logger, maskEmail } from "./logger.js";
 import { grantReferralRewardForInvitee } from "./referral.js";
@@ -122,6 +124,49 @@ export type DecisionResult =
   | { ok: true; status: ApprovalStatus; decidedAt: Date }
   | { ok: false; reason: "not_found" | "not_pending" | "db_error" };
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Bulk decisions — the owner's batch authority (2026-12-01)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Input contract for the BULK approve/reject dashboard procedures
+ * (admin-users.ts bulkApproveUsers / bulkRejectUsers). One call covers the
+ * whole pending queue (the queue endpoint returns at most 200 rows, so 200
+ * is the aligned ceiling) — a larger selection is a UI bug, not a legitimate
+ * batch. Duplicates are collapsed by the caller/runner.
+ */
+export const bulkDecisionInputSchema = z
+  .array(z.number().int().positive())
+  .min(1)
+  .max(200);
+
+export interface BulkSkip {
+  userId: number;
+  reason: "not_found" | "not_pending" | "db_error";
+}
+
+export interface BulkDecisionSummary {
+  decided: number;
+  decidedIds: number[];
+  skipped: BulkSkip[];
+}
+
+/** Pure fold over the per-user DecisionResults of a batch — unit-testable without a DB. */
+export function summarizeBulkResults(
+  entries: ReadonlyArray<{ userId: number; result: DecisionResult }>,
+): BulkDecisionSummary {
+  const decidedIds: number[] = [];
+  const skipped: BulkSkip[] = [];
+  for (const { userId, result } of entries) {
+    if (result.ok) {
+      decidedIds.push(userId);
+    } else {
+      skipped.push({ userId, reason: result.reason });
+    }
+  }
+  return { decided: decidedIds.length, decidedIds, skipped };
+}
+
 const APPROVAL_STATUS_BY_ACTION: Record<ApprovalAction, ApprovalStatus> = {
   approve: "approved",
   reject: "rejected",
@@ -162,6 +207,11 @@ export async function decideApproval(params: {
         role: users.role,
         approvalStatus: users.approvalStatus,
         tokenVersion: users.tokenVersion,
+        // ✅ ACCEPTANCE NOTICE (owner directive 2026-12-01): the notify call
+        // below reuses THIS row — an approval costs zero extra SELECTs.
+        email: users.email,
+        name: users.name,
+        preferredLanguage: users.preferredLanguage,
       })
       .from(users)
       .where(eq(users.id, params.userId))
@@ -213,6 +263,29 @@ export async function decideApproval(params: {
     // grantReferralRewardForInvitee); both the dashboard and the email-action
     // paths go through this single decision function.
     await grantReferralRewardOnApproval(params.action, params.userId);
+
+    // ✅ ACCEPTANCE NOTICE (owner directive 2026-12-01, "اما المستخدم يتم
+    // قبوله لازم يتبعت له اشعار ... انه تم قبول دعوته للدخول للمنصة بطريقة
+    // احترافية"): the notice rides the decision itself — EVERY approval path
+    // (dashboard single, dashboard BULK, email action link) notifies the
+    // user, because they all route through this single choke point. Channels:
+    // professional acceptance email (the user is offline at decision time) +
+    // in-app stream greeting them when they sign in. Best-effort: a failed
+    // notification must never fail the decision.
+    if (params.action === "approve") {
+      void notifyUserOfApproval({
+        userId: params.userId,
+        username: row.username,
+        name: row.name,
+        email: row.email,
+        preferredLanguage: row.preferredLanguage,
+      }).catch((notifyErr) => {
+        logger.warn("[Approval] user acceptance notice failed (best-effort)", {
+          userId: params.userId,
+          error: notifyErr instanceof Error ? notifyErr.message : String(notifyErr),
+        });
+      });
+    }
 
     logger.info("[Approval] decision applied", {
       userId: params.userId,

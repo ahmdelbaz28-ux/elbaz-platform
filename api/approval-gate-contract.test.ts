@@ -286,6 +286,50 @@ describe("admin approval gate — source contract pins", () => {
     expect(adminPage).toContain("window.confirm");
   });
 
+  // ── 7. BULK DECISIONS + ACCEPTANCE NOTICE (owner directive, 2026-12-01) ──
+  it("bulk approve/reject run through adminMutation on the SAME decideApproval state machine", () => {
+    const bulkSrc = src("../api/admin-users.ts");
+    expect(bulkSrc).toContain("bulkApproveUsers: adminMutation");
+    expect(bulkSrc).toContain("bulkRejectUsers: adminMutation");
+    // the shared runner routes EVERY row through decideApproval — no duplicated security logic
+    expect(bulkSrc).toContain("await decideApproval({ userId, action, adminUserId, source: \"dashboard\" })");
+    // batches are capped (aligned with the 200-row pending queue) and deduplicated
+    expect(bulkSrc).toContain("[...new Set(userIds)]");
+  });
+
+  it("the acceptance notice rides decideApproval itself — EVERY approval path notifies the user", () => {
+    // single dashboard approve, BULK approve, and the email action link all
+    // route through decideApproval — pinning the notice here guarantees all
+    // three notify the approved user (email + in-app stream).
+    expect(approvalLib).toContain("notifyUserOfApproval({");
+    const decideBody = approvalLib.slice(approvalLib.indexOf("export async function decideApproval"), approvalLib.indexOf("export async function decideApproval") + 4200);
+    expect(decideBody).toContain('void notifyUserOfApproval({');
+    // fire-and-forget: a failed notification must never fail the decision
+    expect(decideBody).toMatch(/void notifyUserOfApproval\(\{[\s\S]*?\}\)\.catch/);
+    // the notify module targets the USER's own stream with the acceptance CTA
+    const notifySrc = src("../api/lib/approval-notify.ts");
+    expect(notifySrc).toContain("pushNotificationEvent(");
+    expect(notifySrc).toContain('url: "/login"');
+    expect(notifySrc).toContain("buildAccountApprovedEmail(");
+    expect(notifySrc).toContain('deliveryClass: APPROVAL_ACCEPTED_DELIVERY_CLASS');
+  });
+
+  it("the dashboard queue exposes the bulk selection UI with confirm-guarded batch actions", () => {
+    const adminPage = src("../src/pages/Admin.tsx");
+    // selection plumbing
+    expect(adminPage).toContain("trpc.admin.bulkApproveUsers.useMutation");
+    expect(adminPage).toContain("trpc.admin.bulkRejectUsers.useMutation");
+    expect(adminPage).toContain("approval-select-all");
+    // the two one-shot buttons + count + clear
+    expect(adminPage).toContain("bulk-approve-btn");
+    expect(adminPage).toContain("bulk-reject-btn");
+    expect(adminPage).toContain("bulk-selection-count");
+    expect(adminPage).toContain("bulk-clear-selection-btn");
+    // both batch actions carry destructive-action confirms
+    expect(adminPage).toContain("bulkApproveSelected");
+    expect(adminPage).toContain("bulkRejectSelected");
+  });
+
   // ── 8. ROOT FIX (owner report 2026-11-24): re-open reaches pre-gate accounts ──
   it("reopenApproval re-gates a grandfathered account: pending + decision cleared + session revoked", () => {
     const adminUsers = src("../api/admin-users.ts");
