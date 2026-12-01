@@ -25,6 +25,28 @@ describe("isKnownSpaRoute — /articles is a real public route", () => {
   });
 });
 
+// ✅ URL-SYNCED ADMIN TABS (owner report 2026-12-01): /admin/:tabId deep
+// links must serve the SPA shell — and stay private (noindex, nofollow).
+describe("isKnownSpaRoute — admin tab deep links", () => {
+  it("accepts /admin and every /admin/<tab> deep link", () => {
+    expect(isKnownSpaRoute("/admin")).toBe(true);
+    expect(isKnownSpaRoute("/admin/users")).toBe(true);
+    expect(isKnownSpaRoute("/admin/payments")).toBe(true);
+    expect(isKnownSpaRoute("/admin/audit")).toBe(true);
+  });
+
+  it("rejects malformed admin paths (soft-404 prevention intact)", () => {
+    expect(isKnownSpaRoute("/admin/users/extra")).toBe(false);
+    expect(isKnownSpaRoute("/admin/UPPER")).toBe(false);
+    expect(isKnownSpaRoute("/admin/1")).toBe(false);
+  });
+
+  it("keeps every admin path out of search indexes (owner-only)", () => {
+    expect(isNoindexPath("/admin")).toBe(true);
+    expect(isNoindexPath("/admin/users")).toBe(true);
+  });
+});
+
 describe("isNoindexPath — articles are indexable", () => {
   it("keeps /articles out of the noindex set", () => {
     expect(isNoindexPath("/articles")).toBe(false);
