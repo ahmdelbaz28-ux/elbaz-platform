@@ -66,11 +66,11 @@ const reader = (stream.body as unknown as ReadableStream<Uint8Array>).getReader(
 const dec = new TextDecoder();
 let buf = "";
 let seen = "";
-// Consume the SSE stream in the background (fire-and-forget — the probe
-// script only needs the buffered `seen` lines while registration runs).
-// S9383: the trailing .catch keeps the promise handled; it is unreachable
-// because the reader loop below swallows every error itself.
-(async () => {
+// Consume the SSE stream in the background — intentionally detached with
+// `void` (top-level await here would BLOCK the registration below; the reader
+// loop swallows every error itself, so the promise can never reject).
+// ✅ S7785 (Sonar): no promise chain — `void` marks the intentional detach.
+void (async () => {
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -84,7 +84,7 @@ let seen = "";
       buf = buf.slice(buf.lastIndexOf("\n") + 1);
     }
   } catch { /* stream ended */ }
-})().catch(() => { /* unreachable: reader loop never rejects */ });
+})();
 
 // Give the stream a moment to attach, then trigger the registration.
 await new Promise((r) => setTimeout(r, 4000));

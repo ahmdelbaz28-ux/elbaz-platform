@@ -154,8 +154,85 @@ const SIDEBAR_ITEMS = [
 
 /** ✅ URL-SYNCED TABS (owner report 2026-12-01): the valid /admin/:tabId
  *  slugs — the single source of truth for tab routing (unknown slugs render
- *  the dashboard instead of a broken tab). */
-const ADMIN_TAB_IDS: readonly string[] = SIDEBAR_ITEMS.map((i) => i.id);
+ *  the dashboard instead of a broken tab).
+ *  ✅ S7776 (Sonar): membership lookups only — a Set with .has() is the
+ *  right structure (and silences the scanner's array-includes finding). */
+const ADMIN_TAB_IDS: ReadonlySet<string> = new Set(SIDEBAR_ITEMS.map((i) => i.id));
+
+// ─── ✅ S3358/S4624 (Sonar): flat message builders — the approval-gate and
+// ─── batch-decision toasts carried nested ternaries + nested template
+// ─── literals; each is now a single-purpose function with if/else only.
+function approvalGateToastText(enabled: boolean, isRTL: boolean): string {
+  if (enabled) {
+    return isRTL
+      ? "بوابة الموافقة مفعّلة — أي تسجيل جديد ينتظر موافقتك قبل الدخول"
+      : "Approval gate ON — every new registration now waits for your approval";
+  }
+  return isRTL
+    ? "بوابة الموافقة معطّلة — التسجيلات الجديدة تدخل مباشرة (المرفوضون يظلون ممنوعين)"
+    : "Approval gate OFF — new registrations enter directly (rejected accounts stay blocked)";
+}
+
+function bulkApproveToastText(isRTL: boolean, decided: number, skipped: number): string {
+  if (decided <= 0) {
+    return isRTL
+      ? "لم يُقبل أي حساب — الحسابات المحددة لم تعد في انتظار الموافقة"
+      : "Nothing approved — the selected accounts are no longer pending";
+  }
+  if (isRTL) {
+    let msg = `تم قبول ${decided} حساب دفعة واحدة — وصلهم إشعار القبول ويمكنهم الدخول الآن`;
+    if (skipped > 0) {
+      msg += ` (تم تجاهل ${skipped} حساب لم يعد في انتظار الموافقة)`;
+    }
+    return msg;
+  }
+  let msg = `Approved ${decided} accounts in one batch — acceptance notifications sent`;
+  if (skipped > 0) {
+    msg += ` (${skipped} skipped: no longer pending)`;
+  }
+  return msg;
+}
+
+function bulkRejectToastText(isRTL: boolean, decided: number, skipped: number): string {
+  if (decided <= 0) {
+    return isRTL
+      ? "لم يُرفض أي حساب — الحسابات المحددة محمية أو منتهية مسبقًا"
+      : "Nothing rejected — the selected accounts are protected or already decided";
+  }
+  if (isRTL) {
+    let msg = `تم رفض ${decided} حساب دفعة واحدة — تم منعهم من الدخول وإيقاف أي جلسة نشطة`;
+    if (skipped > 0) {
+      msg += ` (تم تجاهل ${skipped} حساب محمي أو منتهي)`;
+    }
+    return msg;
+  }
+  let msg = `Rejected ${decided} accounts in one batch — blocked with sessions revoked`;
+  if (skipped > 0) {
+    msg += ` (${skipped} skipped: protected/already decided)`;
+  }
+  return msg;
+}
+
+function approvalGateStateText(enabled: boolean, isRTL: boolean): string {
+  if (enabled) {
+    return isRTL ? "بوابة الموافقة: مفعّلة" : "Approval gate: ON";
+  }
+  return isRTL ? "بوابة الموافقة: معطّلة" : "Approval gate: OFF";
+}
+
+function approvalGateHintText(enabled: boolean, isRTL: boolean): string {
+  if (enabled) {
+    return isRTL ? "كل تسجيل جديد ينتظر موافقتك" : "new registrations wait for you";
+  }
+  return isRTL ? "التسجيلات تدخل مباشرة" : "registrations enter directly";
+}
+
+/** Radix Checkbox tri-state for the approvals select-all — flat, no nesting. */
+function selectAllCheckboxState(allSelected: boolean, selectedCount: number): boolean | "indeterminate" {
+  if (allSelected) return true;
+  if (selectedCount > 0) return "indeterminate";
+  return false;
+}
 
 // Sidebar sections — grouped nav so the entries don't read as one flat wall.
 const SIDEBAR_GROUPS: { labelAr: string; labelEn: string; ids: string[] }[] = [
@@ -183,11 +260,11 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   // and any tab is deep-linkable (/admin/users, /admin/payments…).
   // The in-content back arrow complements it with a one-tap "previous screen".
   const urlTab = location.pathname.match(/^\/admin\/([a-z-]+)/i)?.[1] ?? null;
-  const activeTab = ADMIN_TAB_IDS.includes(urlTab ?? "") ? (urlTab as string) : "dashboard";
+  const activeTab = ADMIN_TAB_IDS.has(urlTab ?? "") ? (urlTab as string) : "dashboard";
 
   // Single navigation helper — every tab switch goes through the URL.
   const goToTab = useCallback((id: string) => {
-    if (!ADMIN_TAB_IDS.includes(id) || id === activeTab) return;
+    if (!ADMIN_TAB_IDS.has(id) || id === activeTab) return;
     navigate(`/admin/${id}`);
   }, [navigate, activeTab]);
 
@@ -200,6 +277,44 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
     if (idx > 0) navigate(-1);
     else navigate("/admin/dashboard", { replace: true });
   }, [navigate]);
+
+  // ✅ NOTIFICATION DEEP-LINK TARGET (owner directive, 2026-12-01): the
+  // join-request notification lands on /admin/users?approvals=1 — the users
+  // tab opens AND the accept/reject queue auto-scrolls into view with a
+  // short highlight, so ONE tap from the notification ends exactly at the
+  // decision screen (no hunting through the users table).
+  const wantsApprovalFocus =
+    activeTab === "users" &&
+    new URLSearchParams(location.search).get("approvals") === "1";
+  const [approvalsHighlight, setApprovalsHighlight] = useState(false);
+  useEffect(() => {
+    if (!wantsApprovalFocus) {
+      setApprovalsHighlight(false);
+      return;
+    }
+    let cancelled = false;
+    let highlightTimer: number | undefined;
+    const tryScroll = (attempt: number) => {
+      if (cancelled) return;
+      const card = document.querySelector<HTMLElement>('[data-testid="approvals-card"]');
+      if (card) {
+        card.scrollIntoView({ behavior: "smooth", block: "start" });
+        setApprovalsHighlight(true);
+        highlightTimer = window.setTimeout(() => {
+          if (!cancelled) setApprovalsHighlight(false);
+        }, 2600);
+      } else if (attempt < 8) {
+        // The queue renders after the first paint — retry until it exists.
+        window.setTimeout(() => tryScroll(attempt + 1), 250);
+      }
+    };
+    const startTimer = window.setTimeout(() => tryScroll(0), 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(startTimer);
+      if (highlightTimer) window.clearTimeout(highlightTimer);
+    };
+  }, [wantsApprovalFocus]);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   // Mobile: sidebar becomes an off-canvas drawer (slides from the side) instead of
@@ -265,9 +380,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
       utils.admin.approvalGate.invalidate();
       utils.admin.pendingApprovals.invalidate();
       utils.admin.users.invalidate();
-      toast.success(res.enabled
-        ? (isRTL ? "بوابة الموافقة مفعّلة — أي تسجيل جديد ينتظر موافقتك قبل الدخول" : "Approval gate ON — every new registration now waits for your approval")
-        : (isRTL ? "بوابة الموافقة معطّلة — التسجيلات الجديدة تدخل مباشرة (المرفوضون يظلون ممنوعين)" : "Approval gate OFF — new registrations enter directly (rejected accounts stay blocked)"));
+      toast.success(approvalGateToastText(res.enabled, isRTL));
     },
     onError: (err) => toast.error(err.message),
   });
@@ -332,21 +445,14 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
     });
   }, []);
   const approvalAllSelected = pendingApprovals.length > 0 && pendingApprovals.every((u) => selectedApprovalIds.has(u.id));
+  const approvalSelectAllState = selectAllCheckboxState(approvalAllSelected, selectedApprovalCount);
   const toggleAllApprovalSelection = useCallback(() => {
     setSelectedApprovalIds(approvalAllSelected ? new Set() : new Set(pendingApprovals.map((u) => u.id)));
   }, [approvalAllSelected, pendingApprovals]);
   const clearApprovalSelection = useCallback(() => setSelectedApprovalIds(new Set()), []);
   const bulkApproveMutation = trpc.admin.bulkApproveUsers.useMutation({
     onSuccess: (res) => {
-      toast.success(
-        res.decided > 0
-          ? (isRTL
-            ? `تم قبول ${res.decided} حساب دفعة واحدة — وصلهم إشعار القبول ويمكنهم الدخول الآن${res.skipped.length > 0 ? ` (تم تجاهل ${res.skipped.length} حساب لم يعد في انتظار الموافقة)` : ""}`
-            : `Approved ${res.decided} accounts in one batch — acceptance notifications sent${res.skipped.length > 0 ? ` (${res.skipped.length} skipped: no longer pending)` : ""}`)
-          : (isRTL
-            ? "لم يُقبل أي حساب — الحسابات المحددة لم تعد في انتظار الموافقة"
-            : "Nothing approved — the selected accounts are no longer pending"),
-      );
+      toast.success(bulkApproveToastText(isRTL, res.decided, res.skipped.length));
       setSelectedApprovalIds(new Set());
       invalidateUsersLists();
     },
@@ -354,15 +460,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   });
   const bulkRejectMutation = trpc.admin.bulkRejectUsers.useMutation({
     onSuccess: (res) => {
-      toast.success(
-        res.decided > 0
-          ? (isRTL
-            ? `تم رفض ${res.decided} حساب دفعة واحدة — تم منعهم من الدخول وإيقاف أي جلسة نشطة${res.skipped.length > 0 ? ` (تم تجاهل ${res.skipped.length} حساب محمي أو منتهي)` : ""}`
-            : `Rejected ${res.decided} accounts in one batch — blocked with sessions revoked${res.skipped.length > 0 ? ` (${res.skipped.length} skipped: protected/already decided)` : ""}`)
-          : (isRTL
-            ? "لم يُرفض أي حساب — الحسابات المحددة محمية أو منتهية مسبقًا"
-            : "Nothing rejected — the selected accounts are protected or already decided"),
-      );
+      toast.success(bulkRejectToastText(isRTL, res.decided, res.skipped.length));
       setSelectedApprovalIds(new Set());
       invalidateUsersLists();
     },
@@ -1283,7 +1381,15 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                   {/* ✅ ADMIN APPROVAL GATE (owner directive, 2026-11-24): the
                       owner's authority over who enters the platform — approve
                       or reject every registration before it can sign in. */}
-                  <div className="rounded-xl border border-amber-500/30 bg-[rgba(245,158,11,0.04)] overflow-hidden" data-testid="approvals-card">
+                  <div
+                    id="pending-approvals"
+                    className={`scroll-mt-24 rounded-xl border border-amber-500/30 bg-[rgba(245,158,11,0.04)] overflow-hidden transition-shadow duration-500 ${
+                      approvalsHighlight
+                        ? "ring-2 ring-amber-400/80 shadow-[0_0_0_6px_rgba(245,158,11,0.18)] border-amber-400/70"
+                        : ""
+                    }`}
+                    data-testid="approvals-card"
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-500/20 px-4 py-3">
                       <div className="flex items-center gap-2">
                         <Hourglass className="h-4 w-4 text-amber-300" />
@@ -1305,7 +1411,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                           >
                             <Checkbox
                               data-testid="approval-select-all"
-                              checked={approvalAllSelected ? true : selectedApprovalCount > 0 ? "indeterminate" : false}
+                              checked={approvalSelectAllState}
                               onCheckedChange={() => toggleAllApprovalSelection()}
                               aria-label={isRTL ? "تحديد كل الطلبات المعروضة" : "Select all displayed requests"}
                               className="border-amber-400/50 data-[state=checked]:bg-amber-400 data-[state=checked]:text-[#04121c] data-[state=checked]:border-amber-400"
@@ -1333,12 +1439,10 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                           />
                           <div className="leading-tight">
                             <p className="text-xs font-semibold text-foreground" data-testid="approval-gate-state">
-                              {gateEnabled ? (isRTL ? "بوابة الموافقة: مفعّلة" : "Approval gate: ON") : (isRTL ? "بوابة الموافقة: معطّلة" : "Approval gate: OFF")}
+                              {approvalGateStateText(gateEnabled, isRTL)}
                             </p>
                             <p className="text-[10px] text-text-muted">
-                              {gateEnabled
-                                ? (isRTL ? "كل تسجيل جديد ينتظر موافقتك" : "new registrations wait for you")
-                                : (isRTL ? "التسجيلات تدخل مباشرة" : "registrations enter directly")}
+                              {approvalGateHintText(gateEnabled, isRTL)}
                             </p>
                           </div>
                         </div>

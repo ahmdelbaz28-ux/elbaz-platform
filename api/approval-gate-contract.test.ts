@@ -309,7 +309,7 @@ describe("admin approval gate — source contract pins", () => {
     // the notify module targets the USER's own stream with the acceptance CTA
     const notifySrc = src("../api/lib/approval-notify.ts");
     expect(notifySrc).toContain("pushNotificationEvent(");
-    expect(notifySrc).toContain('url: "/login"');
+    expect(notifySrc).toContain('url: "/dashboard"');
     expect(notifySrc).toContain("buildAccountApprovedEmail(");
     expect(notifySrc).toContain('deliveryClass: APPROVAL_ACCEPTED_DELIVERY_CLASS');
   });

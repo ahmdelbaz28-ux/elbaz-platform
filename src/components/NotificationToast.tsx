@@ -1,5 +1,5 @@
 import { Bell, BookOpen, Gift, Sparkles, X, Youtube } from "lucide-react";
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, type KeyboardEvent, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { visualRandom } from "@/lib/random";
 
@@ -14,6 +14,11 @@ interface Toast {
   message: string;
   duration?: number;
   action?: { label: string; onClick: () => void };
+  /** ✅ ACTIONABLE TOAST (owner directive 2026-12-01): clicking the CARD
+   * itself (anywhere outside the action/dismiss buttons) opens the
+   * notification's destination — e.g. a join request lands on the
+   * approve/reject queue in one tap. */
+  onOpen?: () => void;
 }
 
 interface NotificationContextType {
@@ -61,6 +66,8 @@ function ToastItem({
   const [visible, setVisible] = useState(false);
   const [exiting, setExiting] = useState(false);
   const isRTL = lang === "ar";
+  // Capture the optional action — TS narrowing does not survive the callback.
+  const action = toast.action;
 
   // Declare dismiss handler before useEffect so it can be referenced safely
   // inside the auto-dismiss timeout (React Compiler / no-use-before-define).
@@ -68,6 +75,25 @@ function ToastItem({
     setExiting(true);
     setTimeout(() => onDismiss(toast.id), 300);
   }, [toast.id, onDismiss]);
+
+  // ✅ ACTIONABLE CARD (owner directive 2026-12-01): the whole toast opens the
+  // notification's destination; after opening, the toast dismisses (its job
+  // is done — the bell history keeps the record).
+  const handleOpen = useCallback(() => {
+    if (!toast.onOpen) return;
+    toast.onOpen();
+    handleDismiss();
+  }, [toast.onOpen, handleDismiss]);
+
+  const handleCardKeyDown = useCallback(
+    (e: KeyboardEvent) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        handleOpen();
+      }
+    },
+    [handleOpen],
+  );
 
   useEffect(() => {
     requestAnimationFrame(() => setVisible(true));
@@ -88,11 +114,14 @@ function ToastItem({
       // completely walled off a phone screen. The card is now fluid-width and
       // tight on mobile (full width minus 32px margins, p-3, 2-line message)
       // and unchanged on ≥sm (320px, p-4, 3-line message).
-      className={`notification-toast pointer-events-auto flex w-full items-start gap-2.5 rounded-xl border border-[rgba(6,182,212,0.15)] bg-[rgba(7,11,18,0.85)] p-3 shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-xl transition-all duration-300 sm:w-[320px] sm:gap-3 sm:p-4 ${
+      className={`notification-toast pointer-events-auto flex w-full items-start gap-2.5 rounded-xl border border-[rgba(6,182,212,0.15)] bg-[rgba(7,11,18,0.85)] p-3 text-start shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-xl transition-all duration-300 sm:w-[320px] sm:gap-3 sm:p-4 ${
         visible && !exiting
           ? "translate-y-0 opacity-100"
           : "translate-y-3 opacity-0"
-      }`}
+      } ${toast.onOpen ? "cursor-pointer select-none outline-none focus-visible:border-[rgba(6,182,212,0.45)] focus-visible:ring-2 focus-visible:ring-[rgba(6,182,212,0.35)]" : ""}`}
+      onClick={toast.onOpen ? handleOpen : undefined}
+      onKeyDown={toast.onOpen ? handleCardKeyDown : undefined}
+      tabIndex={toast.onOpen ? 0 : undefined}
     >
       {/* Icon — compact on mobile */}
       <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[rgba(6,182,212,0.1)] sm:h-8 sm:w-8">
@@ -108,19 +137,28 @@ function ToastItem({
         <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-[#94a3b8] sm:line-clamp-3">
           {toast.message}
         </p>
-        {toast.action && (
+        {action && (
           <button
-            onClick={toast.action.onClick}
+            onClick={(e) => {
+              // The action button performs the SAME navigation as the card —
+              // stop the propagation so handleOpen does not fire twice.
+              e.stopPropagation();
+              action.onClick();
+            }}
             className="mt-1.5 text-[12px] font-semibold text-[#06b6d4] transition-colors hover:text-[#22d3ee] sm:mt-2"
           >
-            {toast.action.label}
+            {action.label}
           </button>
         )}
       </div>
 
       {/* Dismiss */}
       <button
-        onClick={handleDismiss}
+        onClick={(e) => {
+          // Dismiss ONLY dismisses — never open the destination underneath it.
+          e.stopPropagation();
+          handleDismiss();
+        }}
         aria-label={lang === "ar" ? "إغلاق" : "Dismiss"}
         className="shrink-0 rounded-md p-1 text-[#475569] transition-colors hover:bg-[rgba(255,255,255,0.05)] hover:text-[#94a3b8]"
       >

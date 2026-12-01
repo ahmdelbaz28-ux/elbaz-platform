@@ -337,6 +337,78 @@ async function changeEmailWithVerification(
 
 // ───────────────────────────────────────────────────────────────────────────────
 
+// ✅ S3776 (Sonar): the register mutation carried cognitive complexity 17
+// (> 15 allowed) — the pipeline is split into flat single-purpose steps.
+
+/** Register-bucket rate limit — rethrows as a tRPC 429 with a retry hint. */
+async function assertRegisterRateLimit(ip: string): Promise<void> {
+  try {
+    await checkRateLimit(ip, "register");
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } catch (rlErr: any) {
+    const retrySec = Math.ceil((rlErr?.cause?.retryAfterMs ?? 60000) / 1000);
+    logger.warn("Rate limited register attempt", { ip, retryAfterSec: retrySec });
+    throw new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message: `Too many registration attempts. Please wait ${retrySec} seconds before trying again.`,
+      cause: { retryAfterMs: rlErr?.cause?.retryAfterMs },
+    });
+  }
+}
+
+type InitialApprovalFields =
+  | { approvalStatus: "pending" }
+  | { approvalStatus: "approved"; approvalDecidedAt: Date };
+
+/** Create the account row and return the new user id. Throws TRPCError
+ *  CONFLICT when the username is taken; storage failures map through
+ *  toRegistrationTRPCError; a bad insertId fails closed. */
+async function insertRegistrationUser(
+  username: string,
+  passwordHash: string,
+  displayName: string,
+  email: string | null,
+  initialApprovalFields: InitialApprovalFields,
+): Promise<number> {
+  const db = getDb();
+  const existing = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.username, username))
+    .limit(1);
+  if (existing.length > 0) {
+    throw new TRPCError({ code: "CONFLICT", message: "Username already taken" });
+  }
+  try {
+    const insertResult = await db.insert(users).values({
+      username,
+      passwordHash,
+      name: displayName,
+      email,
+      // ✅ ADMIN APPROVAL GATE (owner directive, 2026-11-24): every
+      // self-service registration starts pending — the owner approves
+      // or rejects from the dashboard / approval email BEFORE any
+      // session can exist. The column default grandfathers pre-gate
+      // accounts; only this explicit insert creates pending ones.
+      // ✅ OWNER SWITCH: the pending/approved pair is driven by the LIVE
+      // gate mode (see initialApprovalFields above).
+      ...initialApprovalFields,
+    });
+    const resultArr = Array.isArray(insertResult) ? insertResult : [insertResult];
+    const userId = Number(resultArr[0]?.insertId);
+    if (!userId || userId === 0 || !Number.isFinite(userId)) {
+      logger.error("[Auth] Insert succeeded but insertId is invalid", { result: resultArr[0] });
+      throw new TRPCError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: "Registration failed. User was created but session could not be started. Please try logging in.",
+      });
+    }
+    return userId;
+  } catch (err) {
+    throw toRegistrationTRPCError(err);
+  }
+}
+
 export const localAuthRouter = createRouter({
    register: publicQuery
      .use(authRateLimit('register'))
@@ -361,81 +433,30 @@ export const localAuthRouter = createRouter({
      )
      .mutation(async ({ ctx, input }): Promise<AuthResponse> => {
       const ip = getClientIpFromHeaders(ctx.req.headers);
+      await assertRegisterRateLimit(ip);
 
-      try {
-        await checkRateLimit(ip, "register");
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      } catch (rlErr: any) {
-        const retrySec = Math.ceil((rlErr?.cause?.retryAfterMs ?? 60000) / 1000);
-        logger.warn("Rate limited register attempt", { ip, retryAfterSec: retrySec });
-        throw new TRPCError({
-          code: "TOO_MANY_REQUESTS",
-          message: `Too many registration attempts. Please wait ${retrySec} seconds before trying again.`,
-          cause: { retryAfterMs: rlErr?.cause?.retryAfterMs },
-        });
-      }
-
-      const db = getDb();
       // ✅ ROOT CURE (2026-11-22 owner report): store emails lowercase going
       // forward — reads are case-insensitive (ci collation), but writing the
       // typed case produced mixed-case rows (owner account: UPPER since May).
       const safeEmail = input.email?.trim() ? input.email.trim().toLowerCase() : null;
 
       try {
-        const existing = await db
-          .select({ id: users.id })
-          .from(users)
-          .where(eq(users.username, input.username))
-          .limit(1);
-
-        if (existing.length > 0) {
-          throw new TRPCError({ code: "CONFLICT", message: "Username already taken" });
-        }
-
         // PERF: email uniqueness check and bcrypt hashing (~100ms) are
         // independent — run both in parallel off the critical path.
         const [, passwordHash] = await Promise.all([
-          safeEmail ? assertEmailUnique(db, safeEmail) : Promise.resolve(),
+          safeEmail ? assertEmailUnique(getDb(), safeEmail) : Promise.resolve(),
           hashPassword(input.password),
         ]);
 
-        let userId: number;
         // ✅ OWNER SWITCH (2026-12-01): the approval-gate toggle decides the
         // initial status. Gate ON (default — the owner contract): the row lands
         // 'pending' exactly as before. Gate OFF: the account approves itself
         // immediately (stamp decidedAt) so it never sits in a queue the owner
         // explicitly switched off — and it stays approved when the gate returns.
         const gateCfg = await getApprovalGateConfig();
-        const initialApprovalFields = gateCfg.enabled
+        const initialApprovalFields: InitialApprovalFields = gateCfg.enabled
           ? { approvalStatus: "pending" as const }
           : { approvalStatus: "approved" as const, approvalDecidedAt: new Date() };
-        try {
-          const insertResult = await db.insert(users).values({
-            username: input.username,
-            passwordHash,
-            name: input.name || input.username,
-            email: safeEmail,
-            // ✅ ADMIN APPROVAL GATE (owner directive, 2026-11-24): every
-            // self-service registration starts pending — the owner approves
-            // or rejects from the dashboard / approval email BEFORE any
-            // session can exist. The column default grandfathers pre-gate
-            // accounts; only this explicit insert creates pending ones.
-            // ✅ OWNER SWITCH: the literal pending/approved pair below is
-            // driven by the LIVE gate mode (see initialApprovalFields above).
-            ...initialApprovalFields,
-          });
-          const resultArr = Array.isArray(insertResult) ? insertResult : [insertResult];
-          userId = Number(resultArr[0]?.insertId);
-          if (!userId || userId === 0 || !Number.isFinite(userId)) {
-            logger.error("[Auth] Insert succeeded but insertId is invalid", { result: resultArr[0] });
-            throw new TRPCError({
-              code: "INTERNAL_SERVER_ERROR",
-              message: "Registration failed. User was created but session could not be started. Please try logging in.",
-            });
-          }
-        } catch (err) {
-          throw toRegistrationTRPCError(err);
-        }
 
         // ✅ ADMIN APPROVAL GATE: NO session is issued for a pending account —
         // no JWT, no cookies, no native token. The response only confirms the
@@ -445,6 +466,13 @@ export const localAuthRouter = createRouter({
         // a scripted client sustained mass account creation (each minting an
         // admin fan-out + owner alert email). The per-account login throttle
         // pattern does not apply here: registration success must KEEP counting.
+        const userId = await insertRegistrationUser(
+          input.username,
+          passwordHash,
+          input.name || input.username,
+          safeEmail,
+          initialApprovalFields,
+        );
 
         const responseData: AuthResponse = {
           user: { id: userId, username: input.username, name: input.name || input.username },
