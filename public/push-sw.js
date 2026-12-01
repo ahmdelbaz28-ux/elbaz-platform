@@ -24,7 +24,10 @@ self.addEventListener('push', (event) => {
   const title = payload?.title || '🔔 إشعار جديد من منصة أحمد الباز';
   const body = payload?.message || 'حلقة أو ملف جديد بانت لك — افتح المنصة وشوف كل جديد.';
   const data = {
-    url: payload?.url || '/',
+    // ✅ DEEP-LINK FIX (owner report 2026-12-01): legacy payloads may carry
+    // the pre-path-routing admin links ("/admin?tab=users") — normalize so an
+    // OS-level click lands on the RIGHT tab, not the dashboard.
+    url: normalizeNotificationUrl(payload?.url) || '/',
     channelUrl: payload?.channelUrl || null,
     eventId: payload?.eventId || String(Date.now()),
   };
@@ -63,12 +66,31 @@ self.addEventListener('push', (event) => {
   );
 });
 
+/**
+ * ✅ DEEP-LINK FIX (owner report 2026-12-01): mirror of the client-side
+ * normalizeNotificationUrl (src/lib/notification-link.ts) — the SW cannot
+ * import the TS module, so the SAME rewrite lives here (kept in lockstep):
+ *   /admin?tab=<id>[/query][#hash] → /admin/<id>[query][#hash]
+ * Unsafe schemes (javascript:/data:…) resolve to null → the default '/'.
+ */
+function normalizeNotificationUrl(url) {
+  if (typeof url !== 'string') return null;
+  const isSafe = url.startsWith('/') || /^https?:\/\//i.test(url);
+  if (!isSafe) return null;
+  const legacy = url.match(/^\/admin\?(?:[^#]*&)?tab=([a-z0-9-]+)(?:&([^#]*))?(#.*)?$/i);
+  if (legacy) {
+    const [, tab, rest, hash] = legacy;
+    return `/admin/${tab}${rest ? `?${rest}` : ''}${hash || ''}`;
+  }
+  return url;
+}
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
   if (event.action === 'close') return;
 
-  let target = event.notification.data?.url || '/';
+  let target = normalizeNotificationUrl(event.notification.data?.url) || '/';
   // Absolute YouTube links open as-is; site paths resolve against the origin.
   if (target.startsWith('/')) {
     target = new URL(target, self.location.origin).href;
@@ -76,6 +98,7 @@ self.addEventListener('notificationclick', (event) => {
   // ✅ SECURITY FIX (audit run-1, notification-url.window-open
   // .missing-scheme-policy): legacy payloads could carry any scheme — only
   // same-origin paths and http(s) URLs are ever opened by the SW.
+  let sameOriginPath = '/';
   try {
     const parsed = new URL(target, self.location.origin);
     const sameOrigin = parsed.origin === self.location.origin;
@@ -83,6 +106,14 @@ self.addEventListener('notificationclick', (event) => {
       target = `${self.location.origin}/`;
     } else if (sameOrigin) {
       target = parsed.href;
+    }
+    // ✅ SPA CLICK-THROUGH FIX (owner report 2026-12-01): the page's
+    // NOTIFICATION_CLICKED handler navigates with the react-router, which
+    // only accepts site paths — an absolute URL used to be silently DROPPED
+    // (tab focused, nothing opened). postMessage the path form for the
+    // router; openWindow below still receives the absolute form.
+    if (parsed.origin === self.location.origin) {
+      sameOriginPath = parsed.pathname + parsed.search + parsed.hash;
     }
   } catch {
     target = `${self.location.origin}/`;
@@ -95,7 +126,7 @@ self.addEventListener('notificationclick', (event) => {
       for (const client of clientList) {
         if (client.focus) {
           await client.focus();
-          client.postMessage({ type: 'NOTIFICATION_CLICKED', url: target });
+          client.postMessage({ type: 'NOTIFICATION_CLICKED', url: sameOriginPath });
           return;
         }
       }

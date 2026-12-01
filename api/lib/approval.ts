@@ -490,7 +490,11 @@ export async function notifyAdminsOfRegistration(params: {
         registeredAt: new Date(),
         approveUrl: `${approvalActionBaseUrl()}/api/approval/action?token=${encodeURIComponent(approveToken)}`,
         rejectUrl: `${approvalActionBaseUrl()}/api/approval/action?token=${encodeURIComponent(rejectToken)}`,
-        dashboardUrl: `${frontendUrl}/admin?tab=users`,
+        // ✅ DEEP-LINK FIX (owner report 2026-12-01): admin tabs are PATH-based
+        // now (/admin/:tabId) — the legacy ?tab=users query renders the
+        // DASHBOARD tab, so the email CTA landed one screen short of the
+        // accept/reject queue. Point it at the approvals queue directly.
+        dashboardUrl: `${frontendUrl}/admin/users?approvals=1`,
       });
       const message = {
         to,
@@ -529,7 +533,13 @@ export async function notifyAdminsOfRegistration(params: {
       adminIds.map(async (adminId) => {
         await pushNotificationEvent("system", title, message, adminId, {
           approvalRequest: { userId, username, name, email, emailAlertOk: emailOk, emailAlertReason: emailVerdict },
-          url: "/admin?tab=users",
+          // ✅ DEEP-LINK FIX (owner report 2026-12-01): this is THE notification
+          // that must open the accept/reject screen in ONE tap. Admin tabs are
+          // path-based (/admin/:tabId) — ?tab=users renders the dashboard tab
+          // and lands one screen short. /admin/users?approvals=1 opens the
+          // users tab AND auto-scrolls/highlights the join-requests queue
+          // (handled in Admin.tsx).
+          url: "/admin/users?approvals=1",
         });
       }),
     );

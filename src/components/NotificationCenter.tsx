@@ -1,6 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 
 import {
+  ArrowUpRight,
   Bell,
   BellOff,
   BellRing,
@@ -29,6 +30,7 @@ import { useNavigate } from "react-router";
 import { useNotification } from "@/components/NotificationToast";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
+import { isSafeNotificationUrl, normalizeNotificationUrl, resolveNotificationTarget } from "@/lib/notification-link";
 import {
   classifyPushEnvironment,
   classifyPushException,
@@ -1059,17 +1061,18 @@ export function useRealtimeNotifications(
 
           // Generic event (title/message/url forwarded to the toast + bell)
           if (onNewEventRef.current) {
+            // ✅ DEEP-LINK ENGINE (owner directive, 2026-12-01): every event's
+            // click target is resolved + normalized HERE (legacy ?tab= links
+            // rewritten, unsafe schemes dropped, join requests guaranteed a
+            // destination) so every consumer — toast, bell history, push
+            // follow-up — lands on the screen the action happens on.
+            const resolved = resolveNotificationTarget(event);
             onNewEventRef.current({
               id: event.id,
               type: event.type,
               title: event.title ?? "",
               message: event.message ?? "",
-              // ✅ FIX (acceptance notice, 2026-12-01): the server stores the
-              // action URL inside `data.url` (pushNotificationEvent contract)
-              // — flatten it so the toast/bell entry is clickable. The
-              // acceptance notification navigates the approved user to /login,
-              // and the admin registration alert keeps its /admin deep link.
-              url: event.url ?? ((event.data as { url?: string } | null | undefined)?.url),
+              url: resolved.url ?? undefined,
               channelUrl: event.channelUrl,
               data: event.data,
             });
@@ -1141,6 +1144,9 @@ export function useShowNotification() {
       message: string;
       duration?: number;
       action?: { label: string; onClick: () => void };
+      // ✅ ACTIONABLE TOAST (owner directive 2026-12-01): card-body click
+      // target — forwarded from the poller bridge to NotificationToast.
+      onOpen?: () => void;
       eventId?: string;
       url?: string;
       channelUrl?: string;
@@ -1213,15 +1219,10 @@ const DISPLAY_CONFIG: Record<
 
 /** A single notification row inside the scrollable list. */
 /**
- * ✅ SECURITY FIX (audit run-3, channelurl-scheme-policy): the channelUrl
- * anchor previously rendered whatever URL the record carried with NO scheme
- * policy — the same gap the run-1 fix closed for record.url. Apply the same
- * rule: only relative paths or http(s) URLs may become an <a href>.
- * (The writer today is admin/config-controlled, but the policy belongs here.)
+ * ✅ SECURITY (audit run-3, channelurl-scheme-policy): only relative paths
+ * or http(s) URLs may become an <a href> — the shared policy lives in
+ * src/lib/notification-link.ts (single source of truth for every consumer).
  */
-function isSafeNotificationUrl(url: string): boolean {
-  return url.startsWith("/") || /^https?:\/\//i.test(url);
-}
 
 function NotificationRow({
   record,
@@ -1236,15 +1237,19 @@ function NotificationRow({
   const navigate = useNavigate();
 
   /** Site paths navigate inside the SPA; absolute URLs open in a new tab.
-   * ✅ SECURITY FIX (audit run-1, notification-url.window-open
-   * .missing-scheme-policy): legacy rows could carry any scheme — only
-   * relative paths or http(s) URLs are ever opened. */
+   * ✅ DEEP-LINK FIX (owner report 2026-12-01): legacy persisted records still
+   * carry the pre-path-routing targets ("/admin?tab=users" → dashboard tab,
+   * "/login" acceptance greeting) — every open normalizes the URL first so an
+   * old record still lands on the screen its action happens on. Unsafe
+   * schemes normalize to null → the row only marks read, never navigates. */
   const openTarget = useCallback(() => {
     if (!record.url) return;
-    if (record.url.startsWith("/")) {
-      navigate(record.url);
-    } else if (/^https?:\/\//i.test(record.url)) {
-      window.open(record.url, "_blank", "noopener,noreferrer");
+    const url = normalizeNotificationUrl(record.url);
+    if (!url) return;
+    if (url.startsWith("/")) {
+      navigate(url);
+    } else {
+      window.open(url, "_blank", "noopener,noreferrer");
     }
   }, [record.url, navigate]);
 
@@ -1299,8 +1304,20 @@ function NotificationRow({
           {record.message}
         </p>
         <div className="mt-1.5 flex items-center justify-between gap-2">
-          <p className="text-[11px] text-[#475569]">
+          <p className="flex items-center gap-1 text-[11px] text-[#475569]">
             {relativeTime(record.timestamp, lang)}
+            {/* ✅ ACTION HINT (owner directive 2026-12-01): rows with a valid
+                destination show a subtle "opens" affordance — the row always
+                marked read on click, but these rows ALSO navigate. */}
+            {record.url && isSafeNotificationUrl(record.url) && (
+              <span
+                className="flex items-center gap-0.5 text-[10px] font-semibold text-[#06b6d4]/70"
+                aria-hidden="true"
+              >
+                {lang === "ar" ? "افتح" : "Open"}
+                <ArrowUpRight className={lang === "ar" ? "h-3 w-3 -scale-x-100" : "h-3 w-3"} />
+              </span>
+            )}
           </p>
           {record.channelUrl && isSafeNotificationUrl(record.channelUrl) && (
             <a
@@ -1594,8 +1611,23 @@ export default function NotificationCenter() { // NOSONAR — large component wi
     if (!("serviceWorker" in navigator)) return;
     const handler = (event: MessageEvent) => {
       if (event.data?.type === "NOTIFICATION_CLICKED" && typeof event.data.url === "string") {
-        const url = event.data.url as string;
-        if (url.startsWith("/")) navigate(url);
+        const raw = event.data.url as string;
+        // ✅ DEEP-LINK FIX (owner report 2026-12-01): older SW builds posted
+        // ABSOLUTE same-origin URLs — the router silently dropped them (tab
+        // focused, nothing opened). Accept both forms: absolute same-origin →
+        // path, then normalize legacy "/admin?tab=…" links before navigating.
+        let path = raw;
+        if (/^https?:\/\//i.test(raw)) {
+          try {
+            const parsed = new URL(raw);
+            if (parsed.origin !== window.location.origin) return;
+            path = parsed.pathname + parsed.search + parsed.hash;
+          } catch {
+            return;
+          }
+        }
+        const url = normalizeNotificationUrl(path);
+        if (url && url.startsWith("/")) navigate(url);
       }
     };
     navigator.serviceWorker.addEventListener("message", handler);
