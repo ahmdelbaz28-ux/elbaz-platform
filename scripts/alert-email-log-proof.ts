@@ -66,11 +66,10 @@ const reader = (stream.body as unknown as ReadableStream<Uint8Array>).getReader(
 const dec = new TextDecoder();
 let buf = "";
 let seen = "";
-// Consume the SSE stream in the background — intentionally detached with
-// `void` (top-level await here would BLOCK the registration below; the reader
-// loop swallows every error itself, so the promise can never reject).
-// ✅ S7785 (Sonar): no promise chain — `void` marks the intentional detach.
-void (async () => {
+// ✅ S7785 (Sonar): a NAMED async function + void detach — no IIFE, no
+// promise chain. Top-level await here would BLOCK the registration below;
+// the reader loop swallows every error itself, so it can never reject.
+async function consumeLogStream(): Promise<void> {
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -84,7 +83,8 @@ void (async () => {
       buf = buf.slice(buf.lastIndexOf("\n") + 1);
     }
   } catch { /* stream ended */ }
-})();
+}
+void consumeLogStream();
 
 // Give the stream a moment to attach, then trigger the registration.
 await new Promise((r) => setTimeout(r, 4000));

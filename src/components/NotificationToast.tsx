@@ -105,7 +105,11 @@ function ToastItem({
 
   return (
     <div
-      role="alert"
+      // ✅ S6847/S6845 (Sonar): an actionable card IS an interactive element —
+      // it gets role="button" (mouse + keyboard handlers + tabIndex belong on
+      // it). Pure announcements keep role="alert". aria-live="polite" stays
+      // on BOTH so screen readers announce new toasts either way.
+      role={toast.onOpen ? "button" : "alert"}
       aria-live="polite"
       dir={isRTL ? "rtl" : "ltr"}
       // ✅ MOBILE COMPACT (owner report 2026-11-26): the card used to be a

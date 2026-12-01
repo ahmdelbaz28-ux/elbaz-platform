@@ -41,7 +41,9 @@ const LEGACY_ADMIN_TAB_RE = /^\/admin\?(?:[^#]*&)?tab=([a-z0-9-]+)(?:&([^#]*))?(
  */
 export function normalizeNotificationUrl(url: string): string | null {
   if (!isSafeNotificationUrl(url)) return null;
-  const match = url.match(LEGACY_ADMIN_TAB_RE);
+  // ✅ S6594 (Sonar): RegExp.exec instead of String.match — same result,
+  // without the nullish-array union noise.
+  const match = LEGACY_ADMIN_TAB_RE.exec(url);
   if (!match) return url;
   const [, tab, rest, hash] = match;
   const query = rest ? `?${rest}` : "";
