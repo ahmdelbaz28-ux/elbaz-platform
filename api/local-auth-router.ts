@@ -9,7 +9,8 @@ import { z } from "zod";
 import { AuthMeOutput, evictUserAuthCache } from "./context.js";
 // ✅ ADMIN APPROVAL GATE (owner directive, 2026-11-24): server-side gate on
 // login + the owner alert fan-out on registration.
-import { approvalGateVerdict, notifyAdminsOfRegistration } from "./lib/approval.js";
+import { getApprovalGateConfig } from "./lib/approval-gate-config";
+import { approvalGateVerdict, notifyAdminsOfRegistration, type ApprovalGateMode } from "./lib/approval.js";
 import { getClientIpFromHeaders } from "./lib/client-ip";
 // ✅ SECURITY FIX: Import auth cookie helpers for httpOnly cookie auth
 import { AUTH_COOKIE_NAME, clearAuthCookies, serializeAuthCookie, serializeAuthFlagCookie } from "./lib/cookies";
@@ -399,6 +400,15 @@ export const localAuthRouter = createRouter({
         ]);
 
         let userId: number;
+        // ✅ OWNER SWITCH (2026-12-01): the approval-gate toggle decides the
+        // initial status. Gate ON (default — the owner contract): the row lands
+        // 'pending' exactly as before. Gate OFF: the account approves itself
+        // immediately (stamp decidedAt) so it never sits in a queue the owner
+        // explicitly switched off — and it stays approved when the gate returns.
+        const gateCfg = await getApprovalGateConfig();
+        const initialApprovalFields = gateCfg.enabled
+          ? { approvalStatus: "pending" as const }
+          : { approvalStatus: "approved" as const, approvalDecidedAt: new Date() };
         try {
           const insertResult = await db.insert(users).values({
             username: input.username,
@@ -410,7 +420,9 @@ export const localAuthRouter = createRouter({
             // or rejects from the dashboard / approval email BEFORE any
             // session can exist. The column default grandfathers pre-gate
             // accounts; only this explicit insert creates pending ones.
-            approvalStatus: "pending",
+            // ✅ OWNER SWITCH: the literal pending/approved pair below is
+            // driven by the LIVE gate mode (see initialApprovalFields above).
+            ...initialApprovalFields,
           });
           const resultArr = Array.isArray(insertResult) ? insertResult : [insertResult];
           userId = Number(resultArr[0]?.insertId);
@@ -436,7 +448,9 @@ export const localAuthRouter = createRouter({
 
         const responseData: AuthResponse = {
           user: { id: userId, username: input.username, name: input.name || input.username },
-          pendingApproval: true,
+          // ✅ OWNER SWITCH: with the gate OFF the account is already approved —
+          // the register page tells the user they can sign in right away.
+          pendingApproval: gateCfg.enabled,
         };
 
         // ── Send email verification if user registered with an email ────────
@@ -458,24 +472,29 @@ export const localAuthRouter = createRouter({
         // (the account cannot sign in yet — the drip lands when the owner
         // approves, see admin-users approveUser).
 
-        logger.info("Registration successful — pending admin approval", { userId, username: input.username, email: maskEmail(safeEmail) });
+        logger.info(gateCfg.enabled ? "Registration successful — pending admin approval" : "Registration successful — gate open, account approved directly", { userId, username: input.username, email: maskEmail(safeEmail) });
 
         // ── ADMIN APPROVAL GATE: alert the owner (best-effort) ──────────────
         // In-app admin stream (toast + chime on the owner's open clients)
         // + the approval email with signed accept/reject links. Never blocks
         // the registration response.
-        void notifyAdminsOfRegistration({
-          userId,
-          username: input.username,
-          name: input.name || input.username,
-          email: safeEmail,
-          frontendUrl: env.FRONTEND_URL,
-        }).catch((notifyErr) => {
-          logger.warn("[Auth] admin approval notification failed (best-effort)", {
+        // ✅ OWNER SWITCH: with the gate OFF there is nothing to approve — a
+        // "join request" alert would be a lie. Direct-entry registrations log
+        // quietly instead.
+        if (gateCfg.enabled) {
+          void notifyAdminsOfRegistration({
             userId,
-            error: notifyErr instanceof Error ? notifyErr.message : String(notifyErr),
+            username: input.username,
+            name: input.name || input.username,
+            email: safeEmail,
+            frontendUrl: env.FRONTEND_URL,
+          }).catch((notifyErr) => {
+            logger.warn("[Auth] admin approval notification failed (best-effort)", {
+              userId,
+              error: notifyErr instanceof Error ? notifyErr.message : String(notifyErr),
+            });
           });
-        });
+        }
 
         return responseData;
       } catch (err) {
@@ -596,7 +615,12 @@ export const localAuthRouter = createRouter({
       // while this response deliberately issues NO token and NO cookies.
       // A pending user retrying does NOT burn the per-account failure
       // throttle (this is not a credential failure).
-      const gate = approvalGateVerdict(user);
+      // ✅ OWNER SWITCH (2026-12-01): the gate verdict runs in the LIVE mode —
+      // when the owner switched the gate OFF, pending accounts sign in
+      // directly (rejected accounts stay blocked). The config read is
+      // cache-backed and fails closed (gate ON) on any error.
+      const gateMode: ApprovalGateMode = (await getApprovalGateConfig()).enabled ? "approval_required" : "open";
+      const gate = approvalGateVerdict(user, gateMode);
       if (!gate.allowed) {
         logger.info("[Auth] login blocked by approval gate", { userId: user.id, gate: gate.gate });
         throw new TRPCError({

@@ -19,7 +19,8 @@ import { eq } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 // ✅ ADMIN APPROVAL GATE (owner directive, 2026-11-24): Google sign-in is a
 // session-issuance path — pending/rejected accounts get NO session here.
-import { approvalGateVerdict, type GateUser, notifyAdminsOfRegistration } from "./lib/approval.js";
+import { approvalGateVerdict, type GateUser, type ApprovalGateMode, notifyAdminsOfRegistration } from "./lib/approval.js";
+import { getApprovalGateConfig } from "./lib/approval-gate-config";
 import { getClientIpFromHono as getClientIp } from "./lib/client-ip";
 import { serializeAuthCookie, serializeAuthFlagCookie, serializeIdentitySwitchCookie } from "./lib/cookies";
 import { env } from "./lib/env";
@@ -496,6 +497,14 @@ googleAuthRouter.get("/callback", async (c) => { // NOSONAR — complex function
 
         const newUsername = await ensureUniqueUsername(db, baseUsername);
 
+        // ✅ OWNER SWITCH (2026-12-01): gate OFF → the Google sign-up approves
+        // itself (decidedAt stamped) and the session below is issued directly;
+        // gate ON (default) → same pending queue as before.
+        const gateCfg = await getApprovalGateConfig();
+        const initialApprovalFields = gateCfg.enabled
+          ? { approvalStatus: "pending" as const }
+          : { approvalStatus: "approved" as const, approvalDecidedAt: new Date() };
+
         const insertResult = await db.insert(users).values({
           username: newUsername,
           passwordHash: null,
@@ -504,30 +513,36 @@ googleAuthRouter.get("/callback", async (c) => { // NOSONAR — complex function
           email: googleEmail,
           avatar: googlePicture || null,
           // ✅ ADMIN APPROVAL GATE: Google OAuth sign-ups join the same queue.
-          approvalStatus: "pending",
+          // ✅ OWNER SWITCH: the pending/approved pair is driven by the LIVE
+          // gate mode (see initialApprovalFields above).
+          ...initialApprovalFields,
         });
 
         const resultArr = Array.isArray(insertResult) ? insertResult : [insertResult];
         userId = Number(resultArr[0]?.insertId);
         username = newUsername;
         userRole = "user";
-        approvalStatusForGate = "pending";
+        approvalStatusForGate = gateCfg.enabled ? "pending" : "approved";
         newlyCreated = true;
-        logger.info("[GoogleAuth/OAuth] new user created (pending approval)", { userId, username, email: maskEmail(googleEmail) });
+        logger.info(gateCfg.enabled ? "[GoogleAuth/OAuth] new user created (pending approval)" : "[GoogleAuth/OAuth] new user created (gate open — approved directly)", { userId, username, email: maskEmail(googleEmail) });
         // Owner alert (in-app stream + email with signed action links) —
         // best-effort, never blocks the redirect below.
-        void notifyAdminsOfRegistration({
-          userId,
-          username,
-          name: googleName || username,
-          email: googleEmail,
-          frontendUrl: env.FRONTEND_URL,
-        }).catch((notifyErr) => {
-          logger.warn("[GoogleAuth/OAuth] admin approval notification failed (best-effort)", {
+        // ✅ OWNER SWITCH: no "join request" alert while the gate is OFF —
+        // there is nothing pending to approve.
+        if (gateCfg.enabled) {
+          void notifyAdminsOfRegistration({
             userId,
-            error: notifyErr instanceof Error ? notifyErr.message : String(notifyErr),
+            username,
+            name: googleName || username,
+            email: googleEmail,
+            frontendUrl: env.FRONTEND_URL,
+          }).catch((notifyErr) => {
+            logger.warn("[GoogleAuth/OAuth] admin approval notification failed (best-effort)", {
+              userId,
+              error: notifyErr instanceof Error ? notifyErr.message : String(notifyErr),
+            });
           });
-        });
+        }
       }
     }
 
@@ -535,7 +550,10 @@ googleAuthRouter.get("/callback", async (c) => { // NOSONAR — complex function
     // is a session-issuance path — pending/rejected accounts are redirected
     // back with a marker the login page renders as the respectful "under
     // review" / "rejected" panel. No token, no cookies are issued.
-    const gate = approvalGateVerdict({ id: userId, username, role: userRole, approvalStatus: approvalStatusForGate });
+    // ✅ OWNER SWITCH: the verdict runs in the LIVE mode — gate OFF releases
+    // pending accounts (never rejected ones); fails closed to gate ON.
+    const oauthGateMode: ApprovalGateMode = (await getApprovalGateConfig()).enabled ? "approval_required" : "open";
+    const gate = approvalGateVerdict({ id: userId, username, role: userRole, approvalStatus: approvalStatusForGate }, oauthGateMode);
     if (!gate.allowed) {
       logger.warn("[GoogleAuth/OAuth] Sign-in refused by approval gate", { userId, gate: gate.gate });
       // FIX (owner review 2026-11-24): the marker must land on /login — only
@@ -624,7 +642,10 @@ function buildUserResponseData(user: { id: number; username: string; name: strin
 async function issueSessionForUser(c: any, user: { id: number; username: string; role: string; tokenVersion: number; approvalStatus?: string | null }, logLabel: string): Promise<string> {
   // ✅ ADMIN APPROVAL GATE (owner directive, 2026-11-24): Google sign-in can
   // never become the side door around the owner's approval. Fail-closed.
-  const gate = approvalGateVerdict(user as GateUser);
+  // ✅ OWNER SWITCH: verdict runs in the LIVE gate mode — gate OFF releases
+  // pending accounts; rejected accounts stay blocked in every mode.
+  const gateMode: ApprovalGateMode = (await getApprovalGateConfig()).enabled ? "approval_required" : "open";
+  const gate = approvalGateVerdict(user as GateUser, gateMode);
   if (!gate.allowed) {
     logger.warn("[GoogleAuth] Sign-in refused by approval gate", { userId: user.id, gate: gate.gate });
     throw new ApprovalGateError(gate.gate);
@@ -730,10 +751,13 @@ async function tryLinkByEmail(
   return issueSessionResponse(c, user, "Google auth — linked to existing account");
 }
 
-/** Step 3 — create the pending-approval account from the Google profile and
- *  alert the owner best-effort. NO session for a pending account — the GIS
- *  response mirrors the local-register contract (the client renders the
- *  respectful "under review" panel). */
+/** Step 3 — create the account from the Google profile and alert the owner
+ *  best-effort (only while the gate is ON). NO session is issued here for a
+ *  pending account — the GIS response mirrors the local-register contract
+ *  (the client renders the respectful "under review" panel).
+ *  ✅ OWNER SWITCH (2026-12-01): with the gate OFF the account is created
+ *  APPROVED, and the caller proceeds to issue its session immediately —
+ *  the response below only reports "pending" while the gate is ON. */
 async function createPendingGoogleUser(
   c: Context,
   db: AppDb,
@@ -744,6 +768,13 @@ async function createPendingGoogleUser(
 
   const username = await ensureUniqueUsername(db, baseUsername);
 
+  // ✅ OWNER SWITCH (2026-12-01): gate OFF → the sign-up approves itself
+  // (decidedAt stamped); gate ON (default) → the same approval queue.
+  const gateCfg = await getApprovalGateConfig();
+  const initialApprovalFields = gateCfg.enabled
+    ? { approvalStatus: "pending" as const }
+    : { approvalStatus: "approved" as const, approvalDecidedAt: new Date() };
+
   const insertResult = await db.insert(users).values({
     username: username,
     passwordHash: null,
@@ -752,7 +783,8 @@ async function createPendingGoogleUser(
     email: profile.googleEmail,
     avatar: profile.googlePicture || null,
     // ✅ ADMIN APPROVAL GATE: Google sign-ups join the same approval queue.
-    approvalStatus: "pending",
+    // ✅ OWNER SWITCH: pending/approved pair driven by the LIVE gate mode.
+    ...initialApprovalFields,
   });
 
   const resultArr = Array.isArray(insertResult) ? insertResult : [insertResult];
@@ -763,20 +795,35 @@ async function createPendingGoogleUser(
     return c.json({ success: false, error: "Account creation failed" }, 500);
   }
 
-  logger.info("Google auth — new user created (pending approval)", { userId, username, email: maskEmail(profile.googleEmail) });
-  void notifyAdminsOfRegistration({
-    userId,
-    username,
-    name: profile.googleName || username,
-    email: profile.googleEmail,
-    frontendUrl: env.FRONTEND_URL,
-  }).catch((notifyErr) => {
-    logger.warn("[GoogleAuth] admin approval notification failed (best-effort)", {
+  logger.info(gateCfg.enabled ? "Google auth — new user created (pending approval)" : "Google auth — new user created (gate open — approved directly)", { userId, username, email: maskEmail(profile.googleEmail) });
+  // ✅ OWNER SWITCH: no "join request" alert while the gate is OFF.
+  if (gateCfg.enabled) {
+    void notifyAdminsOfRegistration({
       userId,
-      error: notifyErr instanceof Error ? notifyErr.message : String(notifyErr),
+      username,
+      name: profile.googleName || username,
+      email: profile.googleEmail,
+      frontendUrl: env.FRONTEND_URL,
+    }).catch((notifyErr) => {
+      logger.warn("[GoogleAuth] admin approval notification failed (best-effort)", {
+        userId,
+        error: notifyErr instanceof Error ? notifyErr.message : String(notifyErr),
+      });
     });
-  });
+  }
 
+  // ✅ OWNER SWITCH: while the gate is OFF the account is already approved —
+  // issue its session through the SAME pipeline as every other Google
+  // sign-in (gate verdict passes: approved) instead of stopping at a
+  // "pending" response that would be a lie.
+  if (!gateCfg.enabled) {
+    const [row] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+    if (!row) {
+      logger.error("Google auth — gate-open row re-read failed right after insert", { userId });
+      return c.json({ success: false, error: "Account creation failed" }, 500);
+    }
+    return issueSessionResponse(c, row, "Google auth — gate open, direct session");
+  }
   return c.json({ success: false, pendingApproval: true, error: "approval_pending" }, 403);
 }
 

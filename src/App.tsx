@@ -346,7 +346,16 @@ export default function App() {
 
 
                 {/* ── Admin Route (requires admin role) ── */}
+                {/* ✅ URL-SYNCED TABS (owner report 2026-12-01): /admin/:tabId
+                    makes every dashboard tab a real history entry — the phone's
+                    back button returns to the previous screen instead of
+                    exiting the site, and tabs are deep-linkable
+                    (/admin/users, /admin/payments…). Unknown slugs render the
+                    dashboard inside Admin.tsx. */}
                 <Route path="/admin" element={
+                  <ProtectedRoute requireAdmin><Admin /></ProtectedRoute>
+                } />
+                <Route path="/admin/:tabId" element={
                   <ProtectedRoute requireAdmin><Admin /></ProtectedRoute>
                 } />
 
