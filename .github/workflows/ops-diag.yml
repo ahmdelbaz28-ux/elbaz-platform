@@ -1,0 +1,83 @@
+# OPS DIAG (2026-12-02 review task) — dispatch-only, read-only diagnostics.
+# Prints ONLY parsed, non-secret fields: token role/scopes, Space variable
+# keys (values included — variables are non-secret config), Space secret
+# NAMES (values are never returned by the API), and a filtered tail of the
+# Space run log (auth/approval/recovery lines) so pending-approval and
+# recovery-lever activity can be correlated with CI probe attempts.
+name: Ops diag (token + space state)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Token identity check (current + candidate) — masked, read-only
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_TOKEN_CANDIDATE: ${{ secrets.HF_TOKEN_CANDIDATE }}
+        run: |
+          check () {
+            local label="$1" tok="$2"
+            echo "=== $label ==="
+            if [ -z "$tok" ]; then echo "(not set)"; return 0; fi
+            RESP=$(curl -s --max-time 20 -H "Authorization: Bearer $tok" \
+              "https://huggingface.co/api/whoami-v2")
+            echo "$RESP" | python3 -c '
+import sys, json
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print("  (non-JSON response — rate limited or invalid)"); sys.exit(0)
+print("  user:", d.get("name"))
+auth = (d.get("auth") or {}).get("accessToken") or {}
+print("  token type:", auth.get("type"), "| role:", auth.get("role"))
+fg = (auth.get("fineGrained") or {})
+glob = fg.get("global") or []
+print("  global:", ",".join(glob) if glob else "(none)")
+repo = (fg.get("scoped") or {}).get("repo") or {}
+items = repo.get("itemPermissions") or []
+for it in items:
+    print("  scope:", json.dumps(it))
+'
+          }
+          check "current GH secret HF_TOKEN" "$HF_TOKEN"
+          check "candidate HF_TOKEN_CANDIDATE" "$HF_TOKEN_CANDIDATE"
+      - name: Space variables + secret names
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          echo "=== variables (key=value, non-secret config) ==="
+          curl -s --max-time 20 -H "Authorization: Bearer $HF_TOKEN" \
+            "https://huggingface.co/api/spaces/ahmdelbaz28/AHMDRTAP/variables" | head -c 1500; echo
+          echo "=== secret names only ==="
+          curl -s --max-time 20 -H "Authorization: Bearer $HF_TOKEN" \
+            "https://huggingface.co/api/spaces/ahmdelbaz28/AHMDRTAP/secrets" | python3 -c '
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    names = [x["key"] if isinstance(x, dict) else x for x in d] if isinstance(d, list) else list(d.keys())
+    for n in names: print("  -", n)
+except Exception as e:
+    print("  parse-fail:", e)
+'
+      - name: Space run log tail (auth/approval/recovery lines)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          echo "=== filtered run log (last 200 lines, auth+admin+recovery) ==="
+          curl -sL --max-time 25 -H "Authorization: Bearer $HF_TOKEN" \
+            "https://huggingface.co/api/spaces/ahmdelbaz28/AHMDRTAP/logs/run?limit=200" \
+          | python3 -c '
+import sys, re
+pat = re.compile(r"auth|login|approval|recovery|admin|CONFIG_ERROR|collision|boot", re.I)
+hits = 0
+for line in sys.stdin:
+    line = line.rstrip()
+    if line and pat.search(line):
+        print(line[:300]); hits += 1
+        if hits >= 60: break
+if hits == 0: print("(no matching lines)")
+'
