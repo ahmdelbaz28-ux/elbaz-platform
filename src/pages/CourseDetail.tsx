@@ -35,7 +35,6 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import CourseReviews from "@/components/CourseReviews";
 import Seo from "@/components/SEO";
-import SubscribeGate from "@/components/SubscribeGate";
 import { Button } from "@/components/ui/button";
 import YouTubeLessonPlayer from "@/components/YouTubeLessonPlayer";
 import { useAuth } from "@/hooks/useAuth";
@@ -43,13 +42,6 @@ import { useTranslation } from "@/hooks/useTranslation";
 import { useWatchTracker } from "@/hooks/useWatchTracker";
 import { trackEvent, trackLearning, trackPlatform } from "@/lib/clarity";
 import { useScreenDetails } from "@/lib/screen-context";
-import {
-  clearSubscribeTicket,
-  clearSubscribeUnlock,
-  getStoredSubscribeTicket,
-  isSubscribeUnlocked,
-  unlockSubscribe,
-} from "@/lib/subscribe-gate";
 import { trpc } from "@/providers/trpc";
 
 const QuizComponent = lazy(() => import("@/components/QuizComponent"));
@@ -797,69 +789,38 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
   const isEnrolled = enrollmentStatus?.enrolled ?? false;
   const isCourseCompleted = enrollmentStatus?.isCompleted ?? false;
 
-  // ── Subscribe-to-the-channel gate (HARD gate before any playback) ───────
-  // Owner contract (2026): NO video opens until the viewer completes the
-  // subscribe flow — the gate has no skip button (see SubscribeGate.tsx).
-  // Config lives in siteSettings section "subscribeGate" (admin-editable):
-  //   enabled: "true"|"false" · channelUrl · days (unlock window).
-  // Defaults keep the gate ON with the channel's known handle so the feature
-  // works even before the owner opens the settings panel.
-  //
-  // SERVER-ANCHORED (2026): the unlock is a server-signed ticket issued by
-  // course.completeSubscribeUnlock; lessonVideo/previewVideo verify it and
-  // answer SUBSCRIBE_REQUIRED otherwise. While gated the client never even
-  // ASKS for the video — no URL, no id, no presigned link in the network tab.
-  const { data: subGateCfg } = trpc.settings.getSection.useQuery(
-    { section: "subscribeGate" },
-    { staleTime: 5 * 60_000 },
-  );
-  const gateEnabled = subGateCfg?.enabled !== "false"; // default ON
-  const gateDaysRaw = Number.parseInt(subGateCfg?.days ?? "", 10);
-  const gateDays = Number.isFinite(gateDaysRaw) && gateDaysRaw >= 1 ? gateDaysRaw : 30;
-  const gateChannel = subGateCfg?.channelUrl?.trim() || "https://www.youtube.com/@AhmedElbazEng";
-  const [gateUnlocked, setGateUnlocked] = useState(() => isSubscribeUnlocked());
-  const [subTicket, setSubTicket] = useState(() => getStoredSubscribeTicket());
-  const subscribeGateActive = gateEnabled && !gateUnlocked;
-  const handleGateUnlocked = useCallback(() => {
-    unlockSubscribe(gateDays);
-    // The gate stored the server-issued ticket right before calling us.
-    setSubTicket(getStoredSubscribeTicket());
-    setGateUnlocked(true);
-  }, [gateDays]);
-
-  const { data: authedVideoData, isLoading: authedVideoLoading, error: lessonVideoError } = trpc.course.lessonVideo.useQuery(
-    { lessonId: activeLesson || 0, subTicket: subTicket ?? undefined },
+  // ✅ OWNER CONTRACT (2026-12-03): the subscribe-to-the-channel gate is
+  // GONE — clicking a lesson fetches its video directly and plays. No
+  // settings query, no unlock ticket, no SUBSCRIBE_REQUIRED self-heal.
+  const { data: authedVideoData, isLoading: authedVideoLoading, error: lessonVideoError, refetch: refetchLessonVideo } = trpc.course.lessonVideo.useQuery(
+    { lessonId: activeLesson || 0 },
     {
-      enabled: !!activeLesson && isAuthenticated && !subscribeGateActive,
-      // A SUBSCRIBE_REQUIRED rejection is a state, not a hiccup — no retry:
-      // the self-heal below re-locks the device immediately.
-      retry: (failureCount, error) =>
-        !String(error?.message || "").includes("SUBSCRIBE_REQUIRED") && failureCount < 2,
+      enabled: !!activeLesson && isAuthenticated,
+      retry: (failureCount) => failureCount < 2,
     },
   );
 
-  // ── Self-heal: the server is the source of truth for the unlock ──
-  // If the server rejects the presented ticket (expired / rotated secret /
-  // forged localStorage marker), the device re-locks immediately and the
-  // gate takes the video slot again. No reload needed.
-  const subscribeRequired =
-    String(lessonVideoError?.message || "").includes("SUBSCRIBE_REQUIRED");
-  useEffect(() => {
-    if (!subscribeRequired) return;
-    // Storage purge is plain I/O; the two setState calls below are the
-    // sanctioned escape hatch (same pattern as Admin.tsx): react-query v5
-    // removed per-query onError, and "re-lock on external rejection" is
-    // exactly the documented external-store case — an effect is the only
-    // hook that sees the query error without re-render loops.
-    clearSubscribeUnlock(); // clears marker AND ticket
-    clearSubscribeTicket();
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSubTicket(null);
-    setGateUnlocked(false);
-  }, [subscribeRequired]);
-
   const videoData = authedVideoData;
   const videoLoading = authedVideoLoading;
+
+  // ─── Scroll-to-player on lesson pick ────
+  // On phones the lesson list sits BELOW the video area (stacked layout);
+  // tapping a lesson name must bring the player back into view — otherwise
+  // the viewer has no idea the video above already switched. On desktop the
+  // player is side-by-side with the list and already visible: no scroll.
+  // A docked mini-player is expanded first, so the user lands on the real
+  // player, and a playing docked video would otherwise keep playing hidden.
+  const scrollPlayerIntoView = useCallback(() => {
+    setIsMiniPlayer(false);
+    const shell = playerShellRef.current;
+    if (!shell) return;
+    const rect = shell.getBoundingClientRect();
+    const margin = 80; // sticky header allowance — “visible” means fully on screen
+    const inView = rect.top >= -margin && rect.bottom <= (globalThis.innerHeight || 0) + margin;
+    if (!inView) {
+      shell.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, []);
 
   // ─── Floating mini-player (YouTube-style dock-while-scrolling) ───
   // One IntersectionObserver on the player shell. Scrolling past a PLAYING
@@ -1479,23 +1440,7 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
                     </div>
                   )}
 
-                  {subscribeGateActive && activeLesson && !!activeLessonData && canAccessLesson(activeLessonData) && (
-                    /* NOT aspect-video: combined with min-height, the ratio
-                       transfers 400px→711px width on phones (panel wider than
-                       the screen). The gate is a panel, not a screen — plain
-                       width + min-height keeps it inside the card on every
-                       viewport; wide screens get the same comfortable panel. */
-                    <div className="w-full min-h-[400px]">
-                      <SubscribeGate
-                        lang={lang}
-                        channelUrl={gateChannel}
-                        days={gateDays}
-                        onUnlocked={handleGateUnlocked}
-                      />
-                    </div>
-                  )}
-
-                  {isVideoReady && !subscribeGateActive && !isYouTubeLesson && (
+                  {isVideoReady && !isYouTubeLesson && (
                     <ProtectedVideoPlayer
                       ref={playerRef}
                       videoUrl={videoData.videoUrl}
@@ -1511,7 +1456,7 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
                     />
                   )}
 
-                  {isVideoReady && !subscribeGateActive && isYouTubeLesson && (
+                  {isVideoReady && isYouTubeLesson && (
                     <YouTubeLessonPlayer
                       key={videoData.youtubeId!}
                       videoId={videoData.youtubeId!}
@@ -1546,7 +1491,31 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
                     </div>
                   )}
 
-                  {activeLesson && !!activeLessonData && canAccessLesson(activeLessonData) && !subscribeGateActive && !videoLoading && !videoData?.videoUrl && (
+                  {/* ✅ ROOT-CURE (2026-12-03, dead-end "video not available"):
+                      a failed lessonVideo fetch (network / 503 / R2 hiccup) is
+                      RETRYABLE — never again folded into the same dead-end
+                      message as a lesson that genuinely has no video. */}
+                  {activeLesson && !!activeLessonData && canAccessLesson(activeLessonData) && !videoLoading && !!lessonVideoError && (
+                    <div className="flex aspect-video items-center justify-center bg-gradient-to-br from-[#0f172a] to-[#1e293b]">
+                      <div className="px-6 text-center">
+                        <AlertCircle className="mx-auto h-12 w-12 text-[#f59e0b]" />
+                        <p className="mt-3 text-sm font-medium text-[#f0f4f8]">
+                          {lang === "en"
+                            ? "Couldn't load this video — check your connection"
+                            : "تعذّر تحميل الفيديو — تأكد من الاتصال"}
+                        </p>
+                        <Button
+                          className="mt-4 bg-gradient-to-r from-[#06b6d4] to-[#0891b2] text-[#0a0e17]"
+                          onClick={() => { void refetchLessonVideo(); }}
+                          data-testid="lesson-video-retry"
+                        >
+                          {lang === "en" ? "Try Again" : "حاول مرة أخرى"}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {activeLesson && !!activeLessonData && canAccessLesson(activeLessonData) && !videoLoading && !lessonVideoError && !videoData?.videoUrl && (
                     <div className="flex aspect-video items-center justify-center bg-gradient-to-br from-[#0f172a] to-[#1e293b]">
                       <div className="text-center">
                         <PlayCircle className="mx-auto h-12 w-12 text-[#06b6d4]" />
@@ -1564,7 +1533,9 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
                         <div className="text-center">
                           {/* ✅ OWNER CONTRACT (2026-11-22): a guest who clicks ANY
                               lesson hits the LOGIN wall first — no preview, no
-                              subscribe-gate, no playback without an account. */}
+                              playback without an account.
+                              ✅ OWNER CONTRACT (2026-12-03): after login there is
+                              NO subscribe-to-channel gate — the video plays. */}
                           {!isAuthenticated && activeLesson ? (
                             <>
                               <Lock className="mx-auto h-12 w-12 text-[#f59e0b]" />
@@ -1820,6 +1791,11 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
                         if (selectable) {
                           setActiveLesson(lesson.id);
                           setShowQuiz(false);
+                          // ✅ UX (owner request 2026-12-03): tapping a lesson
+                          // name must land the viewer ON the video — expand a
+                          // docked mini-player and scroll the player into
+                          // view (phones: the list sits below the screen).
+                          scrollPlayerIntoView();
                         }
                       }}
                       // ✅ a11y: only rows that genuinely can't be opened are

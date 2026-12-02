@@ -701,38 +701,6 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   const [grantQuery, setGrantQuery] = useState("");
   const { data: grantUsers } = trpc.admin.searchUsers.useQuery({ q: grantQuery }, { enabled: !!rosterCourse && grantQuery.trim().length >= 2 });
 
-  // ── Subscribe-gate settings (siteSettings section "subscribeGate") ──
-  const { data: subGateCfgData } = trpc.settings.getSection.useQuery(
-    { section: "subscribeGate" },
-    { enabled: !!isAdmin && activeTab === "courses" },
-  );
-  const [subGateForm, setSubGateForm] = useState({ enabled: true, channelUrl: "https://www.youtube.com/@AhmedElbazEng", days: 30 });
-  const [subGateLoaded, setSubGateLoaded] = useState(false);
-  useEffect(() => {
-    if (subGateCfgData && !subGateLoaded) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setSubGateForm({
-        enabled: subGateCfgData.enabled !== "false",
-        channelUrl: subGateCfgData.channelUrl?.trim() || "https://www.youtube.com/@AhmedElbazEng",
-        days: Math.max(1, Number.parseInt(subGateCfgData.days ?? "30", 10) || 30),
-      });
-      setSubGateLoaded(true);
-    }
-  }, [subGateCfgData, subGateLoaded]);
-  const bulkUpsertSubGate = trpc.settings.bulkUpsert.useMutation({
-    onSuccess: () => { utils.settings.getSection.invalidate(); toast.success(lang === "en" ? "Subscribe-gate settings saved" : "تم حفظ إعدادات بوابة الاشتراك"); },
-    onError: (err) => toast.error(err.message),
-  });
-  const saveSubGate = () => {
-    bulkUpsertSubGate.mutate({
-      section: "subscribeGate",
-      settings: [
-        { key: "enabled", value: String(subGateForm.enabled), type: "text", sortOrder: 1 },
-        { key: "channelUrl", value: subGateForm.channelUrl.trim(), type: "url", sortOrder: 2 },
-        { key: "days", value: String(Math.max(1, Math.floor(subGateForm.days) || 30)), type: "number", sortOrder: 3 },
-      ],
-    });
-  };
   // ── Articles (blog) management ──
   const { data: articlesData } = trpc.articles.adminList.useQuery(undefined, { enabled: !!isAdmin && activeTab === "articles" });
   const createArticle = trpc.articles.create.useMutation({ onSuccess: () => { utils.articles.adminList.invalidate(); setShowArticleForm(false); toast.success(lang === "en" ? "Article saved" : "تم حفظ المقال"); }, onError: (err) => toast.error(err.message) });
@@ -993,7 +961,6 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
     active: "bg-[rgba(16,185,129,0.15)] text-emerald-500",
     completed: "bg-[rgba(6,182,212,0.15)] text-accent-secondary",
   };
-  const subGateStateLabel = subGateForm.enabled ? bilingual("مفعّلة", "Enabled", isRTL) : bilingual("متوقفة", "Disabled", isRTL);
   const paymobModeSuffix = paymobStatusAdmin?.mode ? ` (${paymobStatusAdmin.mode})` : "";
   const paymobGatewayState = paymobStatusAdmin?.configured
     ? `${bilingual("مفعّلة", "configured", isRTL)}${paymobModeSuffix}`
@@ -1799,40 +1766,6 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                       </Button>
                       <Button onClick={() => setShowCourseForm(true)} className="bg-[#06b6d4] text-background hover:bg-[#0891b2]">
                         <Plus className="h-4 w-4 mr-1" />{isRTL ? "كورس جديد" : "New Course"}
-                      </Button>
-                    </div>
-                  </div>
-
-                  {/* ═══ Subscribe-gate: require channel subscription before watching ═══ */}
-                  <div className="rounded-xl border border-border bg-primary p-4" data-testid="subscribe-gate-settings">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <Youtube className="h-5 w-5 text-[#ff5f57]" />
-                        <div>
-                          <h3 className="text-sm font-semibold text-foreground">{isRTL ? "بوابة اشتراك القناة قبل المشاهدة (إجبارية)" : "Channel-subscription gate before playback (enforced)"}</h3>
-                          <p className="text-xs text-text-muted">{isRTL ? "شرط إجباري قبل أي فيديو: المستخدم لازم يدوس «اشتراك» في القناة الأول — من غير زر تخطي — وبعد الاشتراك مش هنرد اسأله لمدة تختارها" : "Enforced before ANY video: the viewer must press subscribe first — no skip button — then stays unlocked for a window you choose"}</p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Switch checked={subGateForm.enabled} onCheckedChange={(v) => setSubGateForm((f) => ({ ...f, enabled: v }))} data-testid="subscribe-gate-enabled" />
-                        <Label className="text-text-muted text-xs">{subGateStateLabel}</Label>
-                      </div>
-                    </div>
-                    {subGateForm.enabled && (
-                      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                        <div className="space-y-1 sm:col-span-2">
-                          <Label className="text-text-muted text-xs">{isRTL ? "رابط القناة على يوتيوب" : "YouTube channel URL"}</Label>
-                          <Input value={subGateForm.channelUrl} onChange={(e) => setSubGateForm((f) => ({ ...f, channelUrl: e.target.value }))} dir="ltr" placeholder="https://www.youtube.com/@AhmedElbazEng" className="border-border bg-background text-foreground" />
-                        </div>
-                        <div className="space-y-1">
-                          <Label className="text-text-muted text-xs">{isRTL ? "مدة عدم الإزعاج (أيام)" : "Re-ask window (days)"}</Label>
-                          <Input type="number" min={1} max={365} value={subGateForm.days} onChange={(e) => setSubGateForm((f) => ({ ...f, days: Number(e.target.value) }))} className="border-border bg-background text-foreground" />
-                        </div>
-                      </div>
-                    )}
-                    <div className="mt-3 flex justify-end">
-                      <Button size="sm" onClick={saveSubGate} disabled={bulkUpsertSubGate.isPending} className="bg-[#06b6d4] text-background">
-                        <Save className="h-3.5 w-3.5 mr-1" />{bulkUpsertSubGate.isPending ? bilingual("جارٍ الحفظ...", "Saving...", isRTL) : bilingual("حفظ الإعدادات", "Save settings", isRTL)}
                       </Button>
                     </div>
                   </div>

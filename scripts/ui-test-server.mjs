@@ -95,19 +95,18 @@ function serveFile(res, filePath, withRange = false, rangeHeader = "") {
   createReadStream(filePath).pipe(res);
 }
 
-// ── Subscribe-gate tRPC stubs (subscribe-gate E2E) ──────────────────────────
-// Mirrors the REAL server contract (owner contract 2026-11-22: LOGIN first):
+// ── Lesson-playback tRPC stubs (E2E) ──────────────────────────────
+// Mirrors the REAL server contract (owner contract 2026-11-22: LOGIN first;
+// owner contract 2026-12-03: NO subscribe gate):
 //   • guests NEVER get playback — the client shows the login wall and must
 //     not call any video procedure at all (previewVideo was REMOVED
 //     server-side; any stray call now answers NOT_FOUND like an unknown proc)
-//   • while the gate is enabled, lessonVideo answers 403 SUBSCRIBE_REQUIRED
-//     unless a ticket is presented, and completeSubscribeUnlock (AUTHED only)
-//     issues the ticket. Telemetry records what the client actually sent so
-//     the test can pin the wire contract:
-//   • pre-unlock ⇒ ZERO video fetches (the client must not even ask)
-//   • post-unlock ⇒ every video fetch carries the ticket
+//   • a signed-in lessonVideo call is answered with playback immediately —
+//     no ticket, no gate. Telemetry records what the client actually sent
+//     so the test can pin the wire contract:
+//   • guests ⇒ ZERO video fetches (the client must not even ask)
+//   • authed ⇒ one lessonVideo fetch per lesson pick, straight playback
 const trpcStub = {
-gateMode: "enabled", // "enabled" | "disabled"
 previewVideoCalls: [], // legacy telemetry — must stay EMPTY
 lessonVideoCalls: [],
 unauthVideoCalls: 0, // anonymous calls to any video/unlock procedure (must stay 0)
@@ -166,6 +165,15 @@ lessons: [
       videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
       type: "video",
     },
+    {
+      id: 102,
+      titleAr: "واجهة ETAP",
+      titleEn: "ETAP Interface",
+      isFree: true,
+      durationMinutes: 18,
+      videoUrl: "https://www.youtube.com/watch?v=9bZkp7q19f0",
+      type: "video",
+    },
 ],
 };
 
@@ -209,6 +217,12 @@ expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
 watermarkToken: "e2e-watermark",
 kind: "youtube",
 youtubeId: "dQw4w9WgXcQ",
+};
+
+const STUB_VIDEO_B = {
+...STUB_VIDEO,
+videoUrl: "https://www.youtube.com/embed/9bZkp7q19f0?origin=http://localhost:4173",
+youtubeId: "9bZkp7q19f0",
 };
 
 // ── Student-dashboard stubs (dashboard E2E) ──────────────────────────────────
@@ -455,7 +469,11 @@ switch (proc) {
 }
 }
 
-// ── Gate + auth-related procedures (subscribe-gate E2E) ──────────────────────
+// ── Video + auth-related procedures (lesson-playback E2E) ───────────────────
+// ✅ OWNER CONTRACT (2026-12-03): the subscribe gate is REMOVED — lessonVideo
+// answers immediately for signed-in users; completeSubscribeUnlock no longer
+// exists (unknown procedure); the subscribeGate settings section is no longer
+// public (mirrors the real server's BAD_REQUEST).
 function stubGateProc(proc, req, res, input) {
 switch (proc) {
     case "settings.getSection": {
@@ -463,11 +481,9 @@ switch (proc) {
         trpcSend(res, {});
         return true;
       }
-      trpcSend(res, {
-        enabled: trpcStub.gateMode === "disabled" ? "false" : "true",
-        days: "30",
-        channelUrl: "https://www.youtube.com/@AhmedElbazEng",
-      });
+      // Real server: deny-by-default section allowlist refines BEFORE the
+      // resolver — a non-public section is a BAD_REQUEST, never data.
+      trpcError(res, 400, "BAD_REQUEST", "Section not found", "settings.getSection");
       return true;
     }
     case "course.bySlug": {
@@ -491,35 +507,24 @@ switch (proc) {
     case "course.previewVideo": {
       // REMOVED server-side (owner contract 2026-11-22): no anonymous video
       // path exists. Telemetry-only — answered like an unknown procedure.
-      trpcStub.previewVideoCalls.push({ hasTicket: !!input?.subTicket, ticket: input?.subTicket ?? null });
+      trpcStub.previewVideoCalls.push({ hasTicket: false, ticket: null });
       trpcStub.unauthVideoCalls += 1;
       trpcError(res, 404, "NOT_FOUND", "No procedure found at path \"course.previewVideo\"", "course.previewVideo");
       return true;
     }
     case "course.lessonVideo": {
-      trpcStub.lessonVideoCalls.push({ hasTicket: !!input?.subTicket, ticket: input?.subTicket ?? null });
-      if (trpcStub.gateMode === "enabled" && !input?.subTicket) {
-        trpcError(res, 403, "FORBIDDEN",
-          "SUBSCRIBE_REQUIRED: subscribe to the YouTube channel first — lesson videos stay locked until the subscribe flow is done.",
-          "course.lessonVideo");
-        return true;
-      }
-      trpcSend(res, STUB_VIDEO);
+      // ✅ OWNER CONTRACT (2026-12-03): no gate — a signed-in lesson fetch is
+      // answered with playback immediately. Telemetry records the call. The
+      // fixture echoes a per-lesson video id so a lesson switch remounts the
+      // player exactly like production.
+      trpcStub.lessonVideoCalls.push({ hasTicket: false, ticket: null });
+      trpcSend(res, input?.lessonId === 102 ? STUB_VIDEO_B : STUB_VIDEO);
       return true;
     }
     case "course.completeSubscribeUnlock": {
-      // AUTHED-only (owner contract 2026-11-22): the real server throws
-      // UNAUTHORIZED for guests — mirror it; elbaz_auth_flag is the stub's
-      // signed-in marker.
-      const cookie = String(req.headers.cookie ?? "");
-      const signedIn = cookie.includes("elbaz_auth_flag=");
-      if (!signedIn) {
-        trpcStub.unauthVideoCalls += 1;
-        trpcError(res, 401, "UNAUTHORIZED", "Your session has expired. Please log in again.", "course.completeSubscribeUnlock");
-        return true;
-      }
+      // REMOVED server-side (owner contract 2026-12-03): unknown procedure.
       trpcStub.unlockCalls += 1;
-      trpcSend(res, { ticket: "e2e-signed-ticket.stubsig", days: 30 });
+      trpcError(res, 404, "NOT_FOUND", "No procedure found at path \"course.completeSubscribeUnlock\"", "course.completeSubscribeUnlock");
       return true;
     }
     default:
@@ -890,7 +895,6 @@ function handleE2EControl(req, res, url, path) {
     chatStream.lastBodyHasImage = false;
     chatStream.lastBodyImageSource = null;
     chatStream.mode = "normal";
-    trpcStub.gateMode = "enabled";
     trpcStub.previewVideoCalls = [];
     trpcStub.lessonVideoCalls = [];
     trpcStub.unauthVideoCalls = 0;
@@ -909,7 +913,7 @@ function handleE2EControl(req, res, url, path) {
     res.end(JSON.stringify({ ok: true }));
     return true;
   }
-  // ── Subscribe-gate stub telemetry + controls (subscribe-gate E2E) ──
+  // ── Stub telemetry + controls (lesson-playback E2E) ──
   if (path === "/api/__e2e/trpc-state") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(trpcStub));
@@ -928,13 +932,6 @@ function handleE2EControl(req, res, url, path) {
       `<script>setTimeout(function(){ window.location.href = "/courses/power-electronics?txn=" + encodeURIComponent(${JSON.stringify(txn)}); }, 80);</script>` +
       `</body></html>`
     );
-    return true;
-  }
-  if (path === "/api/__e2e/gate-mode") {
-    const nextMode = url.searchParams.get("mode") === "disabled" ? "disabled" : "enabled";
-    trpcStub.gateMode = nextMode;
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true, gateMode: trpcStub.gateMode }));
     return true;
   }
   if (path === "/api/__e2e/dashboard-mode") {

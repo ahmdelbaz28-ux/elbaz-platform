@@ -230,6 +230,13 @@ export interface PlaylistPlan {
   updates: { id: number; title: string; videoId: string; sortOrder: number }[];
   /** Lesson ids that are NOT real playlist videos (demo/test rows) — removable. */
   removable: { id: number; titleEn: string }[];
+  /** ✅ 2026-12-03 self-heal: the subset of `removable` whose videoUrl IS a
+   *  YouTube link whose video no longer exists in the playlist — i.e. DEAD
+   *  embeds (deleted/private/reordered-out videos and legacy placeholder
+   *  rows). These are exactly the "الفيديو غير متاح" rows users click and
+   *  get a broken player. Purged on trusted full-mirror syncs even when the
+   *  conservative one-time-purge policy already ran (see applyPlaylistSync). */
+  deadYouTube: { id: number; titleEn: string }[];
 }
 
 /**
@@ -243,7 +250,7 @@ export function planPlaylistSync(
   options?: { isFree?: boolean },
 ): PlaylistPlan {
   const isFree = options?.isFree ?? true;
-  const plan: PlaylistPlan = { inserts: [], updates: [], removable: [] };
+  const plan: PlaylistPlan = { inserts: [], updates: [], removable: [], deadYouTube: [] };
 
   // Playlist order map: videoId → 1-based position.
   const orderOf = new Map<string, number>();
@@ -271,7 +278,13 @@ export function planPlaylistSync(
       // Not a YouTube lesson (R2 key / manual URL), a video that left the
       // playlist, or a duplicate of an earlier lesson — removable when the
       // playlist actually has content.
-      if (videos.length > 0) plan.removable.push({ id: lesson.id, titleEn: lesson.titleEn });
+      if (videos.length > 0) {
+        plan.removable.push({ id: lesson.id, titleEn: lesson.titleEn });
+        // A YouTube-linked lesson whose video LEFT the playlist is a DEAD
+        // embed — clicking it always fails. Tracked separately so trusted
+        // full-mirror syncs can purge it even outside the one-time purge.
+        if (videoId) plan.deadYouTube.push({ id: lesson.id, titleEn: lesson.titleEn });
+      }
       continue;
     }
     claimed.add(videoId);
@@ -368,6 +381,9 @@ export interface SyncSummary {
   added: number;
   updated: number;
   removed: number;
+  /** ✅ 2026-12-03 self-heal: YouTube lessons whose video LEFT the playlist,
+   *  auto-purged on trusted full-mirror syncs (never on watcher ticks). */
+  removedDeadYouTube?: number;
   coverUpdated: boolean;
   /** Notifications pushed for brand-new lessons (deduped, capped). */
   announced?: number;
@@ -490,6 +506,40 @@ async function purgeNonPlaylistLessons(plan: PlaylistPlan, replace: boolean, sum
   logger.warn("[PlaylistSync] non-playlist lessons removed", {
     count: removableIds.length,
     titles: plan.removable.map((r) => r.titleEn).slice(0, 10),
+  });
+}
+
+/**
+ * ✅ ROOT-CURE (2026-12-03, "الفيديو غير متاح" dead lessons): YouTube-linked
+ * lessons whose video LEFT the playlist are broken embeds — every click ends
+ * in a failed player. On a TRUSTED full-mirror sync (the GitHub Actions relay
+ * or an explicit admin action — sources with clean YouTube egress that push
+ * the ENTIRE playlist), these are purged automatically, even outside the
+ * conservative one-time purge policy. The throttled in-Space watcher tick
+ * NEVER deletes: a blind/partial fetch must not look like a mass departure.
+ * R2/self-hosted lessons are untouched by this lane (they are not
+ * YouTube-linked, so they never enter plan.deadYouTube).
+ */
+async function purgeDeadYouTubeLessons(
+  plan: PlaylistPlan,
+  reason: string | undefined,
+  summary: SyncSummary,
+): Promise<void> {
+  const trusted = typeof reason === "string" && (reason.startsWith("ingest:") || reason === "admin-manual");
+  if (!trusted) return;
+  const deadIds = plan.deadYouTube.map((r) => r.id);
+  const alreadyHandled = new Set(plan.removable.map((r) => r.id));
+  // When the full replace-purge already ran, deadYouTube rows were included
+  // in it — never cascade-delete twice.
+  const pending = deadIds.filter((id) => !alreadyHandled.has(id));
+  if (pending.length === 0) return;
+  await deleteLessonsCascade(pending);
+  summary.removed += pending.length;
+  summary.removedDeadYouTube = pending.length;
+  logger.warn("[PlaylistSync] dead YouTube lessons auto-purged (left the playlist)", {
+    count: pending.length,
+    reason,
+    titles: plan.deadYouTube.map((r) => r.titleEn).slice(0, 10),
   });
 }
 
@@ -621,6 +671,7 @@ export async function applyPlaylistSync(
       await insertPlannedLessons(course.id, plan, summary);
       await updateDriftedLessons(plan, summary);
       await purgeNonPlaylistLessons(plan, replace, summary);
+      await purgeDeadYouTubeLessons(plan, options.reason, summary);
       await syncCourseCoverFromFirstVideo(course, videos, settings, summary);
       await announcePlannedInserts(plan, summary);
 
