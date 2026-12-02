@@ -1,0 +1,24 @@
+name: HF stage diag
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: HF Space stage + logs
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          echo "=== runtime ==="
+          curl -s --max-time 20 -H "Authorization: Bearer $HF_TOKEN" \
+            "https://huggingface.co/api/spaces/ahmdelbaz28/AHMDRTAP/runtime" | head -c 600; echo
+          echo "=== build log tail ==="
+          curl -sL --max-time 25 -H "Authorization: Bearer $HF_TOKEN" \
+            "https://huggingface.co/api/spaces/ahmdelbaz28/AHMDRTAP/logs/build?limit=100" | tail -c 3000
+          echo
+          echo "=== run log tail ==="
+          curl -sL --max-time 25 -H "Authorization: Bearer $HF_TOKEN" \
+            "https://huggingface.co/api/spaces/ahmdelbaz28/AHMDRTAP/logs/run?limit=100" | tail -c 3000
