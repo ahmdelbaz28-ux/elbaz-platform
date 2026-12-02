@@ -165,7 +165,13 @@ export async function pushNotificationEvent(
     const key = NOTIFICATIONS_KEY_PREFIX + targetUserId;
 
     const existing = await cache.get<NotificationEvent[]>(key);
-    const updated = [event, ...(existing || [])].slice(0, 200);
+    // ✅ LOAD-SAFETY (review 2026-12-02): 200 events/user previously rode the
+    // shared 500-entry cache — a few hundred active pollers evicted the hot
+    // course-catalog keys AND the rarely-polled users' unread notifications
+    // long before their 24h TTL. 25 events per user still covers any single
+    // session's badge + toast needs; the DB-backed notification center holds
+    // the full history.
+    const updated = [event, ...(existing || [])].slice(0, 25);
 
     await cache.set(key, updated, 86400); // 24 hours TTL
   } catch {

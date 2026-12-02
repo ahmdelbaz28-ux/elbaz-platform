@@ -8,7 +8,7 @@ export function PageSkeleton() {
     <div className="min-h-screen bg-[#070b12] pt-24 pb-20">
       <div className="mx-auto max-w-7xl px-4 lg:px-6">
         <div className="h-8 bg-[#1f2d44] rounded w-1/3 mb-8 animate-pulse" />
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {skeletonCards.map((key) => (
             <div key={key} className="rounded-xl border border-[#1f2d44] bg-[#0d1420] overflow-hidden">
               <div className="aspect-video bg-[#1f2d44] animate-pulse" />

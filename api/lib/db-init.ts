@@ -1778,7 +1778,14 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
         }
       }
 
+      // ✅ BOOT RACE FIX (review 2026-12-02): this is the EVERY-restart path
+      // (schema already exists), and it set migrationDone but NEVER the
+      // outcome — getMigrationOutcome() stayed "not-run", so boot.ts treated
+      // every healthy boot as a migration failure: 20s of pointless retries
+      // (5s + 15s backoff) + a false "booting degraded" state +
+      // checks.migrations=false in /api/health on EVERY restart/deploy.
       migrationDone = true;
+      migrationOutcome = "ok";
       return;
     }
 

@@ -180,7 +180,7 @@ function ValidCertificateView({ cert, gradeColorClass, t, lang, onView }: ValidC
 
       {/* Certificate Details */}
       <div className="p-6">
-        <div className="mb-6 grid gap-4 sm:grid-cols-2">
+        <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <span className="text-xs font-medium uppercase tracking-wider text-[#94a3b8]">
               {lang === "ar" ? "اسم الطالب" : "Student Name"}
@@ -292,7 +292,7 @@ function CertificateVerifyInfoSection({ lang }: { readonly lang: "ar" | "en" }) 
   ];
 
   return (
-    <div className="mt-12 grid gap-6 sm:grid-cols-3">
+    <div className="mt-12 grid grid-cols-1 gap-6 sm:grid-cols-3">
       {items.map((item) => (
         <div
           key={item.title}

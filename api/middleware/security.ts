@@ -271,10 +271,13 @@ function isCrossOriginRejected(
 ): boolean {
   if (method !== "POST" && method !== "PUT" && method !== "PATCH" && method !== "DELETE") return false;
 
+  // ✅ HARDENING (review 2026-12-02): exact-prefix match instead of substring
+  // — a substring exemption silently strips CSRF protection from any future
+  // route whose path merely CONTAINS these fragments.
   const isCsrfExempt =
     path === "/api/csp-report" ||
-    path.includes("/paymob/webhook") ||
-    path.includes("/webhooks/paymob");
+    path.startsWith("/api/paymob/webhook") ||
+    path.startsWith("/api/webhooks/paymob");
   if (isCsrfExempt) return false;
 
   const origin = getHeader("Origin");

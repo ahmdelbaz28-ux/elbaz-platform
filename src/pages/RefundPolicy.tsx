@@ -35,7 +35,7 @@ export default function RefundPolicy() {
         </div>
 
         {/* Quick summary cards */}
-        <div className="mb-10 grid gap-4 sm:grid-cols-3">
+        <div className="mb-10 grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div className="rounded-xl border border-border bg-primary p-4 text-center">
             <Clock className="mx-auto h-8 w-8 text-amber-500" />
             <p className="mt-2 text-2xl font-bold text-foreground">7</p>

@@ -1382,7 +1382,7 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
           {t("courses")}
         </button>
 
-        <div className="grid gap-8 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-3">
           {/* Main Content */}
           {/* min-w-0: a grid item's auto min-size is its content's min-content —
               without it, one unbreakable child (e.g. a nowrap lesson title)
@@ -1640,7 +1640,7 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
             {Array.isArray(outcomes) && outcomes.length > 0 && (
               <div className="mb-8 rounded-xl border border-[#1f2d44] bg-[#111827] p-6">
                 <h2 className="text-lg font-semibold text-[#f0f4f8]">{t("whatYouWillLearn")}</h2>
-                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {outcomes.map((outcome: string) => (
                     <div key={outcome} className="flex items-start gap-2">
                       <CheckCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#10b981]" />

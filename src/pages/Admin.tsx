@@ -1044,7 +1044,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
             adminDragGuard.current = false;
           }
         }}
-        className="admin-sidebar fixed left-0 top-0 z-50 h-screen flex flex-col shadow-2xl rounded-r-2xl lg:rounded-none lg:shadow-none"
+        className="admin-sidebar fixed left-0 top-0 z-50 h-[100dvh] flex flex-col shadow-2xl rounded-r-2xl lg:rounded-none lg:shadow-none"
         aria-label={isRTL ? "قائمة لوحة التحكم" : "Admin navigation"}
       >
         <div className="flex items-center justify-between gap-2 border-b border-border p-4">
@@ -1195,7 +1195,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                   </div>
 
                   {/* Stats Grid */}
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
                     {[
                       { icon: Users, label: t("totalUsers"), value: (stats?.totalUsers || 0).toLocaleString(isRTL ? "ar-EG" : "en-US"), color: "#06b6d4", change: analytics?.newUsers30d },
                       { icon: BookOpen, label: t("totalCourses"), value: (stats?.totalCourses || 0).toLocaleString(isRTL ? "ar-EG" : "en-US"), color: "#22d3ee" },
@@ -1226,7 +1226,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                   </div>
 
                   {/* 30-day pulse: revenue chart + quick summary */}
-                  <div className="grid gap-4 lg:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
                     <div className="admin-panel-card p-5 sm:p-6 lg:col-span-2">
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
@@ -1280,7 +1280,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                   {/* Quick Actions */}
                   <div>
                     <h3 className="mb-3 text-sm font-semibold text-text-secondary">{isRTL ? "إجراءات سريعة" : "Quick actions"}</h3>
-                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                       {[
                         { icon: BookOpen, label: isRTL ? "إدارة الكورسات" : "Manage Courses", tab: "courses", color: "#06b6d4" },
                         { icon: Users, label: isRTL ? "إدارة المستخدمين" : "Manage Users", tab: "users", color: "#10b981" },
@@ -1310,7 +1310,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                   </div>
 
                   {/* Recent Activity: newest users + latest payments (real data) */}
-                  <div className="grid gap-4 lg:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                     <div className="admin-panel-card p-5 sm:p-6">
                       <div className="mb-2 flex items-center justify-between">
                         <h3 className="text-base font-semibold text-foreground">{isRTL ? "أحدث المستخدمين" : "Newest users"}</h3>
@@ -1580,7 +1580,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                         {selectedApprovalCount > 0 &&
                           createPortal(
                             <div
-                              className="fixed inset-x-3 bottom-3 z-40 flex items-center gap-2 rounded-2xl border border-emerald-500/45 bg-[rgba(5,16,12,0.94)] px-3.5 py-2.5 shadow-[0_12px_40px_rgba(0,0,0,0.6)] backdrop-blur-xl sm:inset-x-auto sm:left-1/2 sm:right-auto sm:w-[min(94%,620px)] sm:-translate-x-1/2"
+                              className="fixed inset-x-3 bottom-3 z-[45] flex items-center gap-2 rounded-2xl border border-emerald-500/45 bg-[rgba(5,16,12,0.94)] px-3.5 py-2.5 shadow-[0_12px_40px_rgba(0,0,0,0.6)] backdrop-blur-xl sm:inset-x-auto sm:left-1/2 sm:right-auto sm:w-[min(94%,620px)] sm:-translate-x-1/2"
                               data-testid="bulk-approval-toolbar"
                               style={{ marginBottom: "env(safe-area-inset-bottom, 0px)" }}
                             >
@@ -1648,8 +1648,13 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                                   aria-label={isRTL ? `تحديد الطلب ${u.name || u.username}` : `Select request ${u.name || u.username}`}
                                   className="size-4 rounded border-amber-400/60 bg-[rgba(245,158,11,0.05)] transition-all data-[state=checked]:border-amber-400 data-[state=checked]:bg-amber-400 data-[state=checked]:text-[#04121c] data-[state=checked]:shadow-[0_0_8px_rgba(245,158,11,0.55)]"
                                 />
-                                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[rgba(245,158,11,0.12)] text-xs font-bold text-amber-300">{(u.name || u.username || "?").charAt(0).toUpperCase()}</div>
-                              <div>
+                                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[rgba(245,158,11,0.12)] text-xs font-bold text-amber-300">{(u.name || u.username || "?").charAt(0).toUpperCase()}</div>
+                              {/* ✅ MOBILE FIX (owner report 2026-12-02, "users tab cropped
+                                  on phone"): the text block had no min-w-0, so a long
+                                  unbreakable email token pushed the row wider than the
+                                  card and the card's overflow-hidden CLIPPED it. min-w-0
+                                  lets the block shrink to the real row width. */}
+                              <div className="min-w-0 flex-1">
                                 <p className="text-sm font-medium text-foreground">
                                   {u.name || u.username}
                                   {/* ✅ ROOT-CURE (2026-11-26): the queue tells the
@@ -1663,7 +1668,9 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                                     </span>
                                   )}
                                 </p>
-                                <p className="text-xs text-text-faint">
+                                {/* ✅ MOBILE FIX: break-all lets long email tokens wrap
+                                    inside a 320px row instead of overflowing/clipping. */}
+                                <p className="text-xs text-text-faint break-all">
                                   @{u.username}{u.email ? ` · ${u.email}` : ""}{u.createdAt ? ` · ${new Date(u.createdAt).toLocaleDateString()}` : ""}
                                 </p>
                               </div>
@@ -1881,7 +1888,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
 
                     {/* Status row */}
                     {ytSync && (
-                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                         <div className="rounded-lg border border-border/70 bg-background p-3">
                           <p className="text-[10px] uppercase tracking-wider text-text-faint">{isRTL ? "آخر مزامنة" : "Last sync"}</p>
                           <p className="mt-1 text-sm font-medium text-foreground">
@@ -1930,22 +1937,22 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                     {ytSync && (
                       <div className="flex flex-wrap gap-x-8 gap-y-3 border-t border-border/60 pt-3">
                         <div className="flex items-center gap-2">
-                          <Switch checked={ytSync.settings.autoImport} onCheckedChange={(v) => toggleSyncSetting("autoImport", v)} data-testid="yt-auto-import" />
+                          <Switch checked={ytSync.settings?.autoImport} onCheckedChange={(v) => toggleSyncSetting("autoImport", v)} data-testid="yt-auto-import" />
                           <Label className="text-xs text-text-muted">{isRTL ? "استيراد تلقائي للفيديوهات الجديدة (كل 15 دقيقة)" : "Auto-import new videos (every 15 min)"}</Label>
                         </div>
                         <div className="flex items-center gap-2">
-                          <Switch checked={ytSync.settings.autoImportFree} onCheckedChange={(v) => toggleSyncSetting("autoImportFree", v)} />
+                          <Switch checked={ytSync.settings?.autoImportFree} onCheckedChange={(v) => toggleSyncSetting("autoImportFree", v)} />
                           <Label className="text-xs text-text-muted">{isRTL ? "الفيديوهات المستوردة مجانية لأي مستخدم مسجل" : "Imported videos are free for signed-in users"}</Label>
                         </div>
                         <div className="flex items-center gap-2">
-                          <Switch checked={ytSync.settings.autoCover} onCheckedChange={(v) => toggleSyncSetting("autoCover", v)} />
+                          <Switch checked={ytSync.settings?.autoCover} onCheckedChange={(v) => toggleSyncSetting("autoCover", v)} />
                           <Label className="text-xs text-text-muted">{isRTL ? "الغلاف يتبع صورة أول فيديو في اليوتيوب" : "Cover follows the first video's thumbnail"}</Label>
                         </div>
                       </div>
                     )}
                   </div>
 
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     {(allCourses || []).map((course: CourseItem) => (
                       <motion.div key={course.id} whileHover={{ y: -4 }} className="rounded-xl border border-border bg-primary overflow-hidden">
                         <div className="h-32 bg-background relative">
@@ -2302,7 +2309,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                         {isRTL ? "الناقص: " : "Missing: "}{(paymobStatusAdmin.missing ?? []).join(" · ")}
                       </p>
                     )}
-                    <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       <div className="grid gap-1.5">
                         <Label className="text-sm text-text-muted">{isRTL ? "رقم فودافون كاش" : "Vodafone Cash number"}</Label>
                         <Input value={paySettings.vodafone_cash_number} onChange={(e) => setPaySettings((p) => ({ ...p, vodafone_cash_number: e.target.value }))} placeholder="01001234567" className="border-border bg-background text-foreground" dir="ltr" />
@@ -2454,7 +2461,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                   </div>
                   {contactLoading ? <div className="flex justify-center py-12"><div className="h-8 w-8 animate-spin rounded-full border-4 border-border border-t-[#06b6d4]" /></div> : (
                     <div className="rounded-xl border border-border bg-primary p-6 space-y-8">
-                      <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <div className="grid gap-1.5">
                           <Label className="text-sm text-text-muted">{isRTL ? "رقم واتساب" : "WhatsApp Number"}</Label>
                           <Input value={contactValues.whatsappNumber || ""} onChange={(e) => setContactValues((p) => ({ ...p, whatsappNumber: e.target.value }))} placeholder="201061857305" className="border-border bg-background text-foreground" dir="ltr" />
@@ -2468,7 +2475,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                         <Label className="text-sm text-text-muted">{isRTL ? "البريد الإلكتروني" : "Email Address"}</Label>
                         <Input value={contactValues.email || ""} onChange={(e) => setContactValues((p) => ({ ...p, email: e.target.value }))} placeholder="contact@example.com" className="border-border bg-background text-foreground" dir="ltr" />
                       </div>
-                      <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         {(["youtubeUrl", "linkedinUrl", "facebookUrl", "instagramUrl", "tiktokUrl", "twitterUrl", "telegramUrl"] as const).map((key) => (
                           <div key={key} className="grid gap-1.5">
                             <Label className="text-sm text-text-muted">{key.replaceAll("Url", "").charAt(0).toUpperCase() + key.replaceAll("Url", "").slice(1)}</Label>
@@ -2546,18 +2553,21 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
               {/* ═══════════════════ THEMES ═══════════════════ */}
               {activeTab === "themes" && (
                 <div className="space-y-6">
-                  <div className="flex items-center justify-between">
+                  {/* ✅ MOBILE FIX: flex-wrap — the "Load Default Themes" +
+                      "Create Theme" buttons are whitespace-nowrap/shrink-0, so the
+                      non-wrapping header overflowed a 320–360px phone viewport. */}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h1 className="text-2xl font-bold text-foreground">{isRTL ? "الثيمات" : "Themes"}</h1>
                       <p className="text-sm text-text-muted mt-1">{isRTL ? "تخصيص مظهر الموقع" : "Customize site appearance"}</p>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       {(!themes || themes.length === 0) && <Button onClick={() => seedThemes.mutate()} variant="outline" className="border-border hover:bg-[#1f2d44]" disabled={seedThemes.isPending}>{isRTL ? "تحميل الثيمات الافتراضية" : "Load Default Themes"}</Button>}
                       <Button onClick={() => { setEditingTheme({ ...blankTheme }); setThemeDialogOpen(true); }} className="bg-[#06b6d4] text-background hover:bg-[#22d3ee]"><Plus className="mr-2 h-4 w-4" />{isRTL ? "إنشاء ثيم" : "Create Theme"}</Button>
                     </div>
                   </div>
                   {themesLoading ? <div className="flex justify-center py-12"><div className="h-8 w-8 animate-spin rounded-full border-4 border-border border-t-[#06b6d4]" /></div> : (
-                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                       {(themes as ThemeItem[] | undefined)?.map((theme) => (
                         <motion.div key={theme.id} whileHover={{ y: -4 }} className="rounded-xl border border-border bg-primary overflow-hidden">
                           <div className="flex h-16">
@@ -2588,7 +2598,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
               {/* ═══════════════════ TESTIMONIALS (certificate-verified reviews) ═══════════════════ */}
               {activeTab === "testimonials" && (
                 <div className="space-y-6">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h1 className="text-2xl font-bold text-foreground">{isRTL ? "آراء الطلاب" : "Testimonials"}</h1>
                       <p className="mt-1 text-sm text-text-muted">
@@ -2608,7 +2618,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
 
                   {showTestimonialForm && (
                     <div className="rounded-xl border border-accent-secondary/30 bg-primary p-5">
-                      <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div>
                           <label htmlFor="testimonial-name" className="text-xs text-text-muted">{isRTL ? "الاسم *" : "Name *"}</label>
                           <input id="testimonial-name" value={testimonialForm.name} onChange={(e) => setTestimonialForm({ ...testimonialForm, name: e.target.value })} className="mt-1 w-full rounded-lg border border-[#1f2d44] bg-background p-2.5 text-sm text-foreground outline-none focus:border-accent-secondary" />
@@ -2709,7 +2719,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
               {/* ═══════════════════ PROMO CODES ═══════════════════ */}
               {activeTab === "promos" && (
                 <div className="space-y-6">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h1 className="text-2xl font-bold text-foreground">{isRTL ? "أكواد الخصم" : "Promo Codes"}</h1>
                       <p className="text-sm text-text-muted mt-1">{(promoCodes || []).length} {isRTL ? "كود" : "codes"}</p>
@@ -2757,14 +2767,14 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
               {/* ═══════════════════ PROMOTIONS ═══════════════════ */}
               {activeTab === "promotions" && (
                 <div className="space-y-6">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h1 className="text-2xl font-bold text-foreground">{isRTL ? "العروض الترويجية" : "Promotions"}</h1>
                       <p className="text-sm text-text-muted mt-1">{(promotions || []).length} {isRTL ? "عرض" : "promotions"}</p>
                     </div>
                     <Button onClick={() => { setEditingPromotion({ titleEn: "", titleAr: "", subtitleEn: "", subtitleAr: "", discountText: "", ctaTextEn: "", ctaTextAr: "", ctaUrl: "", startDate: "", endDate: "", bgColor: "#06b6d4", textColor: "#ffffff", buttonColor: "#0a0e17", position: "top", showCountdown: true, isActive: true }); setShowPromotionForm(true); }} className="bg-[#06b6d4] text-background hover:bg-[#22d3ee]"><Plus className="mr-2 h-4 w-4" />{isRTL ? "إنشاء عرض" : "Create Promotion"}</Button>
                   </div>
-                  <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
                     {(promotions || []).map((p: any) => (
                       <motion.div key={p.id} whileHover={{ y: -4 }} className="rounded-xl border border-border bg-primary p-5">
@@ -3086,15 +3096,20 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
             )}
             {((lessonsData?.items as LessonItem[] | undefined) ?? []).map((lesson, idx) => {
               const lessonYtId = extractYouTubeId(lesson.videoUrl);
+              // ✅ MOBILE FIX: flex-wrap — the row's fixed children (number chip +
+              //    thumbnail + 5 action buttons ≈ 330px) exceeded the ~240px content
+              //    box of a phone-width dialog and painted outside it. Wrapping keeps
+              //    every control visible; the thumbnail hides on the smallest
+              //    screens where there is simply no room for it.
               return (
-              <div key={lesson.id} className="flex items-center gap-3 rounded-lg border border-border bg-background p-3">
+              <div key={lesson.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-background p-3">
                 <span className="w-6 h-6 shrink-0 rounded-full bg-[#1f2d44] text-accent-secondary text-xs flex items-center justify-center">{idx + 1}</span>
                 {lessonYtId && (
                   <img
                     src={buildYouTubeThumbnailUrl(lessonYtId, "mq")}
                     alt=""
                     loading="lazy"
-                    className="h-10 w-[72px] shrink-0 rounded-md object-cover border border-border"
+                    className="h-10 w-[72px] shrink-0 rounded-md object-cover border border-border max-sm:hidden"
                     onError={(e) => { e.currentTarget.style.opacity = "0.2"; }}
                   />
                 )}
@@ -3358,15 +3373,15 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
           </div>
           {showQuizForm && (
             <div className="grid gap-3 border-t border-border pt-3" data-testid="quiz-form">
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1"><Label className="text-text-muted text-xs">{isRTL ? "السؤال (عربي)" : "Question (AR)"}</Label><Textarea rows={2} value={quizForm.questionAr} onChange={(e) => setQuizForm((f) => ({ ...f, questionAr: e.target.value }))} dir="rtl" className="border-border bg-background text-foreground" data-testid="quiz-question-ar" /></div>
                 <div className="space-y-1"><Label className="text-text-muted text-xs">{isRTL ? "السؤال (إنجليزي)" : "Question (EN)"}</Label><Textarea rows={2} value={quizForm.questionEn} onChange={(e) => setQuizForm((f) => ({ ...f, questionEn: e.target.value }))} className="border-border bg-background text-foreground" data-testid="quiz-question-en" /></div>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1"><Label className="text-text-muted text-xs">{isRTL ? "الخيارات العربية (خيار في كل سطر)" : "Arabic options (one per line)"}</Label><Textarea rows={4} value={quizForm.optionsAr} onChange={(e) => setQuizForm((f) => ({ ...f, optionsAr: e.target.value }))} dir="rtl" className="border-border bg-background text-foreground" data-testid="quiz-options-ar" /></div>
                 <div className="space-y-1"><Label className="text-text-muted text-xs">{isRTL ? "الخيارات الإنجليزية (خيار في كل سطر)" : "English options (one per line)"}</Label><Textarea rows={4} value={quizForm.optionsEn} onChange={(e) => setQuizForm((f) => ({ ...f, optionsEn: e.target.value }))} className="border-border bg-background text-foreground" data-testid="quiz-options-en" /></div>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label className="text-text-muted text-xs">{isRTL ? "رقم الإجابة الصحيحة" : "Correct option index"}</Label>
                   <Select value={String(quizForm.correctIndex)} onValueChange={(v) => setQuizForm((f) => ({ ...f, correctIndex: Number(v) }))}>

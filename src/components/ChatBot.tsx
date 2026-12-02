@@ -2247,7 +2247,7 @@ export default function ChatBot() { // NOSONAR — chatbot component with SSE st
   // ─── Chat window sizing/shape classes (computed once, no nested ternaries) ───
   let windowShellClass = "fixed z-[100] transition-all duration-300 ease-out chatbot-window ";
   if (isMinimized) windowShellClass += "chatbot-min w-10 h-10 md:w-14 md:h-14 rounded-full";
-  else if (isMobileViewport) windowShellClass += "chatbot-fullscreen w-screen h-[100dvh] rounded-none";
+  else if (isMobileViewport) windowShellClass += "chatbot-fullscreen w-screen max-w-full h-[100dvh] rounded-none";
   else windowShellClass += "w-[420px] h-[600px] rounded-2xl";
 
   let windowInnerClass = "relative h-full flex flex-col overflow-hidden ";
@@ -2302,8 +2302,8 @@ export default function ChatBot() { // NOSONAR — chatbot component with SSE st
                   height: `${kb.height}px`,
                   right: '0px',
                   left: '0px',
-                  width: '100vw',
-                  maxWidth: '100vw',
+                  width: '100%',
+                  maxWidth: '100%',
                   borderRadius: '0px',
                   transition: 'none',
                 };
@@ -2312,8 +2312,8 @@ export default function ChatBot() { // NOSONAR — chatbot component with SSE st
                 bottom: '0px',
                 right: '0px',
                 left: '0px',
-                width: '100vw',
-                maxWidth: '100vw',
+                width: '100%',
+                maxWidth: '100%',
                 height: '100dvh',
                 borderRadius: '0px',
               };

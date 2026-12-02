@@ -96,12 +96,20 @@ async function testConnection(retries = 3, delay = 1000): Promise<void> {
   const sandboxAllowed =
     process.env.ELBAZ_SANDBOX_MODE === "1" || process.env.NODE_ENV === "test";
   if (!sandboxAllowed) {
-    logger.error("[DB] FATAL: Cannot connect to database. Exiting.", {
+    // ✅ BOOT RACE FIX (review 2026-12-02): this fire-and-forget probe used to
+    // process.exit(1) after ~3-4s — killing the process BEFORE boot.ts's
+    // designed migration retry path (3 attempts, 5s/15s backoff, ~23s budget)
+    // could ever fire. A cold Aiven database (or a HF Space restart racing a
+    // DB wake-up) turned every deploy into a crash-loop instead of the
+    // intended retry-then-boot-degraded behavior. The probe now REPORTS and
+    // lets boot.ts own the retry/reporting contract (checks.migrations in
+    // /api/health); the mysql2 pool self-heals once the DB answers, so a
+    // slow-to-wake database recovers without operator intervention.
+    logger.error("[DB] Initial connection probe failed — boot.ts migration retries will handle the wait", {
       error: lastErr?.message,
       nodeEnv: env.NODE_ENV,
-      hint: "Set ELBAZ_SANDBOX_MODE=1 explicitly to run without MySQL (local development only).",
     });
-    process.exit(1);
+    return;
   }
   logger.error('[DB] Could not connect to MySQL. Enabling "Elite Sandbox Mode" (In-Memory Data) — explicit opt-in (ELBAZ_SANDBOX_MODE=1 / test env).');
   isMockMode = true;

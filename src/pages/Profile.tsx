@@ -870,7 +870,7 @@ interface ProfileStatsGridProps {
 function ProfileStatsGrid({ t, lang, enrolledCount, certificateCount, role }: ProfileStatsGridProps) {
   const roleLabel = roleBadgeLabel(role, lang);
   return (
-    <div className="mb-6 grid gap-4 sm:grid-cols-3">
+    <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
       <div className="rounded-xl border border-border bg-primary p-5 text-center">
         <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-accent-secondary/10">
           <GraduationCap className="h-5 w-5 text-accent-secondary" />
@@ -1173,7 +1173,7 @@ interface ProfileQuickLinksProps {
 
 function ProfileQuickLinks({ t, lang, onOpenDashboard, onOpenSupport }: ProfileQuickLinksProps) {
   return (
-    <div className="grid gap-4 sm:grid-cols-2">
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
       <button onClick={onOpenDashboard} className="flex items-center gap-3 rounded-xl border border-border bg-primary p-5 text-start transition-all hover:border-accent-secondary hover:shadow-[0_8px_24px_rgba(6,182,212,0.08)]">
         <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent-secondary/10">
           <GraduationCap className="h-5 w-5 text-accent-secondary" />

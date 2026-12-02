@@ -39,7 +39,7 @@ function WishlistContent({ items, lang, onRemove }: {
   }
 
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {items.map((item) => (
         <div key={item.wishlist.id} className="group rounded-xl border border-border bg-primary overflow-hidden hover:border-cyan-500/30 transition-colors">
           {item.thumbnail && (

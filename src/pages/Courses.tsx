@@ -363,11 +363,11 @@ export default function Courses() {
         />
 
         {isLoading ? (
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {SKELETON_KEYS.map(skKey => <CourseCardSkeleton key={skKey} />)}
           </div>
         ) : (
-          <div data-testid="courses-grid" className={`grid gap-6 sm:grid-cols-2 lg:grid-cols-3 ${isFetching ? "opacity-70 transition-opacity" : ""}`}>
+          <div data-testid="courses-grid" className={`grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 ${isFetching ? "opacity-70 transition-opacity" : ""}`}>
             {filteredCourses?.map((course: CourseItem) => <CourseCard key={course.id} course={course} />)}
           </div>
         )}

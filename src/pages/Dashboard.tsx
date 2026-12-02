@@ -25,7 +25,7 @@ function DashboardStatCards({ lang, t, enrolledCoursesCount, watchTimeLabel, cer
   readonly totalSpent: number;
 }) {
   return (
-    <div className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
       {[
         // ✅ UX FIX (pre-launch audit): stat cards had cursor-pointer + hover
         // motion but were not clickable (false affordance). Now each card
@@ -51,7 +51,7 @@ function DashboardStatCards({ lang, t, enrolledCoursesCount, watchTimeLabel, cer
 
 function DashboardQuickLinks({ lang, t }: { readonly lang: "ar" | "en"; readonly t: (key: string) => string }) {
   return (
-    <div className="mt-8 grid gap-4 sm:grid-cols-3">
+    <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
       {[
         // ✅ UX FIX (pre-launch audit): the "Certificates" card linked to
         // /courses — a dead end (no certificates there). It now anchors to
@@ -124,7 +124,7 @@ export default function Dashboard() {
           </div>
 
           {myEnrollments && myEnrollments.length > 0 ? (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {myEnrollments.map((enrollment, idx) => {
                 const progress = Number.parseFloat(enrollment.progress || "0");
                 const isComplete = progress >= 100;
@@ -198,7 +198,7 @@ export default function Dashboard() {
           )}
         </div>
 
-        <div className="grid gap-8 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
           <motion.div id="certificates" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.3, type: "spring", stiffness: 150 }} className="min-w-0 overflow-hidden rounded-xl border border-border bg-primary p-6">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-lg font-semibold text-foreground">{t("myCertificates")}</h2>

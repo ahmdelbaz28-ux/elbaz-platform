@@ -974,7 +974,7 @@ export default function AdminNotificationPanel({ // NOSONAR — admin broadcast 
             TAB 1 — Compose / Send New
         ═══════════════════════════════════════════════════════════════════ */}
         <TabsContent value="compose" className="mt-6">
-          <div className="grid gap-6 lg:grid-cols-[1fr,360px]">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr,360px]">
             {/* ── Left Column: Form ── */}
             <div className="space-y-6">
               {/* Cooldown indicator */}
@@ -1038,7 +1038,7 @@ export default function AdminNotificationPanel({ // NOSONAR — admin broadcast 
               </Card>
 
               {/* ── Titles (EN / AR) ── */}
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 {/* English Title */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
@@ -1103,7 +1103,7 @@ export default function AdminNotificationPanel({ // NOSONAR — admin broadcast 
               </div>
 
               {/* ── Messages (EN / AR) ── */}
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 {/* English Message */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
@@ -1240,7 +1240,10 @@ export default function AdminNotificationPanel({ // NOSONAR — admin broadcast 
                   {isRTL ? "إعادة تعيين" : "Reset Form"}
                 </Button>
 
-                <div className="flex gap-2">
+                {/* ✅ MOBILE FIX: flex-wrap — Reset + Preview + Send are
+                    whitespace-nowrap buttons; on a 320px viewport the row
+                    overflowed by ~8px past the card edge. */}
+                <div className="flex flex-wrap gap-2">
                   <Button
                     type="button"
                     variant="outline"
@@ -1432,7 +1435,7 @@ export default function AdminNotificationPanel({ // NOSONAR — admin broadcast 
               </CardHeader>
               <CardContent className="pt-4">
                 <div className="space-y-4">
-                  <div className="grid gap-4 sm:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                     <div className="space-y-1.5 sm:col-span-2">
                       <Label className="text-[#94a3b8]">
                         {isRTL

@@ -340,22 +340,6 @@ async function changeEmailWithVerification(
 // ✅ S3776 (Sonar): the register mutation carried cognitive complexity 17
 // (> 15 allowed) — the pipeline is split into flat single-purpose steps.
 
-/** Register-bucket rate limit — rethrows as a tRPC 429 with a retry hint. */
-async function assertRegisterRateLimit(ip: string): Promise<void> {
-  try {
-    await checkRateLimit(ip, "register");
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  } catch (rlErr: any) {
-    const retrySec = Math.ceil((rlErr?.cause?.retryAfterMs ?? 60000) / 1000);
-    logger.warn("Rate limited register attempt", { ip, retryAfterSec: retrySec });
-    throw new TRPCError({
-      code: "TOO_MANY_REQUESTS",
-      message: `Too many registration attempts. Please wait ${retrySec} seconds before trying again.`,
-      cause: { retryAfterMs: rlErr?.cause?.retryAfterMs },
-    });
-  }
-}
-
 type InitialApprovalFields =
   | { approvalStatus: "pending" }
   | { approvalStatus: "approved"; approvalDecidedAt: Date };
@@ -432,8 +416,10 @@ export const localAuthRouter = createRouter({
        })
      )
      .mutation(async ({ ctx, input }): Promise<AuthResponse> => {
-      const ip = getClientIpFromHeaders(ctx.req.headers);
-      await assertRegisterRateLimit(ip);
+      // ✅ RATE-LIMIT DEDUPE (review 2026-12-02): the authRateLimit('register')
+      // middleware on this procedure is the single enforcement point — the
+      // previous duplicate in-handler checkRateLimit call made every attempt
+      // burn 2 of the bucket's points (documented budgets were halved).
 
       // ✅ ROOT CURE (2026-11-22 owner report): store emails lowercase going
       // forward — reads are case-insensitive (ci collation), but writing the
@@ -554,17 +540,12 @@ export const localAuthRouter = createRouter({
     .mutation(async ({ ctx, input }) => {
       const ip = getClientIpFromHeaders(ctx.req.headers);
 
-      try {
-        await checkRateLimit(ip, "login");
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      } catch (rlErr: any) {
-        const retrySec = Math.ceil((rlErr?.cause?.retryAfterMs ?? 60000) / 1000);
-        throw new TRPCError({
-          code: "TOO_MANY_REQUESTS",
-          message: `Too many login attempts. Please wait ${retrySec} seconds before trying again.`,
-          cause: { retryAfterMs: rlErr?.cause?.retryAfterMs },
-        });
-      }
+      // ✅ RATE-LIMIT DEDUPE (review 2026-12-02): the authRateLimit('login')
+      // middleware on this procedure already consumed the same bucket with the
+      // same friendly 429 — the in-handler call made every attempt cost 2 of
+      // the 10 documented points. Middleware-only now (covers invalid-input
+      // requests too, which never reach this body).
+      void ip;
 
       const db = getDb();
 
@@ -783,6 +764,12 @@ export const localAuthRouter = createRouter({
         })
         .where(eq(users.id, ctx.user.id));
 
+      // ✅ CACHE CONSISTENCY (review 2026-12-02): name/language changes must
+      // evict the 30s SafeUser auth cache — the avatar path (line ~841) already
+      // did; without this the old name/language lingered up to 30s in
+      // ctx.user and every auth.me read.
+      evictUserAuthCache(ctx.user.id);
+
       // ✅ ROOT FIX: normalized response shape on every branch so the UI can
       // branch truthfully (emailVerificationRequired) without type unions.
       return { success: true, emailVerificationRequired: false, message: "Profile updated." };
@@ -865,6 +852,12 @@ export const localAuthRouter = createRouter({
         .where(eq(users.id, ctx.user.id))
         .limit(1);
 
+      // ✅ ROBUSTNESS (review 2026-12-02): the row can vanish between auth
+      // and this read (account deletion race) — user.passwordHash then threw
+      // "Cannot read properties of undefined" → tRPC 500 instead of a clean 401.
+      if (!user) {
+        throw new TRPCError({ code: "UNAUTHORIZED", message: "Account not found" });
+      }
       const valid = await verifyPassword(input.currentPassword, user.passwordHash ?? "");
       if (!valid) {
         throw new TRPCError({ code: "UNAUTHORIZED", message: "Current password is incorrect" });
@@ -897,9 +890,9 @@ export const localAuthRouter = createRouter({
     .input(z.object({ email: z.string().email() }))
     .mutation(async ({ ctx, input }) => {
       // ✅ FIXED: Use dedicated rate limit for forgotPassword (not shared with register)
-      const ip = getClientIpFromHeaders(ctx.req.headers);
-      await checkRateLimit(ip, "forgotPassword");
-
+      // ✅ RATE-LIMIT DEDUPE (review 2026-12-02): authRateLimit('forgotPassword')
+      // middleware is the single enforcement point (the duplicate in-handler
+      // call halved the documented bucket).
       const result = await initiatePasswordReset(input.email, ctx.req.headers);
       return result;
     }),
@@ -924,10 +917,10 @@ export const localAuthRouter = createRouter({
     }).refine((v) => v.token !== undefined || v.code !== undefined, {
       message: "token or code is required",
     }))
-    .mutation(async ({ ctx, input }) => {
+    .mutation(async ({ input }) => {
       // ✅ FIXED: Add rate limiting to resetPassword to prevent brute-force
-      const ip = getClientIpFromHeaders(ctx.req.headers);
-      await checkRateLimit(ip, "resetPassword");
+      // ✅ RATE-LIMIT DEDUPE (review 2026-12-02): authRateLimit('resetPassword')
+      // middleware is the single enforcement point (duplicate halved the bucket).
 
       // Resolve the target user: code-entry flow sends the email address
       // (the user never sees their numeric id); link flow sends the uid.
@@ -1096,11 +1089,10 @@ export const localAuthRouter = createRouter({
     }).refine((v) => v.token !== undefined || v.code !== undefined, {
       message: "token or code is required",
     }))
-    .mutation(async ({ ctx, input }) => {
+    .mutation(async ({ input }) => {
       // ✅ SECURITY FIX: Rate limit to prevent brute-force token guessing
-      const ip = getClientIpFromHeaders(ctx.req.headers);
-      await checkRateLimit(ip, "verifyEmail");
-
+      // ✅ RATE-LIMIT DEDUPE (review 2026-12-02): authRateLimit('verifyEmail')
+      // middleware is the single enforcement point (duplicate halved the bucket).
       const result = await completeEmailVerification(input.userId, input.code ?? input.token!);
 
       if (!result.success) {
