@@ -894,7 +894,7 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
         // overwritten (IF guard in ON DUPLICATE KEY UPDATE).
         const SOCIAL_LINK_DEFAULTS: [string, string, number][] = [
           ["youtubeUrl", "https://youtube.com/playlist?list=PLeeb5_Qjhcgc", 10],
-          ["facebookUrl", "https://www.facebook.com/share/1Cm6U14ihR/", 12],
+          ["facebookUrl", "https://www.facebook.com/share/14zCVQBJ6ha/", 12],
           ["instagramUrl", "https://www.instagram.com/ahmedetap1", 13],
           ["tiktokUrl", "https://www.tiktok.com/@ahmedetap", 14],
           ["telegramUrl", "https://t.me/engahmedetap", 17],
@@ -1861,8 +1861,12 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
         'مش هكدب، أول أسبوعين كانوا صعبين عليّ لأن مستواي في الأساسيات كان ضعيف. بس طريقة الشرح من الصفر خلّتني أكمّل. لو حد يسألني أنصحه يبدأ من الـ power systems basics الأول قبل ما يروح على ETAP مباشرة.',
         4, 1, NOW())`,
 
-      // Contact settings — social URLs are the official platform links
-      // (upserted on every boot so existing deployments pick them up).
+      // Contact settings — social URLs are the official platform links.
+      // ✅ ADMIN-EDITS-WIN INVARIANT (owner report 2026-12, "saved Facebook
+      // link/email revert"): this seed must NEVER clobber values an admin
+      // saved from the dashboard. Same sentinel guard as the every-boot v6
+      // sync above: only '#'/'"" rows take the default — real URLs survive
+      // every reseed, on fresh AND resurrected databases.
       `INSERT INTO siteSettings (section, \`key\`, value, type, sortOrder) VALUES
        ('contact', 'whatsappNumber', '201061857305', 'text', 1),
        ('contact', 'phone', '01061857305', 'text', 2),
@@ -1871,13 +1875,13 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
        ('contact', 'whatsappMessageAr', 'مرحباً! أنا مهتم بالكورسات الهندسية.', 'text', 5),
        ('contact', 'youtubeUrl', 'https://youtube.com/playlist?list=PLeeb5_Qjhcgc', 'url', 10),
        ('contact', 'linkedinUrl', '#', 'url', 11),
-       ('contact', 'facebookUrl', 'https://www.facebook.com/share/1Cm6U14ihR/', 'url', 12),
+       ('contact', 'facebookUrl', 'https://www.facebook.com/share/14zCVQBJ6ha/', 'url', 12),
        ('contact', 'instagramUrl', 'https://www.instagram.com/ahmedetap1', 'url', 13),
        ('contact', 'tiktokUrl', 'https://www.tiktok.com/@ahmedetap', 'url', 14),
        ('contact', 'twitterUrl', '', 'url', 15),
        ('contact', 'telegramUrl', 'https://t.me/engahmedetap', 'url', 17),
        ('contact', 'websiteUrl', 'https://ahmedelbaz.qzz.io', 'url', 16)
-       ON DUPLICATE KEY UPDATE \`value\` = VALUES(\`value\`)`,
+       ON DUPLICATE KEY UPDATE \`value\` = IF(\`value\` IN ('#', ''), VALUES(\`value\`), \`value\`)`,
     ];
 
     // Dev-only convenience: surface the generated admin password so the local

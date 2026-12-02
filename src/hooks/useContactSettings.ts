@@ -19,14 +19,16 @@ export interface ContactSettings {
 const FALLBACKS: ContactSettings = {
   whatsappNumber: "201061857305",
   phone: "01061857305",
-  email: "contact@ahmedelbaz.com",
+  email: "ahmdelbaz28@gmail.com",
   whatsappMessageEn: "Hi! I'm interested in your engineering courses. Can you help me?",
   whatsappMessageAr: "مرحباً! أنا مهتم بالكورسات الهندسية. ممكن تساعدني؟",
   // Official social platform links (also seeded into siteSettings on boot —
   // DB values win once present; these keep the icons alive if the query fails).
+  // facebookUrl/email mirror the owner's CURRENT live values so a slow
+  // settings query never flashes stale defaults.
   youtubeUrl: "https://youtube.com/playlist?list=PLeeb5_Qjhcgc",
   linkedinUrl: "#",
-  facebookUrl: "https://www.facebook.com/share/1Cm6U14ihR/",
+  facebookUrl: "https://www.facebook.com/share/14zCVQBJ6ha/",
   instagramUrl: "https://www.instagram.com/ahmedetap1",
   tiktokUrl: "https://www.tiktok.com/@ahmedetap",
   twitterUrl: "",
