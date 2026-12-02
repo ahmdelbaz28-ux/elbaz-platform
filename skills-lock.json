@@ -60,6 +60,12 @@
       "sourceType": "github",
       "skillPath": "",
       "computedHash": "a845f2c97ff2411ecf82396a98ffd16ca6e6dd4cbb6b9691ac17a716bd4bc9c6"
+    },
+    "production-audit": {
+      "source": "affaan-m/ECC",
+      "sourceType": "github",
+      "skillPath": ".agents/skills/production-audit/SKILL.md",
+      "computedHash": "3ab3dd8a364ee17566e9361f0ebed2aec3b3146ede44e1db0a72c5ceae1ca0a4"
     }
   }
 }

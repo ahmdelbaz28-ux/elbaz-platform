@@ -14,35 +14,29 @@
 #   SYNC_INGEST_SECRET — same value as the Space's secret (≥16 chars).
 # Everything else is derived in code (playlist id default, ingest URL default).
 #
-# CADENCE (2026-11-11): schedule-only delivery proved unusable — GitHub's
-# congested scheduler turned the */15 cron into 4-8 h gaps (run history
-# 2026-11-10/11: 03:30 → 11:44 → 18:50 → 00:55 → 07:42). The workflow is now
-# SELF-CHAINING (same pattern proven by the Telegram bot worker): each run
-# paces ~14 min inside the job, then dispatches the next run unless one is
-# already queued; the concurrency group keeps the queue sane, and the cron
-# stays as the external safety net that re-seeds a broken chain. A manual or
-# chained run can override the pacing delay via the chain_delay_seconds input.
+# CADENCE (2026-12-02 ROOT-CURE, production-audit): the self-chaining design
+# (each run sleeping ~14 min in-job, then dispatching the next) assumed
+# "public-repo Actions are unmetered" — WRONG for this PRIVATE repo. The
+# chain burned ~1,400 min/DAY and, together with the telegram worker chain,
+# exhausted the 2,000 free minutes/month within ~13.5 h of every monthly
+# reset (measured 2026-12-01: all CI red from 13:46). The relay is now a
+# plain 4-hour cron: 6 runs/day × ~1.5 min ≈ 270 min/month. Playlist
+# freshness within 4 h is ample for a course mirror; UptimeRobot-class
+# liveness is NOT this workflow's job.
 #
-# Manual run: Actions → YT playlist relay → Run workflow (optional delay).
+# Manual run: Actions → YT playlist relay → Run workflow.
 # ════════════════════════════════════════════════════════════════════════════
 name: YT playlist relay
 
 on:
   schedule:
-    # Off-boundary minute offsets (7,22,37,52) — GitHub's scheduler is
-    # congested exactly at the round */15 boundaries (0,15,30,45) and delays
-    # or skips runs there. Kept as the safety net that re-seeds the chain.
-    - cron: "7,22,37,52 * * * *"
-  workflow_dispatch:
-    inputs:
-      chain_delay_seconds:
-        description: "Seconds to pace before dispatching the next run (0 = chain immediately)"
-        required: false
-        default: "840"
+    # Off-boundary minute offset (33) — GitHub's scheduler is congested at the
+    # round boundaries; offsets reduce skips. 4 h cadence = quota-sustainable.
+    - cron: "33 */4 * * *"
+  workflow_dispatch: {} # manual run for testing
 
 permissions:
   contents: read
-  actions: write # self-chain: dispatch the next relay run
 
 concurrency:
   group: yt-playlist-relay
@@ -61,35 +55,9 @@ jobs:
         run: |
           python3 scripts/yt_playlist_relay.py
 
-      # Self-perpetuating chain: schedule delivery lags by hours, so each
-      # successful run arms the next one. Pacing happens INSIDE the job (the
-      # sleep costs runner minutes but public-repo Actions are unmetered, and
-      # workflow_dispatch has no delayed start). The queue check prevents
-      # pile-up when cron dispatches overlap with the chain.
-      - name: Re-arm the next run (self-pacing chain)
-        if: success()
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CHAIN_DELAY_SECONDS: ${{ github.event.inputs.chain_delay_seconds || '840' }}
-        run: |
-          # ✅ SECURITY FIX (audit run-3, relay-chain-delay-validated): bash
-          # $(( )) arithmetic evaluates embedded command substitution, so an
-          # attacker-influenced input could smuggle a subexpression. The input
-          # is write-access-gated (workflow_dispatch), but validate it to a
-          # plain integer anyway and fall back to the documented default.
-          case "$CHAIN_DELAY_SECONDS" in
-            ''|*[!0-9]*) DELAY=840 ;;
-            *) DELAY=$((CHAIN_DELAY_SECONDS)) ;;
-          esac
-          if [ "$DELAY" -gt 0 ]; then
-            echo "Pacing ${DELAY}s before arming the next run…"
-            sleep "$DELAY"
-          fi
-          QUEUED=$(gh run list --workflow yt-playlist-relay.yml --status queued --limit 5 --json databaseId --jq 'length' || echo 0)
-          if [ "${QUEUED:-0}" -gt 0 ]; then
-            echo "A relay run is already queued (${QUEUED}) — chain not needed"
-            exit 0
-          fi
-          gh api -X POST "repos/${{ github.repository }}/actions/workflows/yt-playlist-relay.yml/dispatches" \
-            -f ref="${{ github.ref_name }}" && echo "→ relay chain re-armed" \
-            || echo "⚠️ re-arm failed (cron fallback covers)"
+      # ROOT-CURE (2026-12-02): the self-pacing chain (840 s in-job sleep +
+      # next-run dispatch) is REMOVED — it metered ~14 idle minutes per run on
+      # a private repo and exhausted the monthly Actions budget. The 4 h cron
+      # above is the sole scheduler now. If playlist freshness ever needs to
+      # be tightened again, raise the cron frequency WITH a minutes-budget
+      # check in DEPLOYMENT.md section 1 — never reintroduce in-job sleeps.

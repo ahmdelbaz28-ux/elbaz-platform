@@ -1,0 +1,108 @@
+# ════════════════════════════════════════════════════════════════════════════
+# Telegram worker watchdog — quota-sustainable supervision
+# ════════════════════════════════════════════════════════════════════════════
+# ROOT-CURE (2026-12-02 production-audit): the previous design hosted the
+# poller ON GitHub Actions (cron */5 + self re-arm chain, ~14-16 min per
+# shift). On a PRIVATE repo those runs are metered — the chain burned the
+# entire 2,000 free minutes/month within ~13.5 hours of every monthly reset
+# (measured: Dec 1 00:00 reset → ALL workflows red from 13:46, no logs, no
+# steps = spending-limit kill). CI (deploy gate, SonarCloud, probes, backups)
+# then stayed red for the rest of the month and the bot went silent with it.
+#
+# NEW ARCHITECTURE:
+#   1. The poller's home is the HF Space again (api/lib/telegram-bot.ts is a
+#      supervised, self-healing poller with boot retries — zero Actions
+#      minutes). TELEGRAM_BOT_POLLING=1 on the Space enables it; the
+#      TELEGRAM_API_BASE relay lane (Cloudflare Worker → Telegram) covers the
+#      2026-10-29 egress block if it ever recurs.
+#   2. THIS workflow is only the watchdog belt: every 6 hours it reads the
+#      operator /api/health (Bearer EDGE_ORIGIN_SECRET) and verifies the
+#      telegram worker is actually alive. If it died, the Space is restarted
+#      (in-container worker boots on startup) and the owner gets a Telegram
+#      alert. Cost: ~4 runs/day × ~1 min ≈ 130 min/month.
+#
+# HANDOFF-MODEL NOTES (kept for history): the old */5 chain and its re-arm
+# dispatch are GONE — do not bring them back without re-budgeting; see the
+# minutes-budget table in DEPLOYMENT.md section 1.
+# ════════════════════════════════════════════════════════════════════════════
+name: Telegram worker watchdog
+
+on:
+  schedule:
+    # Offset minute (53) — GitHub's scheduler is congested on round boundaries.
+    - cron: "53 */6 * * *"
+  workflow_dispatch: {} # manual run for testing
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telegram-bot-watchdog
+  cancel-in-progress: false
+
+jobs:
+  watchdog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read the Space's telegram worker status (operator /api/health)
+        id: status
+        env:
+          TARGET: https://ahmdelbaz28-ahmdrtap.hf.space/api/health
+          EDGE_ORIGIN_SECRET: ${{ secrets.EDGE_ORIGIN_SECRET }}
+          UA: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36
+        run: |
+          set -euo pipefail
+          # The custom domain 403-challenges datacenter IPs (live-probed
+          # 2026-11-10) — probe the Space origin directly instead.
+          CODE=$(curl -sS --max-time 20 -w '%{http_code}' -o /tmp/health.json \
+            -A "$UA" -H "Authorization: Bearer ${EDGE_ORIGIN_SECRET}" "$TARGET" || echo "000")
+          echo "health HTTP ${CODE}"
+          if [ "$CODE" != "200" ] && [ "$CODE" != "503" ]; then
+            # Space itself is unreachable — uptime-probe owns that alert lane.
+            echo "telegram_status=unreachable" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          STATUS=$(jq -r '.checks.telegram.status // "unavailable"' /tmp/health.json)
+          DETAIL=$(jq -r '.checks.telegram.detail // ""' /tmp/health.json | head -c 200)
+          echo "telegram worker status: ${STATUS} (${DETAIL})"
+          echo "telegram_status=${STATUS}" >> "$GITHUB_OUTPUT"
+          echo "telegram_detail=${DETAIL}" >> "$GITHUB_OUTPUT"
+
+      - name: Restart the Space when the in-container worker is not running
+        if: steps.status.outputs.telegram_status != 'running' && steps.status.outputs.telegram_status != 'unreachable' && steps.status.outputs.telegram_status != 'disabled'
+        id: restart
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "worker status: ${{ steps.status.outputs.telegram_status }} — restarting the Space"
+          CODE=$(curl -sS --max-time 30 -w '%{http_code}' -o /tmp/restart.json -X POST \
+            -H "Authorization: Bearer ${HF_TOKEN}" \
+            "https://huggingface.co/api/spaces/ahmdelbaz28/AHMDRTAP/restart" || echo "000")
+          echo "restart HTTP ${CODE}"
+          [ "$CODE" = "200" ] || [ "$CODE" = "202" ] || {
+            echo "::warning::Space restart request returned HTTP ${CODE}"
+          }
+
+      - name: Telegram alert when the worker needed revival
+        # 'disabled' = config-off (TELEGRAM_BOT_POLLING=0 or token missing) — a
+        # restart will NOT fix that, but the owner MUST see it: the bot is dead.
+        # ROOT-CURE note (2026-12-02): the Space secret TELEGRAM_BOT_POLLING must
+        # be 1 for the in-container worker (the Actions-hosted poller was retired
+        # — it burned the monthly Actions budget; see this file's header).
+        if: steps.status.outputs.telegram_status != 'running' && steps.status.outputs.telegram_status != 'unreachable'
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          STATUS="${{ steps.status.outputs.telegram_status }}"
+          if [ "$STATUS" = "disabled" ]; then
+            MSG="🤖 عامل تلجرام «disabled» — TELEGRAM_BOT_POLLING=0 أو التوكن مفقود في أسرار الـ Space. اضبط القيمة على 1 (لا يعيد Restart هذه الحالة)."
+          else
+            MSG="🤖 عامل تلجرام داخلي حالته «${STATUS}» — تم إعادة تشغيل الـ Space تلقائيًا للإحياء. التفاصيل: ${{ steps.status.outputs.telegram_detail }}"
+          fi
+          curl -s --max-time 15 -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+            -d chat_id="${TG_CHAT}" \
+            -d text="$MSG" \
+            >/dev/null 2>&1 || true
