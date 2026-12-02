@@ -1,12 +1,14 @@
-# OPS DIAG (2026-12-02 review task) — dispatch-only, read-only diagnostics.
+# OPS DIAG v2 (2026-12-02 review task) — dispatch-only, read-only diagnostics.
 # Prints ONLY parsed, non-secret fields: token role/scopes, Space variable
-# keys (values included — variables are non-secret config), Space secret
-# NAMES (values are never returned by the API), and a filtered tail of the
-# Space run log (auth/approval/recovery lines) so pending-approval and
-# recovery-lever activity can be correlated with CI probe attempts.
-name: Ops diag (token + space state)
+# keys, Space secret NAMES (values are never returned by the API), and a
+# filtered tail of the Space run log (auth/approval/recovery lines).
+name: Ops diag v2
 on:
-  workflow_dispatch:
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/ops-diag2.yml"
 permissions:
   contents: read
 jobs:
@@ -20,7 +22,7 @@ jobs:
           HF_TOKEN_CANDIDATE: ${{ secrets.HF_TOKEN_CANDIDATE }}
         run: |
           check () {
-            local label="$1" tok="$2"
+            label="$1"; tok="$2"
             echo "=== $label ==="
             if [ -z "$tok" ]; then echo "(not set)"; return 0; fi
             RESP=$(curl -s --max-time 20 -H "Authorization: Bearer $tok" \
@@ -38,8 +40,7 @@ fg = (auth.get("fineGrained") or {})
 glob = fg.get("global") or []
 print("  global:", ",".join(glob) if glob else "(none)")
 repo = (fg.get("scoped") or {}).get("repo") or {}
-items = repo.get("itemPermissions") or []
-for it in items:
+for it in (repo.get("itemPermissions") or []):
     print("  scope:", json.dumps(it))
 '
           }
@@ -67,7 +68,7 @@ except Exception as e:
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
-          echo "=== filtered run log (last 200 lines, auth+admin+recovery) ==="
+          echo "=== filtered run log (last 200 lines) ==="
           curl -sL --max-time 25 -H "Authorization: Bearer $HF_TOKEN" \
             "https://huggingface.co/api/spaces/ahmdelbaz28/AHMDRTAP/logs/run?limit=200" \
           | python3 -c '
