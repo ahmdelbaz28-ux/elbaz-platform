@@ -42,6 +42,7 @@ export const courseWatchingProcedures = {
           courseId: lessons.courseId,
           isFree: lessons.isFree,
           videoUrl: lessons.videoUrl,
+          courseIsPremium: courses.isPremium,
         })
         .from(lessons)
         .innerJoin(courses, eq(lessons.courseId, courses.id))
@@ -56,8 +57,16 @@ export const courseWatchingProcedures = {
 
       if (!lesson) throw new TRPCError({ code: "NOT_FOUND", message: "Lesson not found" });
 
-      // Free lessons — anyone authenticated can watch
-      if (lesson.isFree) {
+      // Free lessons — anyone authenticated can watch.
+      // ✅ OWNER CONTRACT (2026-12-03, live-measured on lesson 33): every lesson
+      // of a NON-premium course is open to every authenticated user — the
+      // client (canAccessLesson, CourseDetail.tsx) already treats a free
+      // course as fully watchable, but the server demanded enrollment for
+      // isFree=false rows inside free courses, so legit viewers got FORBIDDEN
+      // and a dead-end «video unavailable» screen. One contract, one owner:
+      // login-first stays the only wall (2026-11-22); enrollment is only ever
+      // required inside PREMIUM courses.
+      if (lesson.isFree || !lesson.courseIsPremium) {
         return await getSecureVideoUrl({
           videoUrl: lesson.videoUrl || "",
           userId: ctx.user.id,
@@ -99,7 +108,7 @@ export const courseWatchingProcedures = {
       // — withdrawn-course lessons must not keep accumulating progress
       // (courseId/isFree projection covers every consumed field below).
       const [lesson] = await db
-        .select({ courseId: lessons.courseId, isFree: lessons.isFree })
+        .select({ courseId: lessons.courseId, isFree: lessons.isFree, courseIsPremium: courses.isPremium })
         .from(lessons)
         .innerJoin(courses, eq(lessons.courseId, courses.id))
         .where(
@@ -115,7 +124,8 @@ export const courseWatchingProcedures = {
         throw new TRPCError({ code: "NOT_FOUND", message: "Lesson not found" });
       }
 
-      if (!lesson.isFree) {
+      // Same contract as lessonVideo — only PREMIUM-course lessons gate on enrollment.
+      if (!lesson.isFree && lesson.courseIsPremium) {
         const [enrollment] = await db
           .select({ id: enrollments.id })
           .from(enrollments)
@@ -145,7 +155,7 @@ export const courseWatchingProcedures = {
       // — withdrawn-course lessons must not keep accumulating progress
       // (courseId/isFree projection covers every consumed field below).
       const [lesson] = await db
-        .select({ courseId: lessons.courseId, isFree: lessons.isFree })
+        .select({ courseId: lessons.courseId, isFree: lessons.isFree, courseIsPremium: courses.isPremium })
         .from(lessons)
         .innerJoin(courses, eq(lessons.courseId, courses.id))
         .where(
@@ -161,7 +171,8 @@ export const courseWatchingProcedures = {
         throw new TRPCError({ code: "NOT_FOUND", message: "Lesson not found" });
       }
 
-      if (!lesson.isFree) {
+      // Same contract as lessonVideo — only PREMIUM-course lessons gate on enrollment.
+      if (!lesson.isFree && lesson.courseIsPremium) {
         const [enrollment] = await db
           .select({ id: enrollments.id })
           .from(enrollments)
