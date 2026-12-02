@@ -545,6 +545,15 @@ body {
   -webkit-backdrop-filter: blur(20px);
 }
 
+/* ── SidebarX-style drawer cells (port of selectedItemDecoration:
+   gradient fill + 37% border + boxShadow blur 30) ── */
+.sidebarx-cell-active {
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+}
+[data-theme="light"] .sidebarx-cell-active {
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.12);
+}
+
 /* ── Notification toast entrance/exit ── */
 .notification-toast {
   will-change: transform, opacity;

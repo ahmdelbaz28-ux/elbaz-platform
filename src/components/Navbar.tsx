@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import {BookMarked, BookOpen, ChevronDown,FileBox, Headphones,Heart, HelpCircle, Home,LayoutDashboard, LogOut,
+import {BookMarked, BookOpen, ChevronDown, ChevronRight, FileBox, Headphones,Heart, HelpCircle, Home,LayoutDashboard, LogOut,
   Menu, Newspaper,
   Shield,
   SunDim, TrendingUp,
@@ -305,12 +305,19 @@ function MobileMenu({ close, panelRef }: { readonly close: () => void; readonly 
           drawerDragGuard.current = false;
         }
       }}
-      className="mobile-menu-backdrop fixed inset-y-0 right-0 z-[60] flex w-[300px] max-w-[85vw] flex-col shadow-2xl rounded-l-2xl md:hidden"
+      className="mobile-menu-backdrop fixed z-[60] flex w-[300px] max-w-[85vw] flex-col rounded-[20px] shadow-[0_24px_60px_rgba(0,0,0,0.5)] md:hidden"
+      /* SidebarX floating card: inset from every screen edge by 10px
+         (EdgeInsets.all(10) in the Flutter original) + safe-area aware. */
+      style={{
+        top: "calc(10px + env(safe-area-inset-top, 0px))",
+        bottom: "calc(10px + env(safe-area-inset-bottom, 0px))",
+        right: "calc(10px + env(safe-area-inset-right, 0px))",
+      }}
     >
       {/* Panel header */}
       <div className="flex items-center justify-between px-5 py-4">
         <div className="flex items-center gap-2.5">
-          <img src="/logo-circle.png?v=2" alt="" className="h-8 w-8 rounded-full object-cover" />
+          <img src="/logo-circle.png?v=2" alt="" className="h-9 w-9 rounded-full object-cover" />
           <span className="text-[13px] font-extrabold text-foreground">
             {t("أحمد الباز", "Eng. Ahmed Elbaz")}
           </span>
@@ -331,33 +338,33 @@ function MobileMenu({ close, panelRef }: { readonly close: () => void; readonly 
       {/* Links */}
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
         {[
-          { path: "/", label: t("الرئيسية", "Home"), icon: <Home className="h-[18px] w-[18px]" /> },
-          { path: "/courses", label: t("الكورسات", "Courses"), icon: <BookOpen className="h-[18px] w-[18px]" /> },
-          { path: "/articles", label: t("المقالات", "Articles"), icon: <Newspaper className="h-[18px] w-[18px]" /> },
-          { path: "/references", label: t("المراجع", "References"), icon: <FileBox className="h-[18px] w-[18px]" /> },
-          { path: "/faq", label: t("الأسئلة الشائعة", "FAQ"), icon: <HelpCircle className="h-[18px] w-[18px]" /> },
+          { path: "/", label: t("الرئيسية", "Home"), icon: <Home className="h-5 w-5" /> },
+          { path: "/courses", label: t("الكورسات", "Courses"), icon: <BookOpen className="h-5 w-5" /> },
+          { path: "/articles", label: t("المقالات", "Articles"), icon: <Newspaper className="h-5 w-5" /> },
+          { path: "/references", label: t("المراجع", "References"), icon: <FileBox className="h-5 w-5" /> },
+          { path: "/faq", label: t("الأسئلة الشائعة", "FAQ"), icon: <HelpCircle className="h-5 w-5" /> },
           ...(isAuthenticated ? [
-            { path: "/dashboard", label: t("لوحتي", "Dashboard"), icon: <LayoutDashboard className="h-[18px] w-[18px]" /> },
-            { path: "/wishlist", label: t("المفضلة", "Wishlist"), icon: <Heart className="h-[18px] w-[18px]" /> },
-            { path: "/journey", label: t("رحلتي", "My Journey"), icon: <TrendingUp className="h-[18px] w-[18px]" /> },
-            { path: "/documents", label: t("المستندات", "Documents"), icon: <BookMarked className="h-[18px] w-[18px]" /> },
-            { path: "/profile", label: t("الملف الشخصي", "Profile"), icon: <UserCog className="h-[18px] w-[18px]" /> },
-            { path: "/support", label: t("الدعم", "Support"), icon: <Headphones className="h-[18px] w-[18px]" /> },
+            { path: "/dashboard", label: t("لوحتي", "Dashboard"), icon: <LayoutDashboard className="h-5 w-5" /> },
+            { path: "/wishlist", label: t("المفضلة", "Wishlist"), icon: <Heart className="h-5 w-5" /> },
+            { path: "/journey", label: t("رحلتي", "My Journey"), icon: <TrendingUp className="h-5 w-5" /> },
+            { path: "/documents", label: t("المستندات", "Documents"), icon: <BookMarked className="h-5 w-5" /> },
+            { path: "/profile", label: t("الملف الشخصي", "Profile"), icon: <UserCog className="h-5 w-5" /> },
+            { path: "/support", label: t("الدعم", "Support"), icon: <Headphones className="h-5 w-5" /> },
           ] : []),
-          ...(isAdmin ? [{ path: "/admin", label: t("التحكم", "Admin"), icon: <Shield className="h-[18px] w-[18px]" /> }] : []),
+          ...(isAdmin ? [{ path: "/admin", label: t("التحكم", "Admin"), icon: <Shield className="h-5 w-5" /> }] : []),
         ].map((link, i) => (
           <motion.div key={link.path} initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.04 * i, duration: 0.25 }} whileTap={{ scale: 0.97 }}>
             <Link
               to={link.path}
               onClick={close}
               aria-current={isPathActive(link.path, location.pathname) ? "page" : undefined}
-              className={`flex items-center gap-3 rounded-xl px-4 py-3 text-[15px] font-medium transition-colors ${isPathActive(link.path, location.pathname) ? "bg-accent/10 text-accent" : "text-text-secondary hover:bg-white/5 hover:text-foreground"}`}
+              /* SidebarX cell: every item carries a 10px-radius border; the
+                 selected one gets the signature gradient fill + glow
+                 (selectedItemDecoration: gradient + border + boxShadow 30). */
+              className={`sidebarx-cell flex items-center gap-3 rounded-[10px] border px-4 py-3 text-[15px] font-medium transition-all duration-300 ${isPathActive(link.path, location.pathname) ? "sidebarx-cell-active border-accent/40 bg-gradient-to-b from-accent/25 via-accent/10 to-transparent text-accent" : "border-transparent text-text-secondary hover:bg-foreground/5 hover:text-foreground"}`}
             >
               {link.icon}
               {link.label}
-              {isPathActive(link.path, location.pathname) && (
-                <motion.span layoutId="drawer-active-dot" className="ms-auto h-1.5 w-1.5 rounded-full bg-accent" />
-              )}
             </Link>
           </motion.div>
         ))}
@@ -365,6 +372,19 @@ function MobileMenu({ close, panelRef }: { readonly close: () => void; readonly 
 
       {/* Footer actions */}
       <MobileMenuFooter close={close} />
+
+      {/* SidebarX signature: collapse toggle pinned at the panel's very
+          bottom (sidebarx_base.dart _buildToggleButton). The chevron points
+          toward the panel's anchored edge (right) — the collapse direction. */}
+      <button
+        type="button"
+        onClick={close}
+        aria-label={t("إغلاق القائمة", "Close menu")}
+        data-testid="mobile-menu-toggle"
+        className="flex items-center justify-center py-3 text-text-secondary transition-colors hover:text-accent"
+      >
+        <ChevronRight className="h-4 w-4" />
+      </button>
     </motion.aside>
   );
 }
