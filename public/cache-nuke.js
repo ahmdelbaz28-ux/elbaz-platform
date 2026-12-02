@@ -213,7 +213,13 @@
 
   function checkVersion() {
     var token = readOwnToken();
-    fetch("/api/version", { cache: "no-store" })
+    // 🚨 URL-unique per check: no intermediary (edge PoP, proxy, "cache
+    // everything" rule) can ever answer with a PREVIOUS deploy's version
+    // response — a stale buildId here is exactly what made stuck devices
+    // see "no drift" and never heal. cache:"no-store" only binds the
+    // browser's own cache; the query param covers everything beyond it.
+    var versionUrl = "/api/version?cb=" + Date.now() + "-" + Math.floor(Math.random() * 1e9);
+    fetch(versionUrl, { cache: "no-store" })
       .then(function (resp) {
         if (!resp.ok) return null;
         return resp.json();
