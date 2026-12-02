@@ -41,6 +41,10 @@ async function consentOff(page) {
         "elbaz_cookie_consent",
         JSON.stringify({ necessary: true, analytics: false, marketing: false }),
       );
+      // Site language ENGLISH while the browser locale stays ar-EG — the
+      // owner's exact mismatch scenario, applied BEFORE the app boots so no
+      // reload (and no second challenge roll) is ever needed.
+      localStorage.setItem("language", "en");
     } catch {}
   });
 }
@@ -89,13 +93,9 @@ async function main() {
     await page.screenshot({ path: `${OUT}/footer-desktop.png` });
   }
 
-  // 3) NUMERALS — English site + ar-EG browser locale ⇒ Western digits only
-  await page.evaluate(() => {
-    try { localStorage.setItem("language", "en"); } catch {}
-  });
-  await page.reload({ wait_until: "domcontentloaded" });
-  await page.waitForLoadState("networkidle", { timeout: 45000 }).catch(() => {});
-  // Scroll the stats band into view so the AnimatedCounters run, then settle.
+  // 3) NUMERALS — the page was opened with site language ENGLISH and browser
+  // locale ar-EG (set in the init script), so the FIRST load is the scenario.
+  // Scroll the hero counters into view so the AnimatedCounters run, then settle.
   const statsTexts = await page.evaluate(async () => {
     const els = Array.from(document.querySelectorAll(".tabular-nums"));
     for (const el of els) el.scrollIntoView({ block: "center" });
@@ -112,22 +112,57 @@ async function main() {
   );
   await page.screenshot({ path: `${OUT}/home-stats-en-arlocale.png` });
 
-  // 4) Contact API truth (same browser context — passes the edge)
+  // 4) Contact API truth — BATCHED format, exactly what the site's own
+  // httpBatchLink client sends, retried; plus self-heal chain proof:
+  // sw.js served with no-cache and carrying cleanupOutdatedCaches.
   const api = await page.evaluate(async () => {
-    const r = await fetch(
-      "/api/trpc/settings.getSection?input=" +
-        encodeURIComponent(JSON.stringify({ json: { section: "contact" } })),
-      { headers: { accept: "application/json" }, cache: "no-store" },
-    );
-    const t = await r.text();
-    return { status: r.status, body: t.slice(0, 2000) };
+    const url =
+      "/api/trpc/settings.getSection?batch=1&input=" +
+      encodeURIComponent(JSON.stringify({ "0": { json: { section: "contact" } } }));
+    let out = { status: 0, body: "" };
+    for (let i = 0; i < 3; i++) {
+      try {
+        const r = await fetch(url, { headers: { accept: "application/json" }, cache: "no-store" });
+        const t = await r.text();
+        out = { status: r.status, body: t.slice(0, 1500) };
+        if (r.ok) break;
+      } catch (e) {
+        out = { status: -1, body: String(e).slice(0, 200) };
+      }
+      await new Promise((r) => setTimeout(r, 2500));
+    }
+    return out;
   });
   let servedFb = "";
+  let apiOk = false;
   try {
     const parsed = JSON.parse(api.body);
-    servedFb = parsed?.result?.data?.json?.facebookUrl || "";
+    const zero = parsed?.[0] ?? parsed;
+    servedFb = zero?.result?.data?.json?.facebookUrl || "";
+    apiOk = api.status === 200;
   } catch {}
-  check("contact_api_serves_owner_fb", servedFb === OWNER_FB, `status=${api.status} facebookUrl=${servedFb}`);
+  check(
+    "contact_api_serves_owner_fb",
+    apiOk && servedFb === OWNER_FB,
+    `status=${api.status} facebookUrl=${servedFb || "(empty)"} body=${api.body.slice(0, 160)}`,
+  );
+
+  // Self-heal chain served by the edge: sw.js no-cache + purge logic present.
+  const swProof = await page.evaluate(async () => {
+    const r = await fetch("/sw.js?v=probe", { cache: "no-store" });
+    const t = await r.text();
+    return {
+      status: r.status,
+      cacheControl: r.headers.get("cache-control") || "(none)",
+      hasPurge: t.includes("cleanupOutdatedCaches"),
+      bytes: t.length,
+    };
+  });
+  check(
+    "sw_served_fresh_with_purge",
+    swProof.status === 200 && /no-cache|no-store/i.test(swProof.cacheControl) && swProof.hasPurge,
+    JSON.stringify(swProof),
+  );
   await ctx.close();
 
   // ── 2) In-app webview: same tap MUST navigate the CURRENT tab ──
