@@ -18,6 +18,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
       - name: Token identity check (current + candidate)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
@@ -57,26 +60,14 @@ jobs:
             "https://huggingface.co/api/spaces/ahmdelbaz28/AHMDRTAP/runtime" | head -c 600
           echo
 
-      - name: OPTIONAL variable deletion (candidate-token write probe)
+      - name: Candidate-token REAL write probe (idempotent) + proper variable delete
         env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_TOKEN_CANDIDATE: ${{ secrets.HF_TOKEN_CANDIDATE }}
           VAR_TO_DELETE: ${{ github.event.inputs.var_to_delete }}
         run: |
-          if [ -z "$VAR_TO_DELETE" ]; then
-            echo "no var_to_delete input — skipping (read-only run)"
-            exit 0
-          fi
-          case "$VAR_TO_DELETE" in *[!A-Za-z0-9_]*|"") echo "invalid variable name"; exit 1;; esac
-          echo "=== DELETE variable $VAR_TO_DELETE with CANDIDATE token ==="
-          CODE=$(curl -s -o /tmp/del.json -w '%{http_code}' --max-time 20 -X DELETE \
-            -H "Authorization: Bearer $HF_TOKEN_CANDIDATE" \
-            "https://huggingface.co/api/spaces/ahmdelbaz28/AHMDRTAP/variables/$VAR_TO_DELETE")
-          echo "HTTP $CODE $(head -c 200 /tmp/del.json)"
-          if [ "$CODE" = "200" ] || [ "$CODE" = "204" ]; then
-            echo "CANDIDATE_TOKEN_WRITE=OK"
-          else
-            echo "CANDIDATE_TOKEN_WRITE=NO (see HTTP code above)"
-          fi
+          pip install -q huggingface_hub
+          python3 scripts/ops_diag_probe.py
 
       - name: Space run log tail (bounded, auth-relevant)
         env:
