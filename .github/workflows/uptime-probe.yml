@@ -4,7 +4,7 @@
 # (SENTRY_DSN) and provider-probe alerts via a red GitHub run only.
 #
 # How it works:
-#   1. Every 15 minutes, GET https://ahmedelbaz.qzz.io/api/health from GitHub
+#   1. Every 2 hours, GET https://ahmedelbaz.qzz.io/api/health from GitHub
 #      with a browser UA (Cloudflare 403-challenges datacenter IPs — live-probed
 #      2026-11-10, same threading as db-backup.yml).
 #   2. Retries up to 3 times with backoff so a single network blip does not
@@ -12,6 +12,12 @@
 #      anything else / timeout = down.
 #   3. On persistent failure: Telegram alert to the owner (same secrets and
 #      pattern as db-backup.yml) + a red GitHub run as the second channel.
+#
+# CADENCE (2026-12-02 ROOT-CURE, production-audit): was */15 — 96 runs/day
+# ≈ 100+ min/day of metered private-repo minutes for a signal UptimeRobot
+# (external, UPTIMEROBOT_API_KEY) already delivers continuously. 2 h is the
+# independent-second-channel belt: 12 runs/day ≈ 15 min/month. Do not
+# tighten without re-budgeting DEPLOYMENT.md section 1.
 #
 # Note: /api/health is anonymous-safe — operator detail (uptime/memory/
 # full dependency report) is gated behind the EDGE_ORIGIN_SECRET bearer
@@ -21,7 +27,8 @@ name: Uptime Probe
 
 on:
   schedule:
-    - cron: "*/15 * * * *" # every 15 minutes
+    # Off-boundary minute (41). Was */15 — see the CADENCE note above.
+    - cron: "41 */2 * * *"
   workflow_dispatch: {} # manual run for testing
 
 permissions: {}

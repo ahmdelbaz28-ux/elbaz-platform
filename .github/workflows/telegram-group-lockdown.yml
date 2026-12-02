@@ -62,12 +62,10 @@ jobs:
           LOCKDOWN_DISCOVERY_SECONDS: ${{ inputs.suspect_group_id != '' && '60' || '420' }}
         run: node_modules/.bin/tsx scripts/telegram-group-lockdown.ts
 
-      # The lockdown's update-peek fights the poller by design (409 dance) —
-      # hand the token back to the production chain immediately afterwards.
-      - name: Re-arm poller chain
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api -X POST "repos/${{ github.repository }}/actions/workflows/telegram-bot-worker.yml/dispatches" \
-            -f ref="main" && echo "→ poller chain re-armed" || echo "⚠️ re-arm failed (cron fallback covers)"
+      # ROOT-CURE (2026-12-02): the poller now lives INSIDE the HF Space
+      # (api/lib/telegram-bot.ts, TELEGRAM_BOT_POLLING=1) — there is no
+      # Actions poller chain to re-arm anymore (the old chain burned the
+      # monthly Actions budget; see telegram-bot-watchdog.yml header). The
+      # in-Space worker self-heals through the lockdown's transient 409s
+      # (conflicts are handled gracefully and counted in /api/health), so
+      # no hand-back step is needed here.
