@@ -1,15 +1,14 @@
 # ════════════════════════════════════════════════════════════════════════════
 # SonarCloud — Continuous Code Quality Inspection
 # ════════════════════════════════════════════════════════════════════════════
-# ⚠️ MANUAL-ONLY (root cure 2026-12-02): SonarCloud Automatic Analysis is
-# ENABLED on this project, and SonarCloud rejects CI-scanner runs while it is
-# on — every push/PR run of this workflow failed with exit code 3
-# ("You are running CI analysis while Automatic Analysis is enabled").
-# ONE analyzer only: Automatic Analysis scores every push (gate currently OK,
-# 0 bugs / 0 vulns / 0 smells). This workflow stays available for MANUAL runs
-# ONLY after the owner disables Automatic Analysis in
-# SonarCloud → Administration → Analysis Method (its scan adds lcov coverage
-# + ESLint reports that automatic analysis does not send).
+# ✅ CI-BASED ANALYSIS (root cure 2026-12-02, applied with owner authority):
+# The exit-3 failures ("You are running CI analysis while Automatic Analysis
+# is enabled") were a TWO-ANALYZER conflict — SonarCloud rejects CI-scanner
+# runs while Automatic Analysis is on. Automatic Analysis was DISABLED via
+# SonarCloud's analysis-method switch (autoscan.enabled=false), so this CI
+# scanner is now the ONE and ONLY analyzer: every push/PR is scored here,
+# including the lcov coverage + ESLint reports that automatic analysis
+# never sent.
 #
 # Performs: code analysis, test coverage reporting, ESLint integration,
 # TypeScript checks, and quality gate validation.
@@ -26,7 +25,10 @@
 name: SonarCloud Code Quality
 
 on:
-  workflow_dispatch: # manual runs only — automatic analysis owns push/PR scanning
+  push:
+    branches: [main]
+  pull_request: # forked PRs are blocked by the job-level `if` guard below
+  workflow_dispatch:
 
 # ✅ SECURITY FIX (audit run-3, sonarcloud-explicit-permissions): the workflow
 # previously inherited the repo-default GITHUB_TOKEN permissions. Read-only is
