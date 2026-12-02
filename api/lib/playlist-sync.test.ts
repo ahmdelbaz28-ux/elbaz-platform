@@ -69,6 +69,9 @@ describe("planPlaylistSync", () => {
     ];
     const plan = planPlaylistSync(existing, [V1]);
     expect(plan.removable.map((r) => r.id)).toEqual([11, 12]);
+    // ✅ 2026-12-03: R2/manual lessons are NOT YouTube-linked — they must
+    // NEVER enter the dead-YouTube self-heal lane (auto-purge protection).
+    expect(plan.deadYouTube).toEqual([]);
     expect(plan.inserts).toEqual([{ videoId: V1.videoId, title: V1.title, sortOrder: 1, isFree: true }]);
   });
 
@@ -77,6 +80,27 @@ describe("planPlaylistSync", () => {
     const plan = planPlaylistSync(existing, [V1]);
     expect(plan.removable.map((r) => r.id)).toEqual([9]);
     expect(plan.inserts).toEqual([{ videoId: V1.videoId, title: V1.title, sortOrder: 1, isFree: true }]);
+  });
+
+  // ✅ ROOT-CURE (2026-12-03, "الفيديو غير متاح" dead lessons): a YouTube-
+  // linked lesson whose video LEFT the playlist is a broken embed users click
+  // and get a failed player — it must land in the deadYouTube lane so the
+  // trusted full-mirror syncs can purge it automatically.
+  it("tracks YouTube lessons whose video left the playlist as deadYouTube (self-heal lane)", () => {
+    const existing = [
+      lesson({ id: 9, titleEn: "حلقة محذوفة", titleAr: "حلقة محذوفة", videoUrl: "https://www.youtube.com/watch?v=DeadVideo11", sortOrder: 1 }),
+      lesson({ id: 10, titleEn: "placeholder legacy row", titleAr: "الفيديو غير متاح", videoUrl: "https://youtu.be/abcOldVideo", sortOrder: 2 }),
+    ];
+    const plan = planPlaylistSync(existing, [V1]);
+    expect(plan.removable.map((r) => r.id)).toEqual([9, 10]);
+    expect(plan.deadYouTube.map((r) => r.id)).toEqual([9, 10]);
+  });
+
+  it("a synced (in-playlist) YouTube lesson is NOT dead — never enters the self-heal lane", () => {
+    const existing = [lesson({ id: 7, titleEn: V1.title, titleAr: V1.title, videoUrl: "https://www.youtube.com/watch?v=0l7WBjMF6uo", sortOrder: 1 })];
+    const plan = planPlaylistSync(existing, [V1]);
+    expect(plan.deadYouTube).toEqual([]);
+    expect(plan.removable).toEqual([]);
   });
 
   it("is conservative when the playlist came back empty (throttled) — nothing removable", () => {
@@ -106,6 +130,10 @@ describe("planPlaylistSync", () => {
     expect(plan.updates).toEqual([]);
     expect(plan.inserts).toEqual([]);
     expect(plan.removable.map((r) => r.id)).toEqual([2]);
+    // The duplicate IS YouTube-linked → it enters the self-heal lane: a
+    // trusted sync may purge it (same video still plays via lesson 1 —
+    // nothing is lost, the mirror becomes exactly the playlist).
+    expect(plan.deadYouTube.map((r) => r.id)).toEqual([2]);
   });
 });
 

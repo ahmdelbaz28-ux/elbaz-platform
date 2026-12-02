@@ -102,9 +102,9 @@ def setup_routes(pg, authed):
         for needle, payload in routes:
             if needle in url:
                 return route.fulfill(status=200, content_type=CONTENT_TYPE_JSON, body=json.dumps(payload))
-        if "settings.getSection" in url and "subscribeGate" in url:
-            return route.fulfill(status=200, content_type=CONTENT_TYPE_JSON,
-                                 body=json.dumps(env_of({"enabled": "false"})))
+        # ✅ 2026-12-03: the subscribe-gate settings section was REMOVED
+        # (gate gone) — the real server now answers BAD_REQUEST for it; no
+        # stub lane needed here anymore.
         for needle, payload in routes_tail:
             if needle in url:
                 return route.fulfill(status=200, content_type=CONTENT_TYPE_JSON, body=json.dumps(payload))

@@ -13,11 +13,13 @@ import { getDb } from "./queries/connection";
 // internal state). The two public reads had no section partition: one
 // anonymous GET returned every row. Deny-by-default allowlist — the exact
 // sections the public frontend + Admin CMS editor fetch (verified consumer
-// census: useContactSettings.ts:38, CourseDetail.tsx:811, Admin.tsx CMS_SECTIONS).
+// census: useContactSettings.ts:38, Admin.tsx CMS_SECTIONS).
 // Everything else (adminRecovery, youtubeSync, youtubeWatch, future secrets)
 // stays server-side. adminQuery reads remain available for admin tooling.
+// ✅ 2026-12-03: "subscribeGate" dropped from the allowlist — the gate was
+// removed; the legacy rows (if any) stay server-side, unread.
 const PUBLIC_SETTINGS_SECTIONS = new Set([
-  "contact", "subscribeGate", "payments",
+  "contact", "payments",
   "hero", "features", "instructor", "footer", "cta",
 ]);
 

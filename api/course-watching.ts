@@ -1,10 +1,13 @@
 /**
  * COURSE WATCHING — Video playback and progress endpoints
  *
- * Procedures: lessonVideo, completeSubscribeUnlock, markWatched, heartbeat,
- * getSavedPosition, myWatchTime — ALL require authentication.
- * ✅ OWNER CONTRACT (2026-11-22): login first, then the subscribe gate —
- * no procedure here ever serves playback data to a logged-out visitor.
+ * Procedures: lessonVideo, markWatched, heartbeat, getSavedPosition,
+ * myWatchTime — ALL require authentication.
+ * ✅ OWNER CONTRACT (2026-11-22): login first — no procedure here ever
+ * serves playback data to a logged-out visitor.
+ * ✅ OWNER CONTRACT (2026-12-03): the subscribe-to-the-channel gate is
+ * REMOVED — no ticket, no unlock flow, no SUBSCRIBE_REQUIRED anywhere.
+ * A signed-in user with access to the lesson plays immediately.
  */
 
 import { courses, enrollments, lessonProgress, lessons } from "@db/schema";
@@ -13,40 +16,14 @@ import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { activeEnrollmentWhere } from "./lib/enrollment";
 import { markLessonWatched, recalcEnrollmentProgress } from "./lib/progress";
-import { getSubscribeGateConfig } from "./lib/subscribe-gate-config";
-import { issueSubscribeTicket, verifySubscribeTicket } from "./lib/subscribe-ticket";
 import { getSecureVideoUrl } from "./lib/video-protection";
-import { authedQuery, authMutation } from "./middleware";
+import { authedQuery } from "./middleware";
 import { getDb } from "./queries/connection";
-
-/**
- * Owner contract (2026): subscribing to the YouTube channel is a HARD
- * prerequisite for opening ANY lesson video. The client shows the
- * SubscribeGate; THIS check makes it real at the API boundary — no valid
- * signed unlock ticket ⇒ no playback data, even for hand-crafted requests.
- * The error message carries the SUBSCRIBE_REQUIRED marker the client uses
- * to re-lock the gate (expired/rotated/forged ticket ⇒ gate re-appears).
- */
-function assertSubscribeUnlock(
-  ticket: string | undefined,
-  opts: { userId?: number } = {},
-): void {
-  if (!verifySubscribeTicket(ticket, opts)) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message:
-        "SUBSCRIBE_REQUIRED: subscribe to the YouTube channel first — lesson videos stay locked until the subscribe flow is done.",
-    });
-  }
-}
 
 export const courseWatchingProcedures = {
   lessonVideo: authedQuery
     .input(z.object({
       lessonId: z.number().int().positive(),
-      // Signed unlock proof from course.completeSubscribeUnlock — required
-      // whenever the subscribe gate is enabled (server-side enforcement).
-      subTicket: z.string().max(2048).optional(),
     }))
     .query(async ({ ctx, input }) => {
       const db = getDb();
@@ -78,14 +55,6 @@ export const courseWatchingProcedures = {
         .limit(1);
 
       if (!lesson) throw new TRPCError({ code: "NOT_FOUND", message: "Lesson not found" });
-
-      // ── Subscribe-to-the-channel gate (HARD, server-side) ──
-      // Checked BEFORE the free/enrolled branches: it applies to EVERY
-      // lesson video, free preview or paid curriculum alike.
-      const gate = await getSubscribeGateConfig();
-      if (gate.enabled) {
-        assertSubscribeUnlock(input.subTicket, { userId: ctx.user.id });
-      }
 
       // Free lessons — anyone authenticated can watch
       if (lesson.isFree) {
@@ -119,22 +88,6 @@ export const courseWatchingProcedures = {
         lessonId: lesson.id,
         username: ctx.user.username,
       });
-    }),
-
-  // ─── Subscribe-gate unlock — the server-anchored confirm step ───
-  // Called when the viewer presses «اشتركت — افتح الفيديوهات» on the
-  // SubscribeGate. Issues a signed ACCOUNT-bound ticket that lessonVideo
-  // verifies. Fail-closed by design: the client only unlocks on a SUCCESSFUL
-  // issue — no ticket, no playback, ever.
-  // ✅ OWNER CONTRACT (2026-11-22): login required BEFORE the subscribe gate —
-  // the former anonymous deviceId branch was removed, so the ticket subject is
-  // always the signed-in user. No session ⇒ UNAUTHORIZED, never a ticket.
-  completeSubscribeUnlock: authMutation
-    .input(z.object({}))
-    .mutation(async ({ ctx }) => {
-      const gate = await getSubscribeGateConfig();
-      const ticket = issueSubscribeTicket(`u${ctx.user.id}`, gate.days);
-      return { ticket, days: gate.days };
     }),
 
   markWatched: authedQuery

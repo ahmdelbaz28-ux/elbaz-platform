@@ -7,6 +7,12 @@
  * site: the iframe fills the same aspect-video slot the self-hosted player
  * used, with YouTube's own controls inside the frame.
  *
+ * RETRY (2026-12-03): a failed mount (transient network hiccup, throttled
+ * youtube-nocookie handshake) gets an in-place «حاول مرة أخرى» button. The
+ * wrapper bumps `attempt`, and the whole embed subtree is rebuilt via key —
+ * the ONLY safe way to re-mount a widget that REPLACES its mount node with
+ * an iframe (the same mechanism the parent already uses for video switches).
+ *
  * Watch-tracking parity with the R2 player (useWatchTracker contract):
  *   PLAYING  → heartbeat timer every 60s → course.heartbeat(watchedSeconds, lastPosition)
  *   PAUSED   → stop + final heartbeat
@@ -38,7 +44,14 @@ interface YouTubeLessonPlayerProps {
   readonly onLessonCompleted?: () => void;
 }
 
-export default function YouTubeLessonPlayer({
+export default function YouTubeLessonPlayer(props: YouTubeLessonPlayerProps) {
+  // One attempt per mount of the embed subtree; «Try Again» bumps the key so
+  // React discards the whole (widget-swapped) subtree and builds a fresh one.
+  const [attempt, setAttempt] = useState(0);
+  return <YouTubeEmbed key={`${props.videoId}-${attempt}`} {...props} onRetry={() => setAttempt((n) => n + 1)} />;
+}
+
+function YouTubeEmbed({
   videoId,
   lessonId,
   courseId,
@@ -47,7 +60,8 @@ export default function YouTubeLessonPlayer({
   isTrackingEnabled,
   heartbeatIntervalMs = 60_000,
   onLessonCompleted,
-}: YouTubeLessonPlayerProps) {
+  onRetry,
+}: YouTubeLessonPlayerProps & { readonly onRetry: () => void }) {
   const mountRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<YTPlayer | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -294,14 +308,28 @@ export default function YouTubeLessonPlayer({
                 ? "The embedded player couldn't load here."
                 : "مشغل يوتيوب ماتحمّلش هنا — افتح الفيديو مباشرة:"}
             </p>
-            <a
-              href={watchLink}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded-lg bg-[rgba(6,182,212,0.15)] px-4 py-2 text-sm font-semibold text-[#22d3ee] transition-colors hover:bg-[rgba(6,182,212,0.25)]"
-            >
-              {lang === "en" ? "Open on YouTube" : "افتح الفيديو على يوتيوب"}
-            </a>
+            {/* ✅ UX (2026-12-03): a failed mount is often a transient network
+                hiccup (or a throttled youtube-nocookie handshake) — offer an
+                in-place retry instead of a dead end. Remounting this component
+                rebuilds the widget from scratch. */}
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={onRetry}
+                className="rounded-lg bg-[#06b6d4] px-4 py-2 text-sm font-semibold text-[#04121c] transition-colors hover:bg-[#0891b2]"
+                data-testid="yt-player-retry"
+              >
+                {lang === "en" ? "Try Again" : "حاول مرة أخرى"}
+              </button>
+              <a
+                href={watchLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-lg bg-[rgba(6,182,212,0.15)] px-4 py-2 text-sm font-semibold text-[#22d3ee] transition-colors hover:bg-[rgba(6,182,212,0.25)]"
+              >
+                {lang === "en" ? "Open on YouTube" : "افتح الفيديو على يوتيوب"}
+              </a>
+            </div>
           </div>
         )}
       </div>

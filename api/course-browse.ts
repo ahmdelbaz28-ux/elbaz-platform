@@ -7,8 +7,8 @@
  * ✅ OWNER CONTRACT (2026-11-22): NO video is served to logged-out visitors —
  * the former guest-preview procedure (previewVideo) was REMOVED entirely so
  * no anonymous playback path exists anywhere in the codebase. Playback for
- * authenticated users lives in course-watching.ts (lessonVideo, authed +
- * subscribe-ticket gated).
+ * authenticated users lives in course-watching.ts (lessonVideo, authed).
+ * ✅ OWNER CONTRACT (2026-12-03): the subscribe-gate ticket check is REMOVED.
  */
 
 import { categories, courses, lessons, testimonials } from "@db/schema";
@@ -246,8 +246,8 @@ export const courseBrowseProcedures = {
   // The former previewVideo procedure served isFree-lesson playback to
   // logged-out visitors. Per the owner: ANY video requires LOGIN first —
   // the procedure was deleted so no anonymous playback path can ever be
-  // reached, even by direct API calls. Logged-in free-lesson playback is
-  // served by course.lessonVideo (subscribe-ticket gated).
+  // reached, even by direct API calls. Logged-in playback is served by
+  // course.lessonVideo (authed, no subscribe gate).
 
   stats: publicQuery.query(async () => {
     const cache = getCache();

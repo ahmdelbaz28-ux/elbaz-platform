@@ -160,7 +160,7 @@ function getApiBaseUrl(): string {
  *
  * Detection: a 403 with `cf-mitigated: challenge`, or a 403 whose
  * content-type is HTML — tRPC errors are ALWAYS application/json, and legit
- * 403s (e.g. the subscribe gate's SUBSCRIBE_REQUIRED) never come back as
+ * legit application-level 403s never come back as
  * HTML, so this cannot misfire on API-level rejections.
  *
  * Reaction: dispatch `elbaz:edge-challenge` ONCE per page load.

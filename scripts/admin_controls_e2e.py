@@ -1,10 +1,11 @@
 """LOCAL E2E — admin dashboard playlist controls (mobile viewport).
 
 Verifies the owner's full-playlist-control set in the admin UI:
-  A1  Courses tab shows the subscribe-gate settings card (toggle+URL+days)
   A2  Lessons dialog shows ▲/▼ reorder buttons for each lesson
   A3  Clicking ▼ fires admin.moveLesson (POST) and the list re-renders swapped
   A4  «Import ALL playlist videos» button fires admin.importPlaylistVideos
+  (A1 — the subscribe-gate settings card — was removed with the gate itself,
+   owner contract 2026-12-03.)
 Shots: /home/z/my-project/download/admin_controls_e2e/
 Run: vite dev on 127.0.0.1:5173, then python3 scripts/admin_controls_e2e.py
 """
@@ -29,7 +30,6 @@ COURSES = {"result": {"data": {"json": {"items": [{
     "createdAt": "2026-01-01T00:00:00.000Z", "updatedAt": "2026-01-01T00:00:00.000Z",
 }], "total": 1}}}}
 CATS = {"result": {"data": {"json": [{"id": 1, "nameEn": "Power", "nameAr": "قوى", "slug": "power"}]}}}
-SUB_GATE = {"result": {"data": {"json": {"enabled": "true", "channelUrl": "https://www.youtube.com/@AhmedElbazEng", "days": "30"}}}}
 
 def lessons_payload(order):
     rows = [
@@ -51,8 +51,6 @@ def envelope_get(path, url):
         return COURSES
     if path.startswith("course.categories"):
         return CATS
-    if path.startswith("settings.getSection") and "subscribeGate" in url:
-        return SUB_GATE
     if path.startswith("admin.listLessons"):
         return lessons_payload(state["order"])
     return None
@@ -122,12 +120,7 @@ with sync_playwright() as p:
         tab.first.click()
         pg.wait_for_timeout(1_500)
 
-    card = pg.locator("[data-testid=subscribe-gate-settings]")
-    check("A1) subscribe-gate settings card visible", card.count() > 0 and card.first.is_visible())
-    if card.count():
-        pg.evaluate("() => document.querySelector('[data-testid=subscribe-gate-settings]')?.scrollIntoView({block:'center'})")
-        pg.wait_for_timeout(500)
-        pg.screenshot(path=f"{OUT}/A1_gate_settings_card.png")
+    # (A1 removed with the subscribe gate — owner contract 2026-12-03.)
 
     # Open the lessons dialog
     lessons_btn = pg.get_by_role("button", name=re.compile("الدروس|Lessons")).first

@@ -11,7 +11,7 @@
  * decision, never overridden by the switch).
  *
  * Reading goes through the settings cache (identical to
- * subscribe-gate-config.ts) and FAILS CLOSED: on any read error the gate
+ * settings-cache reader pattern) and FAILS CLOSED: on any read error the gate
  * stays ON — approval-required is never silently disabled.
  *
  * Callers MUST call `evictAllUserAuthCache()` (context.ts) right after
