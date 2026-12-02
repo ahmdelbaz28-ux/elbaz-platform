@@ -156,6 +156,20 @@ describe("audit run-2 (Cloudflare security-audit-skill) fix regression guards", 
     expect(watchingSource).toContain("id: lessons.id");
   });
 
+  it("FREE-COURSE contract: non-premium lessons never demand enrollment (owner contract 2026-12-03)", () => {
+    // all three procedures project courses.isPremium so the gate can honour the
+    // client's canAccessLesson (a free course is fully watchable once logged in)
+    const premiumCount = (watchingSource.match(/courseIsPremium: courses\.isPremium/g) ?? []).length;
+    expect(premiumCount).toBe(3); // lessonVideo + markWatched + heartbeat
+    // lessonVideo serves isFree rows AND every row of a non-premium course
+    expect(watchingSource).toContain("lesson.isFree || !lesson.courseIsPremium");
+    // markWatched + heartbeat demand enrollment ONLY inside premium courses
+    const gatedCount = (watchingSource.match(/!lesson\.isFree && lesson\.courseIsPremium/g) ?? []).length;
+    expect(gatedCount).toBe(2);
+    // the old free-course-dead-end is gone: no bare isFree gate may remain
+    expect(watchingSource).not.toMatch(/if \(!lesson\.isFree\) \{/);
+  });
+
   it("ALL promo surfaces use the per-window limiter — no cap-as-cost remains", () => {
     expect(promoSource).toContain('rateLimitPerWindow("promo-apply"');
     expect(promoSource).toContain('rateLimitPerWindow("promo-internal"');
