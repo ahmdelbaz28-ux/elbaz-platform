@@ -40,6 +40,7 @@ import YouTubeLessonPlayer from "@/components/YouTubeLessonPlayer";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useWatchTracker } from "@/hooks/useWatchTracker";
+import { formatNumber } from "@/lib/format";
 import { trackEvent, trackLearning, trackPlatform } from "@/lib/clarity";
 import { useScreenDetails } from "@/lib/screen-context";
 import { trpc } from "@/providers/trpc";
@@ -1694,7 +1695,7 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
                           <>
                             {/* Show original price with strikethrough */}
                             <span className="text-lg text-[#64748b] line-through">
-                              {price.toLocaleString()} {lang === "ar" ? "ج.م" : "EGP"}
+                              {formatNumber(price)} {lang === "ar" ? "ج.م" : "EGP"}
                             </span>
                             {/* Show discount amount */}
                             <span className="rounded bg-[rgba(16,185,129,0.15)] px-1.5 py-0.5 text-xs font-semibold text-[#10b981]">
@@ -1710,11 +1711,11 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
                       return (
                         <>
                           <span className="text-3xl font-bold text-[#f0f4f8]">
-                            {price.toLocaleString()} {lang === "ar" ? "ج.م" : "EGP"}
+                            {formatNumber(price)} {lang === "ar" ? "ج.م" : "EGP"}
                           </span>
                           {course.originalPrice && Number.parseFloat(course.originalPrice) > 0 && (
                             <span className="text-lg text-[#64748b] line-through">
-                              {Number.parseFloat(course.originalPrice).toLocaleString()} {lang === "ar" ? "ج.م" : "EGP"}
+                              {formatNumber(Number.parseFloat(course.originalPrice))} {lang === "ar" ? "ج.م" : "EGP"}
                             </span>
                           )}
                         </>
@@ -1889,7 +1890,7 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
 
             <h2 className="text-lg font-semibold text-[#f0f4f8]">{t("paymentMethods")}</h2>
             <p className="mt-1 text-sm text-[#94a3b8]">
-              {price.toLocaleString()} {lang === "ar" ? "ج.م" : "EGP"} — {title}
+              {formatNumber(price)} {lang === "ar" ? "ج.م" : "EGP"} — {title}
             </p>
 
             {/* ✅ Phone Number Input (required by Paymob) */}

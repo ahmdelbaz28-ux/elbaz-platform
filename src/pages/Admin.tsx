@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
+import { formatDateTime, formatDate } from "@/lib/format";
 import { trpc } from "@/providers/trpc";
 import "@/elite-animations.css";
 import {ArrowUpRight, Bell, BellRing, BookOpen, Bot, 
@@ -1638,7 +1639,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                                 {/* ✅ MOBILE FIX: break-all lets long email tokens wrap
                                     inside a 320px row instead of overflowing/clipping. */}
                                 <p className="text-xs text-text-faint break-all">
-                                  @{u.username}{u.email ? ` · ${u.email}` : ""}{u.createdAt ? ` · ${new Date(u.createdAt).toLocaleDateString()}` : ""}
+                                  @{u.username}{u.email ? ` · ${u.email}` : ""}{u.createdAt ? ` · ${formatDate(u.createdAt, lang)}` : ""}
                                 </p>
                               </div>
                             </div>
@@ -1736,7 +1737,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                                 </SelectContent>
                               </Select>
                             </td>
-                            <td className="hidden p-4 text-text-faint text-xs sm:table-cell">{u.createdAt ? new Date(u.createdAt).toLocaleDateString() : "—"}</td>
+                            <td className="hidden p-4 text-text-faint text-xs sm:table-cell">{u.createdAt ? formatDate(u.createdAt, lang) : "—"}</td>
                             <td className="p-4">
                               <UserApprovalGateCell user={u} isRTL={isRTL} approvePending={approveUserMutation.isPending} onApprove={(userId) => approveUserMutation.mutate({ userId })} />
                             </td>
@@ -2107,7 +2108,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                               <span className="text-sm font-semibold text-foreground">{c.name || c.username || `#${c.userId}`}</span>
                               {c.isHidden && <Badge className="bg-[rgba(244,63,94,0.15)] text-rose-500 text-[10px]">{isRTL ? "مخفي" : "Hidden"}</Badge>}
                               {c.isPinned && <Badge className="bg-[rgba(6,182,212,0.15)] text-cyan-400 text-[10px]">{isRTL ? "مثبت" : "Pinned"}</Badge>}
-                              <span className="text-xs text-text-faint">{c.createdAt ? new Date(c.createdAt).toLocaleDateString() : ""}</span>
+                              <span className="text-xs text-text-faint">{c.createdAt ? formatDate(c.createdAt, lang) : ""}</span>
                             </div>
                             <p className="text-xs text-text-muted mt-0.5">{isRTL ? `${c.courseTitle || "—"} ← ${c.lessonTitle || "—"}` : `${c.lessonTitleEn || c.lessonTitle || "—"}`}</p>
                             <p className="mt-1.5 text-sm text-text-muted line-clamp-3">{c.content}</p>
@@ -2147,7 +2148,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                   <div className="grid gap-2">
                     {(auditData?.items ?? []).map((row, ri) => (
                       <div key={row.id} className={`flex flex-wrap items-center gap-2 rounded-lg border border-border bg-primary px-3 py-2 text-xs${ri >= 12 ? " cv-auto-row" : ""}`}>
-                        <span className="text-text-faint shrink-0">{row.createdAt ? new Date(row.createdAt).toLocaleString() : "—"}</span>
+                        <span className="text-text-faint shrink-0">{row.createdAt ? formatDateTime(row.createdAt, lang) : "—"}</span>
                         <Badge variant="outline" className="border-border text-[10px] text-accent-secondary shrink-0">{row.actorUsername}</Badge>
                         <span dir="ltr" className="min-w-0 max-w-full truncate font-mono text-[11px] text-foreground">{row.procedure}</span>
                         <Badge className={row.status === "ok" ? "bg-[rgba(16,185,129,0.15)] text-emerald-500 text-[10px]" : "bg-[rgba(244,63,94,0.15)] text-rose-500 text-[10px]"}>{row.status}</Badge>
@@ -2182,7 +2183,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                             <div className="flex items-center gap-2 flex-wrap">
                               <Badge className={`text-xs ${ticketStatusBadgeClass[ticket.status] ?? "bg-[#1a2233] text-text-faint"}`}>{ticket.status}</Badge>
                               <Badge variant="outline" className="border-border text-[10px] text-text-muted">{ticket.category}</Badge>
-                              <span className="text-xs text-text-faint">{ticket.createdAt ? new Date(ticket.createdAt).toLocaleDateString() : ""}</span>
+                              <span className="text-xs text-text-faint">{ticket.createdAt ? formatDate(ticket.createdAt, lang) : ""}</span>
                             </div>
                             <h3 className="mt-2 font-medium text-foreground">{ticket.subject}</h3>
                             <p className="mt-1 text-sm text-text-muted line-clamp-2">{ticket.message}</p>
@@ -2347,7 +2348,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                               <Badge className={`text-xs ${paymentStatusBadgeClass[p.status] ?? "bg-[rgba(244,63,94,0.15)] text-destructive"}`}>{p.status}</Badge>
                               {meta.rejectReason && <span className="block text-xs text-destructive mt-1">{meta.rejectReason}</span>}
                             </td>
-                            <td className="p-4 text-text-faint text-xs">{p.createdAt ? new Date(p.createdAt).toLocaleDateString() : "—"}</td>
+                            <td className="p-4 text-text-faint text-xs">{p.createdAt ? formatDate(p.createdAt, lang) : "—"}</td>
                             <td className="p-4">
                               {isPendingManual ? (
                                 <div className="flex gap-2">

@@ -30,6 +30,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useTranslation } from "@/hooks/useTranslation";
+import { formatDateTime } from "@/lib/format";
 import { trpc } from "@/providers/trpc";
 
 interface CatalogEntry { slug: string; displayName: string; baseUrl: string; hint: string; }
@@ -339,7 +340,7 @@ export function AiProvidersPanel() {
           <div className="space-y-1 max-h-56 overflow-y-auto">
             {(health.events as RouterEvent[]).map((e, i) => (
               <div key={`${e.ts}-${i}`} className="text-xs flex items-center gap-2 flex-wrap">
-                <span className="text-text-faint font-mono">{new Date(e.ts).toLocaleTimeString()}</span>
+                <span className="text-text-faint font-mono">{formatDateTime(e.ts, lang)}</span>
                 {routerEventIcon(e.kind)}
                 <span className="font-mono text-text-muted">{e.provider}/{e.model}</span>
                 <span className="max-w-full truncate text-text-faint sm:max-w-[380px]">{e.detail}</span>

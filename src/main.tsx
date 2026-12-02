@@ -6,7 +6,7 @@ import { TRPCProvider } from "@/providers/trpc"
 import App from './App.tsx'
 
 /**
- * PWA Service Worker Registration — v3 (Non-blocking)
+ * PWA Service Worker Registration — v4 (build-signed URL, cache-proof)
  * ═══════════════════════════════════════════════════
  *
  * CRITICAL ARCHITECTURE DECISION:
@@ -41,15 +41,28 @@ if ('serviceWorker' in navigator && !(globalThis as any).Capacitor?.isNativePlat
   idle(() => {
     void (async () => {
       try {
-        const { registerSW }: {
-          registerSW: (opts: {
-            immediate?: boolean;
-            onNeedRefresh?: () => void;
-            onOfflineReady?: () => void;
-            onRegisteredSW?: (swUrl: string, registration: ServiceWorkerRegistration | undefined) => void;
-            onRegisterError?: (error: unknown) => void;
-          }) => void
-        } = await import('virtual:pwa-register');
+        // 🚨 ROOT CURE (owner report 2026-12-03 — same deploy works on one
+        // phone and stays dead on another): before 2026-11-26 the server
+        // served /sw.js WITHOUT Cache-Control, so phones from that era held
+        // a heuristic-fresh ancient sw.js in their HTTP cache and skipped
+        // every SW update — the pre-fix bundle (dead footer taps) never got
+        // replaced. A BUILD-SIGNED script URL removes the HTTP cache from
+        // the update path entirely: each deploy the registration URL is new,
+        // so a stale cached sw.js can never answer it, the fresh worker
+        // installs (skipWaiting + clientsClaim) and cleanupOutdatedCaches
+        // purges the old precache — stuck devices heal within one reload.
+        // Build token = the ?v= stamped into the shell's own cache-nuke tag.
+        let token = "";
+        try {
+          const nuke = document.querySelectorAll("script[src*='cache-nuke.js']");
+          const src = nuke[nuke.length - 1]?.getAttribute("src") || "";
+          const match = /cache-nuke\.js\?v=([^&"' ]+)/.exec(src);
+          token = match ? decodeURIComponent(match[1]) : "";
+        } catch { /* shell lookup failed — fall back to plain /sw.js */ }
+
+        const swUrl = token
+          ? `/sw.js?v=${encodeURIComponent(token)}`
+          : "/sw.js";
 
         const SW_UPDATE_INTERVAL = 5 * 60 * 1000; // 5 minutes
         let intervalId: ReturnType<typeof setInterval> | null = null;
@@ -80,32 +93,21 @@ if ('serviceWorker' in navigator && !(globalThis as any).Capacitor?.isNativePlat
           }
         };
 
-        let registration: ServiceWorkerRegistration | undefined;
-        registerSW({
-          immediate: true,
-          onNeedRefresh() {
-            console.log('[PWA] New content available — deferring reload to cache-nuke.js');
-            if (navigator.serviceWorker.controller) {
-              navigator.serviceWorker.controller.postMessage({ type: 'SKIP_WAITING' });
-            }
-          },
-          onOfflineReady() {
-            console.log('[PWA] App ready for offline use');
-          },
-          onRegisteredSW(_swUrl: string, reg: ServiceWorkerRegistration | undefined) {
-            registration = reg;
-            if (registration) {
-              document.addEventListener('visibilitychange', handleVisibilityChange);
-              globalThis.addEventListener('beforeunload', stopInterval);
-              startInterval(); // Initial start
-            }
-          },
-          onRegisterError(error: unknown) {
-            console.warn('[PWA] Service worker registration failed — site works without it', error);
-          },
+        const registration: ServiceWorkerRegistration = await navigator.serviceWorker.register(swUrl, {
+          scope: "/",
+          // Belt & braces for the same root cause: SW update checks must
+          // never be answered from the HTTP cache (sw.js + importScripts).
+          updateViaCache: "none",
         });
-      } catch {
-        // PWA not available — non-critical
+        startInterval(); // Initial start
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        globalThis.addEventListener('beforeunload', stopInterval);
+
+        if (navigator.serviceWorker.controller) {
+          navigator.serviceWorker.controller.postMessage({ type: 'SKIP_WAITING' });
+        }
+      } catch (error) {
+        console.warn('[PWA] Service worker registration failed — site works without it', error);
       }
     })();
   });

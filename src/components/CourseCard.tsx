@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { TiltCard } from "@/components/ui/motion";
 import { useTranslation } from "@/hooks/useTranslation";
+import { formatNumber } from "@/lib/format";
 import { youTubeThumbnailFallback } from "@/lib/youtube-url";
 
 interface CourseCardProps {
@@ -77,11 +78,11 @@ function CourseCardPrice({ coursePrice, originalPrice, lang }: { readonly course
   return (
     <div className="flex items-baseline gap-2">
       <span className="text-xl font-extrabold text-[#e8f0fe]">
-        {coursePrice.toLocaleString()} {lang === "ar" ? "ج.م" : "EGP"}
+        {formatNumber(coursePrice)} {lang === "ar" ? "ج.م" : "EGP"}
       </span>
       {originalPrice > coursePrice && (
         <span className="text-sm text-[#475569] line-through">
-          {originalPrice.toLocaleString()}
+          {formatNumber(originalPrice)}
         </span>
       )}
     </div>
@@ -106,7 +107,7 @@ function CourseCardStats({ lang, rating, reviewCount, studentCount }: { readonly
         <span className="text-[11px] text-[#64748b]">
           {studentCount >= 1000
             ? `${(studentCount / 1000).toFixed(1)}k`
-            : studentCount.toLocaleString()}
+            : formatNumber(studentCount)}
           {lang === "ar" ? " طالب" : " students"}
         </span>
       </div>
