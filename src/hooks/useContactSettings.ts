@@ -44,20 +44,30 @@ export function useContactSettings() {
 
   const raw = data as Record<string, string> | undefined;
 
+  // ROOT-PROOF (owner report 2026-12-03): a blank/whitespace DB value must
+  // NEVER silence a footer icon — `??` only catches null/undefined, so a
+  // stored "" (cleared field, interrupted save) would drop the icon or wire
+  // it to nothing. Empty or blank values now fall back to the owner's live
+  // defaults, so every icon that renders is ALWAYS tappable to a real URL.
+  const pick = (key: keyof ContactSettings): string => {
+    const value = raw?.[key];
+    return value && value.trim().length > 0 ? value : FALLBACKS[key];
+  };
+
   const settings: ContactSettings = {
-    whatsappNumber: raw?.whatsappNumber ?? FALLBACKS.whatsappNumber,
-    phone: raw?.phone ?? FALLBACKS.phone,
-    email: raw?.email ?? FALLBACKS.email,
-    whatsappMessageEn: raw?.whatsappMessageEn ?? FALLBACKS.whatsappMessageEn,
-    whatsappMessageAr: raw?.whatsappMessageAr ?? FALLBACKS.whatsappMessageAr,
-    youtubeUrl: raw?.youtubeUrl ?? FALLBACKS.youtubeUrl,
-    linkedinUrl: raw?.linkedinUrl ?? FALLBACKS.linkedinUrl,
-    facebookUrl: raw?.facebookUrl ?? FALLBACKS.facebookUrl,
-    instagramUrl: raw?.instagramUrl ?? FALLBACKS.instagramUrl,
-    tiktokUrl: raw?.tiktokUrl ?? FALLBACKS.tiktokUrl,
-    twitterUrl: raw?.twitterUrl ?? FALLBACKS.twitterUrl,
-    telegramUrl: raw?.telegramUrl ?? FALLBACKS.telegramUrl,
-    websiteUrl: raw?.websiteUrl ?? FALLBACKS.websiteUrl,
+    whatsappNumber: pick("whatsappNumber"),
+    phone: pick("phone"),
+    email: pick("email"),
+    whatsappMessageEn: pick("whatsappMessageEn"),
+    whatsappMessageAr: pick("whatsappMessageAr"),
+    youtubeUrl: pick("youtubeUrl"),
+    linkedinUrl: pick("linkedinUrl"),
+    facebookUrl: pick("facebookUrl"),
+    instagramUrl: pick("instagramUrl"),
+    tiktokUrl: pick("tiktokUrl"),
+    twitterUrl: pick("twitterUrl"),
+    telegramUrl: pick("telegramUrl"),
+    websiteUrl: pick("websiteUrl"),
   };
 
   return { data: settings, isLoading };

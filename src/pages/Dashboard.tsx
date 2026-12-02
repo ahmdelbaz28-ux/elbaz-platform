@@ -14,6 +14,7 @@ import { useEffect } from "react";
 import { Link, useNavigate } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
+import { formatNumber, formatDate } from "@/lib/format";
 import { trpc } from "@/providers/trpc";
 
 function DashboardStatCards({ lang, t, enrolledCoursesCount, watchTimeLabel, certificatesCount, totalSpent }: {
@@ -33,7 +34,7 @@ function DashboardStatCards({ lang, t, enrolledCoursesCount, watchTimeLabel, cer
         { icon: <GraduationCap className="h-5 w-5" />, label: lang === "en" ? "Enrolled Courses" : "الكورسات المسجل بها", value: enrolledCoursesCount, to: "/dashboard#my-courses" },
         { icon: <Clock className="h-5 w-5" />, label: lang === "en" ? "Total Watch Time" : "إجمالي وقت المشاهدة", value: watchTimeLabel, to: "/journey" },
         { icon: <Award className="h-5 w-5" />, label: t("myCertificates"), value: certificatesCount, to: "/dashboard#certificates" },
-        { icon: <TrendingUp className="h-5 w-5" />, label: lang === "en" ? "Total Spent" : "إجمالي المدفوع", value: `${totalSpent.toLocaleString()} ${lang === "ar" ? "ج.م" : "EGP"}`, to: "/dashboard#payments" },
+        { icon: <TrendingUp className="h-5 w-5" />, label: lang === "en" ? "Total Spent" : "إجمالي المدفوع", value: `${formatNumber(totalSpent)} ${lang === "ar" ? "ج.م" : "EGP"}`, to: "/dashboard#payments" },
       ].map((stat, i) => (
         <motion.div key={stat.label} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.1, type: "spring", stiffness: 200, damping: 20 }} whileHover={{ y: -4, scale: 1.02, boxShadow: "0 8px 30px rgba(6,182,212,0.12)" }} whileTap={{ scale: 0.98 }}>
           <Link to={stat.to} className="block rounded-xl border border-border bg-primary p-5 cursor-pointer">
@@ -164,7 +165,7 @@ export default function Dashboard() {
 
                       <div className="mt-3 flex items-center justify-between">
                         <span className="text-[10px] text-text-muted">
-                          {enrollment.lastAccessedAt ? `${t("lastAccessed")}: ${new Date(enrollment.lastAccessedAt).toLocaleDateString()}` : ""}
+                          {enrollment.lastAccessedAt ? `${t("lastAccessed")}: ${formatDate(enrollment.lastAccessedAt, lang)}` : ""}
                         </span>
                         {isComplete ? (
                           <Link to={`/courses/${courseSlug}`} className="flex items-center gap-1 rounded-md bg-amber-500/10 px-2 py-1 text-[10px] font-semibold text-amber-500 transition-colors hover:bg-amber-500/20">
@@ -260,7 +261,7 @@ export default function Dashboard() {
                   <motion.div key={p.id} initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: idx * 0.05 }} whileHover={{ x: 4 }} className="flex items-center justify-between rounded-lg bg-background p-3 cursor-pointer">
                     <div>
                       <p className="text-sm font-medium text-foreground">{lang === "en" ? "Course Purchase" : "شراء كورس"}</p>
-                      <p className="text-xs text-text-muted">{p.paymentMethod} — {p.createdAt ? new Date(p.createdAt).toLocaleDateString() : "—"}</p>
+                      <p className="text-xs text-text-muted">{p.paymentMethod} — {p.createdAt ? formatDate(p.createdAt, lang) : "—"}</p>
                     </div>
                     <motion.span whileHover={{ scale: 1.05 }} className="text-sm font-semibold text-accent-secondary">{p.amount} {p.currency}</motion.span>
                   </motion.div>

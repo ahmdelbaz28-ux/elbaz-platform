@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { formatNumber } from "@/lib/format";
 
 interface ScadaGaugeProps {
   readonly value: number;
@@ -32,7 +33,7 @@ export default function ScadaGauge({
       const eased = 1 - (1 - progress) ** 3;
       const current = Math.floor(eased * value);
       if (displayRef.current) {
-        displayRef.current.textContent = current.toLocaleString();
+        displayRef.current.textContent = formatNumber(current);
       }
       if (progress < 1) requestAnimationFrame(tick);
     };
@@ -43,7 +44,7 @@ export default function ScadaGauge({
     // Fallback to standard counter
     return (
       <div className="flex flex-col items-center gap-1">
-        <span className="text-3xl font-bold text-[#f0f4f8]">{value.toLocaleString()}{suffix}</span>
+        <span className="text-3xl font-bold text-[#f0f4f8]">{formatNumber(value)}{suffix}</span>
         <span className="text-xs text-[#64748b]">{label}</span>
       </div>
     );

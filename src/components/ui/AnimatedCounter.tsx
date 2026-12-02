@@ -1,6 +1,7 @@
 import { motion, useAnimation, useInView } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/components/ui/motion";
+import { formatNumber } from "@/lib/format";
 
 interface AnimatedCounterProps {
   readonly value: number;
@@ -55,7 +56,10 @@ export default function AnimatedCounter({
     return undefined;
   }, [isInView, value, duration, controls]);
 
-  const formattedValue = decimals > 0 ? count.toFixed(decimals) : Math.floor(count).toLocaleString();
+  // Explicit en-US locale: Western digits on every device. The previous bare
+  // toLocaleString() followed the DEVICE locale, so Arabic-locale phones saw
+  // ٠١٢٣ digits inside the English UI (owner report 2026-12-03).
+  const formattedValue = decimals > 0 ? count.toFixed(decimals) : formatNumber(Math.floor(count));
 
   // ✅ CLS FIX (Lighthouse 2026-11-20): while the count animates from 0 up to
   // the final value, the number's width grows digit by digit and pushed the
@@ -63,7 +67,7 @@ export default function AnimatedCounter({
   // page (CLS 0.4 measured). Reserving the FINAL value's width up front (ch
   // units + tabular-nums keep every digit the same width) makes the span a
   // constant-size box, so the animation changes pixels but shifts nothing.
-  const finalValueStr = decimals > 0 ? value.toFixed(decimals) : Math.floor(value).toLocaleString();
+  const finalValueStr = decimals > 0 ? value.toFixed(decimals) : formatNumber(Math.floor(value));
 
   return (
     <motion.div

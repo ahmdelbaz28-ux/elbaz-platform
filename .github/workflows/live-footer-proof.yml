@@ -1,0 +1,49 @@
+# Live behavioral proof of owner-reported fixes — footer Facebook icon tap
+# navigation (normal browser + in-app webview) and home-page numerals
+# (English UI must never render Arabic-Indic digits).
+#
+# Runs ONLY on manual dispatch (zero scheduled minutes — budget rule,
+# DEPLOYMENT.md §1). GitHub runner IPs pass the Cloudflare edge with a
+# browser UA, unlike local sandbox IPs — that is why the proof lives here.
+name: Live footer + numerals proof
+
+on:
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: live-footer-proof
+  cancel-in-progress: false
+
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium --with-deps
+
+      - name: Run live proof
+        env:
+          PROD_URL: https://ahmedelbaz.qzz.io
+        run: node scripts/live-footer-numerals-proof.mjs
+
+      - name: Upload proof artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: proof-artifacts
+          path: proof-artifacts/
+          retention-days: 7
