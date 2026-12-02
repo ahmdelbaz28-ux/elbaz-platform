@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { useContactSettings } from "@/hooks/useContactSettings";
 import { useTranslation } from "@/hooks/useTranslation";
+import { openExternal } from "@/lib/external-links";
 
 // Official Telegram brand mark (circular paper-plane logo)
 const TelegramIcon = ({ className }: { className?: string }) => (
@@ -179,6 +180,7 @@ export default function Footer() {
                     href={s.href}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={(e) => openExternal(e, s.href)}
                     aria-label={s.label}
                     title={s.label}
                     style={{

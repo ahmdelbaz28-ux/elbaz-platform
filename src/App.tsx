@@ -6,6 +6,7 @@ import CookieConsent from "@/components/CookieConsent";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import FloatingIconsBg from "@/components/FloatingIconsBg";
 import Footer from "@/components/Footer";
+import InstallAppPrompt from "@/components/InstallAppPrompt";
 import Navbar from "@/components/Navbar";
 import NotificationPollerBridge from "@/components/NotificationPollerBridge";
 import { NotificationProvider } from "@/components/NotificationToast";
@@ -270,6 +271,9 @@ function Layout({ children }: { readonly children: React.ReactNode }) {
       <ScrollToTop />
       <main id="main-content" tabIndex={-1}><Suspense fallback={<PageLoader />}>{children}</Suspense></main>
       {!isAuthPage && !isAdminPage && <Footer />}
+      {/* 📲 Post-login install suggestion (faster access + reliable push) —
+          hidden on auth/admin pages; policy in src/lib/pwa-install.ts */}
+      {!isAuthPage && !isAdminPage && <InstallAppPrompt />}
       {/* 🚀 PERFORMANCE: ChatBot wrapped in Suspense — downloaded only during idle time */}
       {!isAdminPage && <Suspense fallback={null}><DeferredChatBot /></Suspense>}
       <CookieConsent />
