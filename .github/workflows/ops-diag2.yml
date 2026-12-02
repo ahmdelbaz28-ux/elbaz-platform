@@ -4,7 +4,13 @@
 # bounded raw tail of the Space run log. No token values are ever echoed.
 name: Ops diag v2
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      var_to_delete:
+        description: "OPTIONAL: name of ONE Space variable to delete (collision fix). Empty = read-only."
+        required: false
+        default: ""
+        type: string
 permissions:
   contents: read
 jobs:
@@ -50,6 +56,27 @@ jobs:
           curl -s --max-time 20 -H "Authorization: Bearer $HF_TOKEN" \
             "https://huggingface.co/api/spaces/ahmdelbaz28/AHMDRTAP/runtime" | head -c 600
           echo
+
+      - name: OPTIONAL variable deletion (candidate-token write probe)
+        env:
+          HF_TOKEN_CANDIDATE: ${{ secrets.HF_TOKEN_CANDIDATE }}
+          VAR_TO_DELETE: ${{ github.event.inputs.var_to_delete }}
+        run: |
+          if [ -z "$VAR_TO_DELETE" ]; then
+            echo "no var_to_delete input — skipping (read-only run)"
+            exit 0
+          fi
+          case "$VAR_TO_DELETE" in *[!A-Za-z0-9_]*|"") echo "invalid variable name"; exit 1;; esac
+          echo "=== DELETE variable $VAR_TO_DELETE with CANDIDATE token ==="
+          CODE=$(curl -s -o /tmp/del.json -w '%{http_code}' --max-time 20 -X DELETE \
+            -H "Authorization: Bearer $HF_TOKEN_CANDIDATE" \
+            "https://huggingface.co/api/spaces/ahmdelbaz28/AHMDRTAP/variables/$VAR_TO_DELETE")
+          echo "HTTP $CODE $(head -c 200 /tmp/del.json)"
+          if [ "$CODE" = "200" ] || [ "$CODE" = "204" ]; then
+            echo "CANDIDATE_TOKEN_WRITE=OK"
+          else
+            echo "CANDIDATE_TOKEN_WRITE=NO (see HTTP code above)"
+          fi
 
       - name: Space run log tail (bounded, auth-relevant)
         env:
