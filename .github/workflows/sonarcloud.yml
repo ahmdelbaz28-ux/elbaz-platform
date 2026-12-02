@@ -1,7 +1,16 @@
 # ════════════════════════════════════════════════════════════════════════════
 # SonarCloud — Continuous Code Quality Inspection
 # ════════════════════════════════════════════════════════════════════════════
-# Runs on every push to main and on every pull request.
+# ⚠️ MANUAL-ONLY (root cure 2026-12-02): SonarCloud Automatic Analysis is
+# ENABLED on this project, and SonarCloud rejects CI-scanner runs while it is
+# on — every push/PR run of this workflow failed with exit code 3
+# ("You are running CI analysis while Automatic Analysis is enabled").
+# ONE analyzer only: Automatic Analysis scores every push (gate currently OK,
+# 0 bugs / 0 vulns / 0 smells). This workflow stays available for MANUAL runs
+# ONLY after the owner disables Automatic Analysis in
+# SonarCloud → Administration → Analysis Method (its scan adds lcov coverage
+# + ESLint reports that automatic analysis does not send).
+#
 # Performs: code analysis, test coverage reporting, ESLint integration,
 # TypeScript checks, and quality gate validation.
 #
@@ -17,12 +26,7 @@
 name: SonarCloud Code Quality
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened]
-  workflow_dispatch: # Allow manual triggering
+  workflow_dispatch: # manual runs only — automatic analysis owns push/PR scanning
 
 # ✅ SECURITY FIX (audit run-3, sonarcloud-explicit-permissions): the workflow
 # previously inherited the repo-default GITHUB_TOKEN permissions. Read-only is
