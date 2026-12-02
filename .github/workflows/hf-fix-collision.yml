@@ -1,0 +1,44 @@
+name: HF collision repair
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: List variables, delete ADMIN_RECOVERY collision, restart Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          S="ahmdelbaz28/AHMDRTAP"
+          echo "=== variables before ==="
+          curl -s --max-time 20 -H "Authorization: Bearer $HF_TOKEN" \
+            "https://huggingface.co/api/spaces/$S/variables" | head -c 900; echo
+          echo "=== secrets (names only) ==="
+          curl -s --max-time 20 -H "Authorization: Bearer $HF_TOKEN" \
+            "https://huggingface.co/api/spaces/$S/secrets" | python3 -c "import json,sys; d=json.load(sys.stdin); print([x['key'] if isinstance(x,dict) else x for x in d])" 2>/dev/null || true
+          for NAME in ADMIN_RECOVERY admin_recovery Admin_Recovery; do
+            echo "=== delete variable $NAME ==="
+            curl -s --max-time 20 -X DELETE -H "Authorization: Bearer $HF_TOKEN" \
+              -o /tmp/del.json -w "HTTP %{http_code}\n" \
+              "https://huggingface.co/api/spaces/$S/variables/$NAME"
+            head -c 200 /tmp/del.json; echo
+          done
+          echo "=== variables after ==="
+          curl -s --max-time 20 -H "Authorization: Bearer $HF_TOKEN" \
+            "https://huggingface.co/api/spaces/$S/variables" | head -c 900; echo
+          echo "=== restart space ==="
+          curl -s --max-time 20 -X POST -H "Authorization: Bearer $HF_TOKEN" \
+            -o /tmp/rs.json -w "restart HTTP %{http_code}\n" \
+            "https://huggingface.co/api/spaces/$S/restart"
+          head -c 200 /tmp/rs.json; echo
+          echo "=== poll stage (12 x 30s) ==="
+          for i in $(seq 1 12); do
+            sleep 30
+            STAGE=$(curl -s --max-time 20 -H "Authorization: Bearer $HF_TOKEN" \
+              "https://huggingface.co/api/spaces/$S/runtime" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('stage'), '|', d.get('errorMessage'))" 2>/dev/null || echo "parse-err")
+            echo "attempt $i: $STAGE"
+            case "$STAGE" in RUNNING*) echo "SPACE IS RUNNING"; break;; esac
+          done
