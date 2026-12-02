@@ -145,6 +145,7 @@ export async function sendEmailWithDiagnostics(message: EmailMessage): Promise<S
   try {
     response = await fetch("https://api.resend.com/emails", {
       method: "POST",
+      signal: AbortSignal.timeout(10_000), // ✅ LOAD-SAFETY: bounded send — a hung Resend connection no longer stalls login/reset/approval request handlers for minutes.
       headers: {
         "Authorization": `Bearer ${env.RESEND_API_KEY}`,
         "Content-Type": "application/json",

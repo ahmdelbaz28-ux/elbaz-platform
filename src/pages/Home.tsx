@@ -224,10 +224,14 @@ function PromoBanner({ promotion }: { readonly promotion: any }) {
 
   useEffect(() => {
     if (dismissed || !promotion.showCountdown) return;
+    // ✅ NaN GUARD: a promotion without endsAt made new Date().getTime() NaN →
+    // the banner showed "NaN days / NaN hours" forever. No end date means
+    // "never ends" — skip the countdown entirely.
+    const parsedEnd = promotion.endsAt ? new Date(promotion.endsAt).getTime() : NaN;
+    if (!Number.isFinite(parsedEnd)) return;
     const calcTimeLeft = () => {
       const now = Date.now();
-      const end = new Date(promotion.endsAt).getTime();
-      const diff = Math.max(0, end - now);
+      const diff = Math.max(0, parsedEnd - now);
       setTimeLeft({
         days: Math.floor(diff / (1000 * 60 * 60 * 24)),
         hours: Math.floor((diff / (1000 * 60 * 60)) % 24),
@@ -585,13 +589,13 @@ export default function Home() { // NOSONAR — landing page with hero + feature
           <SectionHeader badge={t("curriculum")} title={t("browseByCategory")} subtitle={lang === "en" ? "Structured learning paths from fundamentals to advanced design." : "مسارات تعليمية منظمة من الأساسيات إلى التصميم المتقدم."} />
 
           {categoriesPending ? (
-            <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
               {[1, 2, 3, 4].map((i) => (
                 <div key={`cat-sk-${i}`} className="h-64 rounded-xl border border-border skeleton-shimmer" />
               ))}
             </div>
           ) : (
-            <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
               {(categories || []).map((cat: Category, idx: number) => {
                 const variants = ["glow", "pulse", "tilt", "ripple"] as const;
                 const variant = variants[idx % variants.length];
@@ -642,13 +646,13 @@ export default function Home() { // NOSONAR — landing page with hero + feature
             </Link>
           </div>
           {coursesPending ? (
-            <div className="grid gap-7 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-7 sm:grid-cols-2 lg:grid-cols-3">
               {[1, 2, 3].map((i) => (
                 <div key={`course-sk-${i}`} className="h-[26.5rem] rounded-xl border border-border skeleton-shimmer" />
               ))}
             </div>
           ) : (
-            <div className="grid gap-7 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-7 sm:grid-cols-2 lg:grid-cols-3">
               {courses.map((course, idx: number) => (
                 <ScrollReveal key={course.id} delay={idx * 0.1}>
                   <CourseCard course={course} />
@@ -671,7 +675,7 @@ export default function Home() { // NOSONAR — landing page with hero + feature
                 <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1 rtl:group-hover:-translate-x-1" />
               </Link>
             </div>
-            <div className="grid gap-7 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-7 sm:grid-cols-2 lg:grid-cols-3">
               {articles.map((article, idx: number) => (
                 <ScrollReveal key={article.id} delay={idx * 0.1}>
                   <ArticleTeaserCard item={article} lang={lang} />
@@ -767,7 +771,7 @@ export default function Home() { // NOSONAR — landing page with hero + feature
             subtitle={lang === "en" ? "Built on the full solutions of Hadi Saadat's Power System Analysis manual — 181 problems across 12 chapters. Step-by-step methodology, verifiable citations, and a numeric checker on every answer." : "مبني على الحلول الكاملة لدليل كتاب Power System Analysis للدكتور هادي سادات — 181 مسألة موزعة على 12 فصل. منهجية حل خطوة بخطوة، استشهاد قابل للتحقق بكل إجابة، ومدقق رقمي يطابق الدليل."}
           />
 
-          <div className="grid gap-6 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
             <BentoCard delay={0} className="p-8">
               <div className="flex flex-col h-full items-center text-center">
                 <AnimatedIcon icon={<GraduationCap className="h-8 w-8" />} variant="orbit" size="lg" color="#06b6d4" />
@@ -895,7 +899,7 @@ export default function Home() { // NOSONAR — landing page with hero + feature
             subtitle={lang === "en" ? "The same assistant that solves Saadat's problems also reads your images, watches your screen live, remembers your conversations, and can run on your own API key." : "المساعد نفسه الذي يحل مسائل سادات يقرأ صورك أيضاً، ويتابع شاشتك لحظياً، ويحفظ محادثاتك، ويمكنه العمل بمفتاح API خاص بك."}
           />
 
-          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
             {[
               {
                 icon: <ImagePlus className="h-8 w-8" />,

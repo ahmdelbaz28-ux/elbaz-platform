@@ -165,6 +165,19 @@
   );
 }
 
+/* ✅ MOBILE SAFETY NET (owner report 2026-12-02, "page wider than the phone
+   frame"): one unbreakable token (a long email, URL, or ID) inside any future
+   component must never widen the whole page again. `clip` (not `hidden`) is
+   deliberate: `hidden` turns the element into a scroll container and breaks
+   position:sticky headers, while `clip` simply forbids overflow painting with
+   no side effects on scrolling or sticky positioning. Individual components
+   still own their inner horizontal scrollers (tables etc.) — this only stops
+   the page-level blowout. */
+html,
+body {
+  overflow-x: clip;
+}
+
 body {
   background-color: var(--color-bg);
   color: var(--color-text);

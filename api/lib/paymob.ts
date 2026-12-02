@@ -233,6 +233,11 @@ async function createIntention(
       Authorization: `Token ${cfg.secretKey}`,
     },
     body: JSON.stringify(body),
+    // ✅ LOAD-SAFETY (review 2026-12-02): createIntention() runs inside the
+    // checkout db.transaction() — an un-timed fetch against a slow/hung Paymob
+    // held a pool connection (limit: 10) for minutes and stalled the WHOLE
+    // API. 15s hard ceiling bounds the worst case to a single slow checkout.
+    signal: AbortSignal.timeout(15_000),
   });
 
   const data = (await res.json().catch(() => ({}))) as IntentionApiResponse;
@@ -456,6 +461,10 @@ async function createLegacyWalletCheckout(
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(body),
+      // ✅ LOAD-SAFETY (review 2026-12-02): the legacy wallet flow runs three
+      // sequential external calls — each now hard-capped at 15s so a hung
+      // provider cannot hold the checkout transaction open for minutes.
+      signal: AbortSignal.timeout(15_000),
     });
     const data = (await res.json().catch(() => ({}))) as T;
     return { status: res.status, data };
