@@ -23,7 +23,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { type ChangeEvent, useEffect, useRef, useState, type FormEvent } from "react";
+import { type ChangeEvent, useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -306,7 +306,7 @@ export default function Profile() {
     updateProfileMutation.mutate({ name: editName.trim(), email: editEmail.trim() || undefined });
   };
 
-  const handleChangePassword = (e: FormEvent) => {
+  const handleChangePassword = (e: SyntheticEvent) => {
     e.preventDefault();
     if (!currentPassword || !newPassword) { toast.error(lang === "en" ? "Please fill in all fields" : "يرجى ملء جميع الحقول"); return; }
     if (newPassword.length < 8) { toast.error(lang === "en" ? "New password must be at least 8 characters" : "كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل"); return; }
@@ -1034,7 +1034,7 @@ interface ChangePasswordFormProps {
   readonly showNewPassword: boolean;
   readonly onToggleNewPassword: () => void;
   readonly submitPending: boolean;
-  readonly onSubmit: (event: FormEvent) => void;
+  readonly onSubmit: (event: SyntheticEvent) => void;
   readonly onCancel: () => void;
 }
 
@@ -1118,7 +1118,7 @@ interface SecurityCardProps {
   readonly showNewPassword: boolean;
   readonly onToggleNewPassword: () => void;
   readonly submitPending: boolean;
-  readonly onSubmit: (event: FormEvent) => void;
+  readonly onSubmit: (event: SyntheticEvent) => void;
   readonly onCancel: () => void;
 }
 

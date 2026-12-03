@@ -9,7 +9,7 @@ import {
   Lock,
   ShieldCheck,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type SyntheticEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -211,7 +211,7 @@ function ResetFormScreen({ t, lang, state, error, newPassword, confirmPassword, 
   readonly onConfirmPasswordChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   readonly onToggleNewPassword: () => void;
   readonly onToggleConfirm: () => void;
-  readonly onSubmit: (e: FormEvent) => void;
+  readonly onSubmit: (e: SyntheticEvent) => void;
 }) {
   const resetButtonLabel = t("إعادة تعيين كلمة المرور", "Reset Password");
   return (
@@ -406,7 +406,7 @@ export default function ResetPassword() {
     resetMutation.mutate({ userId: Number.parseInt(uid, 10), token, newPassword });
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = (e: SyntheticEvent) => {
     e.preventDefault();
     setError("");
     setState("form");

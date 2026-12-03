@@ -170,6 +170,9 @@ function isTerminalStatusBlockingSuccess(
 /**
  * Run the payment-update + enrollment-creation logic inside the transaction.
  * Returns the JSON response to send to Paymob.
+ * ✅ Sonar S3776 (cfskill run-3): the early-guard section (record lookup,
+ * signed-order binding, idempotency, terminal-status gate) is extracted into
+ * `resolveWebhookPreconditions` — identical decisions, identical responses.
  */
 async function processWebhookInTransaction(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -181,6 +184,27 @@ async function processWebhookInTransaction(
   isRefunded: boolean,
   isVoided: boolean,
 ): Promise<Response> {
+  const precondition = await resolveWebhookPreconditions(c, tx, obj, merchantOrderId, isSuccess, isRefunded, isVoided);
+  if (precondition.earlyResponse) return precondition.earlyResponse;
+  const { paymentRecord, isPending } = precondition;
+  return applyWebhookStatusTransition(c, tx, obj, merchantOrderId, paymentRecord, { isSuccess, isRefunded, isVoided, isPending });
+}
+
+/**
+ * ✅ Sonar S3776 (cfskill run-3): the guard chain of processWebhookInTransaction.
+ * Returns the payment row + pending flag, or an early response when the event
+ * must not mutate anything.
+ */
+async function resolveWebhookPreconditions(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  c: any,
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  obj: PaymobCallbackTransaction,
+  merchantOrderId: string,
+  isSuccess: boolean,
+  isRefunded: boolean,
+  isVoided: boolean,
+): Promise<{ earlyResponse: Response | null; paymentRecord: typeof payments.$inferSelect; isPending: boolean }> {
   // ── Step 2: Find our payment record by transactionId ──
   const paymentRows = await tx
     .select()
@@ -192,7 +216,7 @@ async function processWebhookInTransaction(
 
   if (!paymentRecord) {
     logger.warn(`[Paymob Webhook] Payment not found`, { merchantOrderId });
-    return c.json({ ok: true, message: "Transaction not found" }, 200);
+    return { earlyResponse: c.json({ ok: true, message: "Transaction not found" }, 200), paymentRecord: undefined as never, isPending: false };
   }
 
   // ✅ SECURITY FIX (audit run-3, pay-webhook-unsigned-merchant-order-ref-swap):
@@ -209,7 +233,7 @@ async function processWebhookInTransaction(
       signedOrderId: obj.order?.id,
       storedOrderId: paymentRecord.paymobOrderId,
     });
-    return c.json({ ok: false, error: "Order mismatch" }, 401);
+    return { earlyResponse: c.json({ ok: false, error: "Order mismatch" }, 401), paymentRecord, isPending: false };
   }
 
   // ✅ SECURITY FIX (audit run-1, fp.paymob-webhook-terminal-guard-blocks-post-
@@ -222,7 +246,7 @@ async function processWebhookInTransaction(
   // ── Step 3: Skip if already processed (idempotency) ──
   if (isAlreadyProcessed(paymentRecord, isRefunded, isVoided)) {
     logger.info(`[Paymob Webhook] Payment already completed, skipping`, { merchantOrderId });
-    return c.json({ ok: true, message: "Already processed" }, 200);
+    return { earlyResponse: c.json({ ok: true, message: "Already processed" }, 200), paymentRecord, isPending };
   }
 
   // ✅ SECURITY FIX (audit run-1, paymob-webhook.stale-success-reactivates-
@@ -244,8 +268,27 @@ async function processWebhookInTransaction(
       merchantOrderId,
       currentStatus: paymentRecord.status,
     });
-    return c.json({ ok: true, message: "Payment already in terminal state" }, 200);
+    return { earlyResponse: c.json({ ok: true, message: "Payment already in terminal state" }, 200), paymentRecord, isPending };
   }
+
+  return { earlyResponse: null, paymentRecord, isPending };
+}
+
+/**
+ * ✅ Sonar S3776 (cfskill run-3): Step 4-6 of the webhook — amount check,
+ * status write, promo reconciliation, enrollment. Identical sequencing to the
+ * pre-extraction inline code.
+ */
+async function applyWebhookStatusTransition(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  c: any,
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  obj: PaymobCallbackTransaction,
+  merchantOrderId: string,
+  paymentRecord: typeof payments.$inferSelect,
+  flags: { isSuccess: boolean; isRefunded: boolean; isVoided: boolean; isPending: boolean },
+): Promise<Response> {
+  const { isSuccess, isRefunded, isVoided, isPending } = flags;
 
   // ── Step 4: Verify amount matches what we expect ──
   if (isSuccess) {

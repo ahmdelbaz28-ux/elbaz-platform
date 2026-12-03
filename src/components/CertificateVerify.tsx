@@ -7,7 +7,7 @@ import {
   Search,
   Shield,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type SyntheticEvent } from "react";
 import { useNavigate, useParams } from "react-router";
 import { useTranslation } from "@/hooks/useTranslation";
 import { trpc } from "@/providers/trpc";
@@ -34,7 +34,7 @@ export default function CertificateVerify() {
     ? "bg-[rgba(245,158,11,0.15)] text-[#f59e0b]"
     : innerGradeColor;
 
-  const handleVerify = (e: FormEvent) => {
+  const handleVerify = (e: SyntheticEvent) => {
     e.preventDefault();
     if (certNumber.trim()) {
       setSearchQuery(certNumber.trim());

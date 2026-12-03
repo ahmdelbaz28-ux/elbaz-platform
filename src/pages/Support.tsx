@@ -6,7 +6,7 @@ import {
   Send,
   Ticket as TicketIcon,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type SyntheticEvent } from "react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -135,7 +135,7 @@ export default function Support() {
     );
   }
 
-  const handleCreate = (e: FormEvent) => {
+  const handleCreate = (e: SyntheticEvent) => {
     e.preventDefault();
     if (!subject.trim() || !message.trim()) return;
     createMutation.mutate({ subject: subject.trim(), message: message.trim(), category, priority: "medium" });
