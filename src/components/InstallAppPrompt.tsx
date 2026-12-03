@@ -17,8 +17,9 @@ import { useTranslation } from "@/hooks/useTranslation";
  * FAB (bottom-right) and the mobile bottom nav.
  *
  * A11y (Sonar S6819): this is a non-modal suggestion CARD — a polite live
- * region (role="status"), NOT a dialog. Screen readers announce the offer
- * once when it appears, without trapping focus.
+ * region rendered with the NATIVE <output> element (implicit role "status"),
+ * so screen readers announce the offer once when it appears, without focus
+ * trapping and without an explicit ARIA role.
  */
 export default function InstallAppPrompt() {
   const { lang } = useTranslation();
@@ -35,8 +36,7 @@ export default function InstallAppPrompt() {
   const closeLabel = lang === "ar" ? "إغلاق" : "Close";
 
   return (
-    <div
-      role="status"
+    <output
       aria-label={title}
       className="fixed inset-x-4 bottom-20 z-40 sm:inset-x-auto sm:bottom-6 sm:left-6 sm:w-[360px] animate-in fade-in slide-in-from-bottom-3 duration-300"
     >
@@ -89,6 +89,6 @@ export default function InstallAppPrompt() {
           </div>
         )}
       </div>
-    </div>
+    </output>
   );
 }
