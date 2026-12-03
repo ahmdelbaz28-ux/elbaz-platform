@@ -10,9 +10,17 @@ Features:
   T6 no user-visible error language anywhere
   T7 non-stream endpoint parity
 """
-import http.client, json, re, sys, time
+import http.client, json, os, re, sys, time
 
-BASE_HOST = "ahmedelbaz.qzz.io"
+# ── Origin-probe mode (edge-challenge immune) ──
+# The qzz.io edge fires a managed challenge at datacenter IPs (documented in
+# DEPLOYMENT.md §10) — a runner hitting the domain gets a 403 HTML page that
+# reads as a hung stream. When PROD_BASE_HOST points at the direct Space URL,
+# every request carries x-forwarded-host so the shield's host gate treats it
+# as the canonical domain (same bypass the health/uptime probes use).
+BASE_HOST = (os.environ.get("PROD_BASE_HOST", "ahmedelbaz.qzz.io")
+             .replace("https://", "").replace("http://", "").strip("/"))
+FORWARD_HOST = os.environ.get("PROD_FORWARD_HOST", "")
 PASSED, FAILED = [], []
 HDRS = {
     "Content-Type": "application/json",
@@ -21,6 +29,41 @@ HDRS = {
     "Origin": "https://ahmedelbaz.qzz.io",
     "Referer": "https://ahmedelbaz.qzz.io/",
 }
+if FORWARD_HOST:
+    HDRS["X-Forwarded-Host"] = FORWARD_HOST
+    HDRS["X-Forwarded-Proto"] = "https"
+
+# ── Probe session ──
+# The chatbot admission sequence REQUIRES a session (6780540: a guest gets the
+# stable 401 AUTH copy before anything runs — no provider call, no quota burn).
+# Without a probe session this proof can never pass on current production.
+PROBE_USER = os.environ.get("PROBE_USER", "")
+PROBE_PASSWORD = os.environ.get("PROBE_PASSWORD", "")
+
+
+def login_probe():
+    """Login the probe account via tRPC auth.login → session cookie header value."""
+    if not PROBE_USER or not PROBE_PASSWORD:
+        print("ENV-SKIP: PROBE_USER/PROBE_PASSWORD missing — chatbot lanes require a session; proof cannot run.", flush=True)
+        sys.exit(2)
+    import http.cookiejar  # noqa: F401  (stdlib available)
+    body = json.dumps({"json": {"username": PROBE_USER, "password": PROBE_PASSWORD, "remember": False}})
+    conn = http.client.HTTPSConnection(BASE_HOST, timeout=60)
+    conn.request("POST", "/api/trpc/auth.login", body=body, headers=dict(HDRS))
+    resp = conn.getresponse()
+    raw = resp.read()
+    if resp.status != 200:
+        print(f"ENV-FAIL: probe login HTTP {resp.status} — edge challenge or bad credentials?", flush=True)
+        sys.exit(2)
+    cookies = []
+    for h in resp.msg.get_all("Set-Cookie") or []:
+        cookies.append(h.split(";")[0])
+    conn.close()
+    if not cookies:
+        print("ENV-FAIL: probe login returned no session cookie", flush=True)
+        sys.exit(2)
+    HDRS["Cookie"] = "; ".join(cookies)
+    print(f"probe login OK ({len(cookies)} cookie(s))", flush=True)
 
 def check(name, cond, detail=""):
     print(f"[{'PASS' if cond else 'FAIL'}] {name}" + (f" — {str(detail)[:260]}" if detail else ""), flush=True)
@@ -165,6 +208,7 @@ def t5_language_mirror():
 
 
 def main():
+    login_probe()
     t1_thinking()
     t2_instant()
     t3_music_rejection()

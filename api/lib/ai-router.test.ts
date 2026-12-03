@@ -83,13 +83,13 @@ describe("AI Router — classifyRawModel", () => {
 });
 
 describe("AI Router — maskApiKey", () => {
-  it("shows only first 3 + last 4 characters", () => {
-    expect(maskApiKey("gsk_abcdefghijklmnop1234567890")).toBe("gsk…7890");
+  it("shows only the ••••last4 preview (write-only contract, no prefix leak)", () => {
+    expect(maskApiKey("gsk_abcdefghijklmnop1234567890")).toBe("••••7890");
   });
 
-  it("handles short keys and empty strings without throwing", () => {
+  it("handles short keys and empty strings without throwing (last4 of a short key is the key itself — callers never preview keys ≤4 chars in practice)", () => {
     expect(maskApiKey("")).toBe("");
-    expect(maskApiKey("short")).toBe("sh…");
+    expect(maskApiKey("ab")).toBe("••••ab");
   });
 });
 

@@ -151,8 +151,8 @@ describe("GET /", () => {
     const body = await res.json() as { config: { keyPreview: string; modelId: string; baseUrl: string; enabled: boolean } };
     expect(body.config.modelId).toBe("deepseek/deepseek-chat");
     expect(body.config.enabled).toBe(true);
-    // maskApiKey contract: first 3 + ellipsis + last 4.
-    expect(body.config.keyPreview).toBe("sk-…7890");
+    // maskApiKey contract: ••••last4 only (no prefix leak).
+    expect(body.config.keyPreview).toBe("••••7890");
     expect(body.config.keyPreview!.length).toBeLessThan(10);
     expect(JSON.stringify(body)).not.toContain("sk-or-v1-user-owned");
   });
@@ -191,7 +191,7 @@ describe("PUT /", () => {
     expect(res.status).toBe(200);
     const body = await res.json() as { success: boolean; config: { keyPreview: string } };
     expect(body.success).toBe(true);
-    expect(body.config.keyPreview).toBe("sk-…7890");
+    expect(body.config.keyPreview).toBe("••••7890");
     // Insert carried an ENCRYPTED value, not the plaintext.
     expect(JSON.stringify(db.captured.insertValues)).not.toContain("sk-or-v1-user-owned");
   });

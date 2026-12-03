@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { CACHE_TTL, cacheKeys, getCache } from "./lib/cache.js";
 import { getMigrationOutcome } from "./lib/db-init.js";
 import { env, getPublicEnvKeys } from "./lib/env.js";
+import { isOverallHealthy, type HealthCheckSnapshot } from "./lib/health-critical.js";
 import { logger } from "./lib/logger.js";
 import { resolvePaymobRuntimeConfig } from "./lib/payments-config.js";
 import { isPaymobConfigComplete } from "./lib/paymob.js";
@@ -11,14 +12,6 @@ import { getTelegramBotStatus } from "./lib/telegram-bot.js";
 import { db, pool } from "./queries/connection.js";
 
 const healthRouter = new Hono({ strict: false });
-
-interface HealthCheckSnapshot {
-  status: string;
-  latency_ms: number;
-  error?: string;
-  type?: string;
-  detail?: string;
-}
 
 /**
  * ✅ SECURITY FIX (pre-launch audit run-2, health.info-leak): the anonymous
@@ -71,9 +64,44 @@ function healthPayload(
 }
 
 /** 1. Database check — ping + pool-status detail line. */
+// ✅ ROOT-CURE (health 503 windows): the bare `db.execute(SELECT 1)` had NO
+// timeout — a pool-wait/network stall hung the whole health request and every
+// such stall was snapshotted as unhealthy (the 30s cache then flipped public
+// health to 503 in recurring windows while /api/ready and the app itself were
+// fine). The check now races a hard 4s deadline and retries ONCE before it
+// may report unhealthy — absorbing sub-second blips, never hanging.
+const DB_CHECK_TIMEOUT_MS = 4_000;
+
+async function timedDbPing(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`db ping exceeded ${DB_CHECK_TIMEOUT_MS}ms`)), DB_CHECK_TIMEOUT_MS);
+  });
+  try {
+    await Promise.race([db.execute(sql`SELECT 1 AS ok`), deadline]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function checkDatabase(): Promise<HealthCheckSnapshot> {
   const dbStart = Date.now();
-  const [result] = await db.execute(sql`SELECT 1 AS ok`);
+  let result: unknown;
+  try {
+    result = await timedDbPing();
+  } catch (firstErr) {
+    // One immediate retry — a single lost packet or pool hiccup must not
+    // mark the platform unhealthy (the retry shares the same deadline).
+    try {
+      result = await timedDbPing();
+    } catch (secondErr) {
+      logger.error("[Health] Database check failed twice", {
+        first: firstErr instanceof Error ? firstErr.message : String(firstErr),
+        second: secondErr instanceof Error ? secondErr.message : String(secondErr),
+      });
+      throw secondErr;
+    }
+  }
   const poolStatus = pool.pool ? "active" : "created";
   return {
     status: result ? "healthy" : "unhealthy",
@@ -365,7 +393,7 @@ healthRouter.get("/health", async (c) => {
   const cached = await cache.get<{ checks: Record<string, HealthCheckSnapshot> }>(cacheKeys.healthCheck());
 
   if (cached) {
-    const isHealthy = Object.values(cached.checks).every((check) => check.status === "healthy" || check.status === "degraded");
+    const isHealthy = isOverallHealthy(cached.checks);
     return c.json(
       healthPayload(isHealthy, isHealthOperator(c), cached.checks, { cached: true }),
       isHealthy ? 200 : 503
@@ -376,9 +404,7 @@ healthRouter.get("/health", async (c) => {
 
   await cache.set(cacheKeys.healthCheck(), { checks }, CACHE_TTL.HEALTH_CHECK);
 
-  const dbHealthy = checks.database.status === "healthy";
-  const migrationsHealthy = checks.migrations?.status !== "unhealthy";
-  const allHealthy = dbHealthy && migrationsHealthy; // Database + schema are the only critical dependencies
+  const allHealthy = isOverallHealthy(checks); // Database + schema are the only critical dependencies
 
   return c.json(
     healthPayload(allHealthy, isHealthOperator(c), checks, { cached: false, includeVersion: true }),

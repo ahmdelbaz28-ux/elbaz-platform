@@ -326,8 +326,12 @@ export function classifyRawModel(raw: RawProviderModel): ClassifiedModel | null 
 
 export function maskApiKey(key: string): string {
   if (!key) return "";
-  if (key.length <= 8) return `${key.slice(0, 2)}…`;
-  return `${key.slice(0, 3)}…${key.slice(-4)}`;
+  // ✅ LEAK-MINIMIZED (2026-12-03, BYOK contract alignment): the documented
+  // write-only contract (user-ai-provider-router + byok-crypto) is a
+  // `••••last4` preview — the old `first3…last4` form leaked the key's
+  // leading characters (key family/prefix) to any client that could read a
+  // preview. last4-only is the standard identification pattern.
+  return `••••${key.slice(-4)}`;
 }
 
 // ════════════════════════════════════════════════════════════════════════
