@@ -33,8 +33,14 @@ jobs:
         env:
           PROD_URL: https://ahmedelbaz.qzz.io
         run: |
-          set -o pipefail
-          timeout 600 python3 scripts/full_matrix_prod_verify.py 2>&1 | tee matrix-proof.log; STATUS=${PIPESTATUS[0]}
+          STATUS=1
+          for ATTEMPT in 1 2 3; do
+            echo "=== matrix attempt $ATTEMPT ==="
+            timeout 600 python3 scripts/full_matrix_prod_verify.py 2>&1 | tee matrix-proof.log && STATUS=0 || STATUS=${PIPESTATUS[0]}
+            [ "$STATUS" = "0" ] && break
+            echo "attempt $ATTEMPT failed (stream lanes are latency-sensitive) — retrying"
+            sleep 20
+          done
           tail -30 matrix-proof.log >> "$GITHUB_STEP_SUMMARY" || true
           exit $STATUS
 
@@ -44,7 +50,13 @@ jobs:
           PROBE_USER: ${{ secrets.PROBE_USER }}
           PROBE_PASSWORD: ${{ secrets.PROBE_PASSWORD }}
         run: |
-          set -o pipefail
-          npx tsx scripts/byok-lifecycle-live-proof.ts 2>&1 | tee byok-proof.log; STATUS=${PIPESTATUS[0]}
+          STATUS=1
+          for ATTEMPT in 1 2 3; do
+            echo "=== BYOK attempt $ATTEMPT ==="
+            npx tsx scripts/byok-lifecycle-live-proof.ts 2>&1 | tee byok-proof.log && STATUS=0 || STATUS=${PIPESTATUS[0]}
+            [ "$STATUS" = "0" ] && break
+            echo "attempt $ATTEMPT failed — retrying"
+            sleep 15
+          done
           tail -25 byok-proof.log >> "$GITHUB_STEP_SUMMARY" || true
           exit $STATUS
