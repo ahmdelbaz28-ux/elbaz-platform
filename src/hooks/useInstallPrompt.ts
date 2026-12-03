@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import {
+  clearCapturedInstallPrompt,
+  getCapturedInstallPrompt,
   isIosUserAgent,
   isRunningStandalone,
   markDismissed,
@@ -55,11 +57,22 @@ export interface InstallPromptState {
 
 export function useInstallPrompt(): InstallPromptState {
   const { isAuthenticated, isLoading } = useAuth();
-  const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(null);
-  const [appInstalled, setAppInstalled] = useState(false);
+  // Adopt any `beforeinstallprompt` that fired BEFORE this hook mounted —
+  // main.tsx attaches the early capture as the first boot step (see
+  // src/lib/pwa-install.ts). Lazy initializers keep adoption + persistence
+  // reads off the effect path (react-hooks set-state-in-effect) and read
+  // localStorage exactly once per mount.
+  const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(
+    () => getCapturedInstallPrompt(),
+  );
+  const [appInstalled, setAppInstalled] = useState(
+    () => readInstallDecision(window.localStorage).installed,
+  );
   const [standalone, setStandalone] = useState(false);
   const [dwellDone, setDwellDone] = useState(false);
-  const [dismissedAt, setDismissedAt] = useState(0);
+  const [dismissedAt, setDismissedAt] = useState(
+    () => readInstallDecision(window.localStorage).dismissedAt,
+  );
   /** Epoch ms captured when the dwell completes — keeps render pure. */
   const [nowAtDwell, setNowAtDwell] = useState(0);
   const dwellTimer = useRef<number | null>(null);
@@ -70,10 +83,6 @@ export function useInstallPrompt(): InstallPromptState {
     const syncStandalone = () => setStandalone(mq.matches || window.navigator.standalone === true);
     syncStandalone();
     mq.addEventListener?.("change", syncStandalone);
-
-    const decision = readInstallDecision(window.localStorage);
-    setDismissedAt(decision.dismissedAt);
-    if (decision.installed) setAppInstalled(true);
 
     const onBeforeInstall = (e: Event) => {
       // Suppress the browser's own mini-infobar — our banner replaces it.
@@ -145,6 +154,9 @@ export function useInstallPrompt(): InstallPromptState {
       markInstalled(window.localStorage);
     }
     setDeferred(null);
+    // The prompt event is spent after prompt() — drop the captured reference
+    // so a later remount can never re-adopt a consumed event.
+    clearCapturedInstallPrompt();
     return choice.outcome;
   }, [deferred]);
 
