@@ -6,7 +6,7 @@ import {
   Mail,
   ShieldCheck,
 } from "lucide-react";
-import { useState, type ReactNode, type FormEvent } from "react";
+import { useState, type ReactNode, type SyntheticEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -97,7 +97,7 @@ export default function ForgotPassword() {
     forgotMutation.mutate({ email: email.trim().toLowerCase() });
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = (e: SyntheticEvent) => {
     e.preventDefault();
     setError("");
     const msg = validateForgotEmail(email, t);
@@ -112,7 +112,7 @@ export default function ForgotPassword() {
     submitForgotPassword();
   };
 
-  const handleCodeReset = (e: FormEvent) => {
+  const handleCodeReset = (e: SyntheticEvent) => {
     e.preventDefault();
     setError("");
     const msg = validateCodeReset(resetCode, newPassword, confirmPassword, t);
