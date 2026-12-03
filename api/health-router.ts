@@ -86,14 +86,20 @@ async function timedDbPing(): Promise<void> {
 
 async function checkDatabase(): Promise<HealthCheckSnapshot> {
   const dbStart = Date.now();
-  let result: unknown;
+  // ✅ CONTRACT: "throw = unhealthy, reaching the return = healthy". The first
+  // cut of this refactor kept the legacy `result ? "healthy" : "unhealthy"`
+  // truthiness check on a function that now returns void — that made the db
+  // check report unhealthy on EVERY invocation (a live 503 that /api/ready,
+  // running the same query, contradicted within a minute). The verdict now
+  // follows from control flow alone: only a double failure throws, and the
+  // healthy return is unconditional.
   try {
-    result = await timedDbPing();
+    await timedDbPing();
   } catch (firstErr) {
     // One immediate retry — a single lost packet or pool hiccup must not
     // mark the platform unhealthy (the retry shares the same deadline).
     try {
-      result = await timedDbPing();
+      await timedDbPing();
     } catch (secondErr) {
       logger.error("[Health] Database check failed twice", {
         first: firstErr instanceof Error ? firstErr.message : String(firstErr),
@@ -104,7 +110,7 @@ async function checkDatabase(): Promise<HealthCheckSnapshot> {
   }
   const poolStatus = pool.pool ? "active" : "created";
   return {
-    status: result ? "healthy" : "unhealthy",
+    status: "healthy",
     latency_ms: Date.now() - dbStart,
     detail: `pool=${poolStatus}, connectionLimit=10`,
   };
