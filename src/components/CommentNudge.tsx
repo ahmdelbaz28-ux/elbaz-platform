@@ -14,6 +14,12 @@
  *
  * The button opens the watch URL in a new tab (noopener) — commenting
  * physically happens on YouTube; there is no embeddable comment composer.
+ *
+ * Mobile layout (owner report 2026-12): on narrow phones the single flex ROW
+ * squeezed the Arabic paragraph into a ~140px column next to the fixed-size
+ * buttons — text wrapped word-per-line and the spacing looked broken. On
+ * <sm the strip now STACKS (paragraph first, then the action row at full
+ * width); the original row layout is restored from sm:up, unchanged.
  */
 
 import { MessageCircle, X } from "lucide-react";
@@ -65,11 +71,11 @@ export default function CommentNudge({ videoId, lang, showAfterMs = 15_000 }: Co
 
   return (
     <aside
-      className="flex items-center justify-between gap-3 border-t border-[#1f2d44] bg-[rgba(6,182,212,0.06)] px-3 py-2.5"
+      className="flex flex-col items-stretch gap-2.5 border-t border-[#1f2d44] bg-[rgba(6,182,212,0.06)] px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
       data-testid="comment-nudge"
       aria-label={isAr ? "دعوة لكتابة تعليق على اليوتيوب" : "Invitation to comment on YouTube"}
     >
-      <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex min-w-0 items-start gap-2.5 sm:items-center">
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[rgba(6,182,212,0.14)]">
           <MessageCircle className="h-4 w-4 text-[#22d3ee]" aria-hidden="true" />
         </span>
