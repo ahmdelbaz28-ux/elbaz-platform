@@ -131,7 +131,7 @@ export function isPublicResolvedIp(ip: string): boolean {
   return false;
 }
 
-/** Lookup result shape accepted by undici/net connect (subset). */
+/** Lookup result shape accepted by net/undici connect (both callback forms). */
 interface LookupResult {
   address: string;
   family: number;
@@ -139,7 +139,8 @@ interface LookupResult {
 
 type LookupCallback = (
   err: NodeJS.ErrnoException | null,
-  address?: LookupResult | LookupResult[],
+  address?: LookupResult[] | LookupResult | string,
+  family?: number,
 ) => void;
 
 interface LookupOptions {
@@ -150,8 +151,21 @@ interface LookupOptions {
 
 /**
  * Custom connect-time lookup: resolve once, require EVERY record to be a
- * public IP, and hand undici ONLY the validated address (pinning — the socket
- * cannot re-resolve or fall through to a rebinding record).
+ * public IP, and hand the socket ONLY validated addresses (pinning — the
+ * socket cannot re-resolve or fall through to a rebinding record).
+ *
+ * ✅ ROOT-CURE (2026-12-03, every pinned dial threw instantly): Node's
+ * net.connect runs with `autoSelectFamily` ON by default (Node 20+), which
+ * calls the custom lookup with `all: true` and DESTRUCTURES `addresses[0]` —
+ * it REQUIRES the array form `cb(null, [{address, family}, …])`. The old
+ * implementation always answered with the single-object form, so on current
+ * Node every pinned dial died with “Cannot destructure property 'address' of
+ * 'addresses[0]'” in milliseconds: the BYOK lane, the BYOK /test oracle AND
+ * the platform's own dynamic cascade (ai-router dials share this dispatcher)
+ * were all silently falling back / failing. The callback now honours BOTH
+ * contracts: array form under `all:true` (happy-eyeballs across every
+ * validated candidate — also cures IPv6-first instant-fail on v4-only
+ * containers), single three-arg form otherwise.
  */
 export async function pinnedLookup(
   hostname: string,
@@ -177,15 +191,22 @@ export async function pinnedLookup(
     }
     const wantFamily = options.family === 4 || options.family === 6 ? options.family : 0;
     const candidates = wantFamily === 0 ? addrs : addrs.filter((a) => a.family === wantFamily);
-    const chosen = candidates[0] ?? addrs[0];
-    if (!chosen || (wantFamily !== 0 && chosen.family !== wantFamily)) {
+    const usable = candidates.length > 0 ? candidates : addrs;
+    if (usable.length === 0 || (wantFamily !== 0 && usable[0].family !== wantFamily)) {
       const err: NodeJS.ErrnoException = new Error(`no usable public ${wantFamily || ""} address for ${hostname}`);
       err.code = "EAI_AGAIN";
       callback(err);
       return;
     }
-    // all:false → net expects a single { address, family } object.
-    callback(null, { address: chosen.address, family: chosen.family });
+    if (options.all) {
+      // autoSelectFamily contract: EVERY validated candidate, DNS order —
+      // net.connect happy-eyeballs across them; pinning is preserved because
+      // each address was classified public above.
+      callback(null, usable.map((a) => ({ address: a.address, family: a.family })));
+      return;
+    }
+    // all:false → net expects the single three-arg form.
+    callback(null, usable[0].address, usable[0].family);
   } catch (err) {
     callback(err as NodeJS.ErrnoException);
   }

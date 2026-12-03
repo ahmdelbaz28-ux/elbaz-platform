@@ -31,13 +31,27 @@ jobs:
 
       - name: Chatbot feature matrix (T1-T7)
         env:
-          PROD_URL: https://ahmedelbaz.qzz.io
+          # Origin-probe mode: the qzz.io edge challenges datacenter IPs (DEPLOYMENT.md §10);
+          # the direct Space URL + x-forwarded-host header passes the shield host gate.
+          PROD_BASE_HOST: https://ahmdelbaz28-ahmdrtap.hf.space
+          PROD_FORWARD_HOST: ahmedelbaz.qzz.io
+          # Chat lanes require a session (6780540) — the approved probe account.
+          PROBE_USER: ${{ secrets.PROBE_USER }}
+          PROBE_PASSWORD: ${{ secrets.PROBE_PASSWORD }}
         run: |
+          # ✅ HONEST-GREEN FIX: run steps use `bash -e` WITHOUT pipefail — the old
+          # `python | tee && STATUS=0 || STATUS=PIPESTATUS` pattern always saw tee's
+          # exit 0, so STATUS was 0 even when the proof crashed, the retry loop
+          # never retried, and the job closed green vacuously. pipefail + an
+          # explicit if-guard make the proof's exit code the step's exit code.
+          set -o pipefail
           STATUS=1
           for ATTEMPT in 1 2 3; do
             echo "=== matrix attempt $ATTEMPT ==="
-            timeout 600 python3 scripts/full_matrix_prod_verify.py 2>&1 | tee matrix-proof.log && STATUS=0 || STATUS=${PIPESTATUS[0]}
-            [ "$STATUS" = "0" ] && break
+            if timeout 600 python3 scripts/full_matrix_prod_verify.py 2>&1 | tee matrix-proof.log; then
+              STATUS=0
+              break
+            fi
             echo "attempt $ATTEMPT failed (stream lanes are latency-sensitive) — retrying"
             sleep 20
           done
@@ -46,15 +60,20 @@ jobs:
 
       - name: BYOK lifecycle proof (fake key, real pipeline)
         env:
-          LIVE_BASE_URL: https://ahmedelbaz.qzz.io
+          # Origin-probe mode (the script already sends x-forwarded-host): avoids
+          # the qzz.io edge challenge that logged 403 on probe login before.
+          LIVE_BASE_URL: https://ahmdelbaz28-ahmdrtap.hf.space
           PROBE_USER: ${{ secrets.PROBE_USER }}
           PROBE_PASSWORD: ${{ secrets.PROBE_PASSWORD }}
         run: |
+          set -o pipefail
           STATUS=1
           for ATTEMPT in 1 2 3; do
             echo "=== BYOK attempt $ATTEMPT ==="
-            npx tsx scripts/byok-lifecycle-live-proof.ts 2>&1 | tee byok-proof.log && STATUS=0 || STATUS=${PIPESTATUS[0]}
-            [ "$STATUS" = "0" ] && break
+            if npx tsx scripts/byok-lifecycle-live-proof.ts 2>&1 | tee byok-proof.log; then
+              STATUS=0
+              break
+            fi
             echo "attempt $ATTEMPT failed — retrying"
             sleep 15
           done

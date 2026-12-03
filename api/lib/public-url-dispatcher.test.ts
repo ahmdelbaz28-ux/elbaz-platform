@@ -21,12 +21,12 @@ vi.mock("./logger.js", () => ({
 
 import { pinnedLookup, isPublicResolvedIp, DnsRebindError } from "./public-url-dispatcher.js";
 
-type LookupCb = (err: unknown, addr?: { address: string; family: number } | { address: string; family: number }[]) => void;
+type LookupCb = (err: unknown, addr?: unknown, family?: number) => void;
 
-const call = (hostname: string, options: { family?: number } = {}) =>
-  new Promise<{ err: unknown; addr?: { address: string; family: number } }>((resolve) => {
-    void pinnedLookup(hostname, options, ((err: unknown, addr?: { address: string; family: number }) =>
-      resolve({ err, addr })) as unknown as LookupCb);
+const call = (hostname: string, options: { family?: number; all?: boolean } = {}) =>
+  new Promise<{ err: unknown; addr?: unknown; family?: number }>((resolve) => {
+    void pinnedLookup(hostname, options, ((err: unknown, addr?: unknown, family?: number) =>
+      resolve({ err, addr, family })) as unknown as LookupCb);
   });
 
 describe("audit run-1 hardening: isPublicResolvedIp range table", () => {
@@ -75,11 +75,26 @@ describe("audit run-1 hardening: pinnedLookup (DNS rebinding neutralizer)", () =
     expect(err).toBeInstanceOf(DnsRebindError);
   });
 
-  it("pins a fully public resolution to the validated address", async () => {
+  it("pins a fully public resolution to the validated address (all:false → three-arg net form)", async () => {
     lookupStub.mockResolvedValue([{ address: "203.0.113.10", family: 4 }]);
-    const { err, addr } = await call("provider.example.test");
+    const { err, addr, family } = await call("provider.example.test");
     expect(err).toBeNull();
-    expect(addr).toEqual({ address: "203.0.113.10", family: 4 });
+    expect(addr).toBe("203.0.113.10");
+    expect(family).toBe(4);
+  });
+
+  it("answers autoSelectFamily's all:true with the ARRAY form (Node 20+ contract — the 2026-12-03 root cure)", async () => {
+    lookupStub.mockResolvedValue([
+      { address: "203.0.113.10", family: 4 },
+      { address: "2001:4860:4860::8888", family: 6 },
+    ]);
+    const { err, addr } = await call("dual.example.test", { all: true });
+    expect(err).toBeNull();
+    // Every validated candidate, DNS order — happy-eyeballs runs across them.
+    expect(addr).toEqual([
+      { address: "203.0.113.10", family: 4 },
+      { address: "2001:4860:4860::8888", family: 6 },
+    ]);
   });
 
   it("enotfound fails closed", async () => {
@@ -94,9 +109,10 @@ describe("audit run-1 hardening: pinnedLookup (DNS rebinding neutralizer)", () =
       { address: "8.8.8.8", family: 4 },
     ]);
     const v4 = await call("dual.example.test", { family: 4 });
-    expect(v4.addr?.address).toBe("8.8.8.8");
-    const v6 = await call("dual.example.test", { family: 6 });
-    expect(v6.addr?.address).toBe("2001:4860:4860::8888");
+    expect(v4.addr).toBe("8.8.8.8");
+    expect(v4.family).toBe(4);
+    const v6 = await call("dual.example.test", { family: 6, all: true });
+    expect(v6.addr).toEqual([{ address: "2001:4860:4860::8888", family: 6 }]);
   });
 
   it("lookup errors propagate (no silent fallback to an unvalidated address)", async () => {
