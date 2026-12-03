@@ -1,0 +1,50 @@
+# ════════════════════════════════════════════════════════════════════════════
+# LIVE QUALITY PROOF — one-shot (workflow_dispatch only, zero scheduled minutes)
+# Proves on the LIVE production site:
+#   1. Chatbot feature matrix (T1-T7): thinking stream, instant, refusals,
+#      clarification gate, language mirror, no error-language leak, parity.
+#   2. Chatbot core contracts (A/B/C): electrical-only scope + live screen lane.
+#   3. BYOK lifecycle (B1-B5): key-icon save → masked read → decrypt → real
+#      provider call → toggle → delete (fake key — no secrets in CI).
+# ════════════════════════════════════════════════════════════════════════════
+name: Live chatbot + BYOK proof
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Chatbot feature matrix (T1-T7)
+        env:
+          PROD_URL: https://ahmedelbaz.qzz.io
+        run: |
+          set -o pipefail
+          timeout 600 python3 scripts/full_matrix_prod_verify.py 2>&1 | tee matrix-proof.log; STATUS=${PIPESTATUS[0]}
+          tail -30 matrix-proof.log >> "$GITHUB_STEP_SUMMARY" || true
+          exit $STATUS
+
+      - name: BYOK lifecycle proof (fake key, real pipeline)
+        env:
+          LIVE_BASE_URL: https://ahmedelbaz.qzz.io
+          PROBE_USER: ${{ secrets.PROBE_USER }}
+          PROBE_PASSWORD: ${{ secrets.PROBE_PASSWORD }}
+        run: |
+          set -o pipefail
+          npx tsx scripts/byok-lifecycle-live-proof.ts 2>&1 | tee byok-proof.log; STATUS=${PIPESTATUS[0]}
+          tail -25 byok-proof.log >> "$GITHUB_STEP_SUMMARY" || true
+          exit $STATUS
