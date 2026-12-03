@@ -320,6 +320,33 @@ async function applyWebhookStatusTransition(
 
   logger.info(`[Paymob Webhook] Payment status updated`, { merchantOrderId, newStatus });
 
+  await reconcileSideEffectsAfterTransition(tx, paymentRecord, merchantOrderId, { isSuccess, isRefunded, isVoided, isPending, newStatus });
+
+  // ── Step 6: Create enrollment if payment successful ──
+  if (isSuccess && newStatus === "completed") {
+    await createEnrollmentIfMissing(tx, paymentRecord);
+
+    // Invalidate caches (outside transaction logic but within handler)
+    await invalidateCourseCache();
+    await invalidateStatsCache();
+    invalidateSitemapCache();
+  }
+
+  return c.json({ ok: true, status: newStatus }, 200);
+}
+
+/**
+ * ✅ Sonar S3776 (cfskill run-3): the refund-revocation + promo-reconciliation
+ * side effects of the status transition, extracted verbatim.
+ */
+async function reconcileSideEffectsAfterTransition(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  paymentRecord: typeof payments.$inferSelect,
+  merchantOrderId: string,
+  s: { isSuccess: boolean; isRefunded: boolean; isVoided: boolean; isPending: boolean; newStatus: string },
+): Promise<void> {
+  const { isSuccess, isRefunded, isVoided, isPending, newStatus } = s;
+
   // ✅ SECURITY FIX (audit run-1): propagate revocation to the enrollment on
   // refund/void. Previously only payments.status changed — the enrollment row
   // kept satisfying the row-existence gate in course-watching.ts forever, so
@@ -349,35 +376,25 @@ async function applyWebhookStatusTransition(
   // refund/void released — a declined/abandoned checkout burned the user's
   // per-code quota AND the code's global maxUses forever, so enough abandoned
   // attempts could exhaust a campaign for every real customer. The success
-  // path re-consumes (Step 6) when a later event completes the same order;
+  // path re-consumes below when a later event completes the same order;
   // the release is idempotent and passes the webhook tx for atomicity.
   if (!isSuccess && !isPending && !isRefunded && !isVoided) {
     await releasePromoUsageForPayment(Number(paymentRecord.id), Number(paymentRecord.userId), tx);
     logger.info(`[Paymob Webhook] Promo quota released after failed payment`, { merchantOrderId });
   }
 
-  // ── Step 6: Create enrollment if payment successful ──
+  // ✅ SECURITY FIX (cfskill audit run-3, U4-PAY-002): when this success
+  // follows an earlier FAILED event on the same order (3DS retry path — the
+  // terminal guard above intentionally allows it), the failed-branch release
+  // above already returned the promo quota. Re-consume it so a customer who
+  // actually PAID with the discount is counted again. Idempotent: a usage
+  // row already present (normal intent-time consumption) means no-op.
   if (isSuccess && newStatus === "completed") {
-    await createEnrollmentIfMissing(tx, paymentRecord);
-
-    // ✅ SECURITY FIX (cfskill audit run-3, U4-PAY-002): when this success
-    // follows an earlier FAILED event on the same order (3DS retry path — the
-    // terminal guard above intentionally allows it), the failed-branch release
-    // below already returned the promo quota. Re-consume it so a customer who
-    // actually PAID with the discount is counted again. Idempotent: a usage
-    // row already present (normal intent-time consumption) means no-op.
     const promoId = paymentRecord.promoCodeId != null ? Number(paymentRecord.promoCodeId) : null;
     if (Number.isFinite(promoId) && promoId !== null && promoId > 0) {
       await reconsumePromoUsageForPayment(Number(paymentRecord.id), Number(paymentRecord.userId), promoId, tx);
     }
-
-    // Invalidate caches (outside transaction logic but within handler)
-    await invalidateCourseCache();
-    await invalidateStatsCache();
-    invalidateSitemapCache();
   }
-
-  return c.json({ ok: true, status: newStatus }, 200);
 }
 
 const handlePaymobWebhook = async (c: Context) => {

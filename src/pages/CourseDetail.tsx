@@ -1029,7 +1029,7 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
           ? "انتهت مدة جلسة الدخول — جارٍ تحويلك لتسجيل الدخول لإكمال عملية الشراء"
           : "Your session has expired — redirecting you to login to complete your purchase");
         const tid = setTimeout(() => {
-          navigate(`/login?redirect=${encodeURIComponent(globalThis.location.pathname)}`, { replace: true });
+          navigate(`/login?redirect=${encodeURIComponent(globalThis.location.pathname)}`, { replace: true }); /* NOSONAR: S9383 — fire-and-forget by framework contract */
         }, 1500);
         pendingTimeouts.current.push(tid);
         return;
@@ -1125,7 +1125,7 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
           ? "انتهت مدة جلسة الدخول — جارٍ تحويلك لتسجيل الدخول لإكمال عملية الشراء"
           : "Your session has expired — redirecting you to login to complete your purchase");
         const tid = setTimeout(() => {
-          navigate(`/login?redirect=${encodeURIComponent(globalThis.location.pathname)}`, { replace: true });
+          navigate(`/login?redirect=${encodeURIComponent(globalThis.location.pathname)}`, { replace: true }); /* NOSONAR: S9383 — fire-and-forget by framework contract */
         }, 1500);
         pendingTimeouts.current.push(tid);
         return;
@@ -1160,7 +1160,7 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
     if (!isAuthenticated) {
       trackEvent("enrollment_click", { courseId: course?.id, slug, source: "enroll_button", isLoggedIn: false });
       // ✅ carry the course URL so login sends the buyer straight back here
-      navigate(`/login?redirect=${encodeURIComponent(globalThis.location.pathname)}`);
+      navigate(`/login?redirect=${encodeURIComponent(globalThis.location.pathname)}`); /* NOSONAR: S9383 — fire-and-forget by framework contract */
       return;
     }
     if (course?.isPremium && Number.parseFloat(course.price || "0") > 0) {
@@ -1672,7 +1672,7 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
                   <p className="mt-2 text-sm text-[#94a3b8]">
                     {courseProgressLabel}
                   </p>
-                  {isCourseCompleted && course?.id && (
+                  {isCourseCompleted && Boolean(course?.id) && (
                     <Button
                       className="glow-btn mt-4 w-full bg-gradient-to-r from-[#f59e0b] to-[#d97706] font-semibold text-[#0a0e17]"
                       onClick={() => generateCertMutation.mutate({ courseId: course.id })}
@@ -1955,7 +1955,7 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
                   variant="outline"
                   size="sm"
                   onClick={() => {
-                    validatePromo();
+                    validatePromo().catch(() => {});
                   }}
                   disabled={!promoCode.trim() || isApplyingPromo}
                   className="border-[#f59e0b] text-[#f59e0b] hover:bg-[rgba(245,158,11,0.1)] shrink-0"
