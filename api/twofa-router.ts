@@ -46,7 +46,7 @@ export function generateTotpCode(secret: string, timeStep: number): string {
   const timeBuffer = Buffer.alloc(8);
   timeBuffer.writeBigUInt64BE(BigInt(timeStep), 0);
   const hmac = createHmac("sha1", key).update(timeBuffer).digest();
-  const offset = hmac[hmac.length - 1] & 0x0f;
+  const offset = (hmac.at(-1) ?? 0) & 0x0f;
   const code =
     ((hmac[offset] & 0x7f) << 24) |
     ((hmac[offset + 1] & 0xff) << 16) |

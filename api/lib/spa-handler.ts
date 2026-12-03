@@ -164,7 +164,7 @@ export function createSpaHandler(getBuildId: () => string | null) {
     // MUST also run BEFORE the cache headers below: hashed assets carry their
     // own long-lived Cache-Control from cacheMiddleware and must not be
     // overwritten with no-cache.
-    if (path.match(/\.(js|css|html?|json|txt|xml|map|webmanifest)$/) || path.match(/\.(png|jpg|jpeg|svg|ico|woff2?|ttf|eot|webp|avif|gif)$/)) {
+    if (/\.(js|css|html?|json|txt|xml|map|webmanifest)$/.test(path) || /\.(png|jpg|jpeg|svg|ico|woff2?|ttf|eot|webp|avif|gif)$/.test(path)) {
       return next(); // → serveStatic serves the raw file (or 404 if missing)
     }
 

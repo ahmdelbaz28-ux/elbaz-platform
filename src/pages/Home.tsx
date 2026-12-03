@@ -227,7 +227,7 @@ function PromoBanner({ promotion }: { readonly promotion: any }) {
     // ✅ NaN GUARD: a promotion without endsAt made new Date().getTime() NaN →
     // the banner showed "NaN days / NaN hours" forever. No end date means
     // "never ends" — skip the countdown entirely.
-    const parsedEnd = promotion.endsAt ? new Date(promotion.endsAt).getTime() : NaN;
+    const parsedEnd = promotion.endsAt ? new Date(promotion.endsAt).getTime() : Number.NaN;
     if (!Number.isFinite(parsedEnd)) return;
     const calcTimeLeft = () => {
       const now = Date.now();

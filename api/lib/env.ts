@@ -27,7 +27,7 @@ const envSchema = z.object({
   R2_SECRET_ACCESS_KEY: z.string().optional(),
   R2_BUCKET_NAME: z.string().optional(),
   R2_ENDPOINT: z.string().optional(),
-  R2_PUBLIC_URL: z.string().url().optional(),
+  R2_PUBLIC_URL: z.url().optional(),
 
   // ── Paymob (Intention API — official 2025+ flow) ────────────────
   // Secret/Public keys + HMAC come from Dashboard → Settings → API Keys.
@@ -50,7 +50,7 @@ const envSchema = z.object({
   // but when the public domain sits behind a bot-challenge CDN (Cloudflare) the
   // server-to-server callback (non-browser UA) never reaches the origin — probed
   // live 2026-10-13. Point this at a direct origin host (e.g. the hf.space URL).
-  PAYMOB_WEBHOOK_URL: z.string().url().optional(),
+  PAYMOB_WEBHOOK_URL: z.url().optional(),
   PAYMOB_BASE_URL: z.string().default("https://accept.paymob.com"),
 
   // ── AI Chatbot providers ──────────────────────────────────────
@@ -69,7 +69,7 @@ const envSchema = z.object({
   // 🔧 FIX: Hardcoded OAuth redirect URI to avoid redirect_uri_mismatch errors
   // when users access via different domains (custom domain vs HF Space URL).
   // Must be registered in Google Cloud Console → Credentials → Authorized redirect URIs
-  GOOGLE_OAUTH_REDIRECT_URI: z.string().url().optional(),
+  GOOGLE_OAUTH_REDIRECT_URI: z.url().optional(),
 
   RESEND_API_KEY: z.string().optional(),
   RESEND_FROM_EMAIL: z.string().default("noreply@ahmedelbaz.qzz.io").transform(v => {
@@ -109,17 +109,17 @@ const envSchema = z.object({
   // puts the original hash back; "done"/unset is inert. Never logged.
   ADMIN_RECOVERY: z.string().max(200).optional(),
 
-  SENTRY_DSN: z.string().url().optional(),
+  SENTRY_DSN: z.url().optional(),
 
   CLARITY_PROJECT_ID: z.string().optional(),
 
-  FRONTEND_URL: z.string().url().default("https://ahmedelbaz.qzz.io"),
+  FRONTEND_URL: z.url().default("https://ahmedelbaz.qzz.io"),
   CORS_ORIGINS: z.string().optional(),
 
   /** Inbox the registration-approval alert lands in (owner directive 2026-11).
    *  Optional — when unset the in-app admin notification stream still fires,
    *  only the email alert is skipped. */
-  ADMIN_ALERT_EMAIL: z.string().email().optional(),
+  ADMIN_ALERT_EMAIL: z.email().optional(),
 
   /** ✅ ROOT-CURE (2026-11-26): base URL the email Approve/Reject buttons point
    *  at. Set it to the raw Space origin (https://<owner>-<space>.hf.space) so
@@ -128,9 +128,9 @@ const envSchema = z.object({
    *  closed — clicks died at the edge). The signed token remains the sole
    *  authority; the shield exempts /api/approval/action from the host gate.
    *  Unset / non-https → FRONTEND_URL (previous behavior). */
-  APPROVAL_ACTION_BASE_URL: z.string().url().optional(),
+  APPROVAL_ACTION_BASE_URL: z.url().optional(),
 
-  REDIS_URL: z.string().url().optional(),
+  REDIS_URL: z.url().optional(),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().default(60000),
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().default(300),
 

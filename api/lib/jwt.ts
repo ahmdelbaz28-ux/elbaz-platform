@@ -8,21 +8,22 @@ export function getSecret(): Uint8Array {
   const secret = env.APP_SECRET;
 
   if (!secret) {
-    if (env.isProduction) {
-      throw new Error(
-        "FATAL: APP_SECRET environment variable is not set. " +
-        "Generate a strong secret with: openssl rand -base64 64"
-      );
-    }
-    logger.warn("[SECURITY WARNING] Using weak default APP_SECRET. Set a strong secret before production.");
+    // ✅ SECURITY FIX (cfskill audit run-3, U6-02): the dev-only hardcoded
+    // fallback is gone. A missing APP_SECRET now fails in EVERY environment —
+    // the previous fallback let any non-production deployment (a forgotten
+    // NODE_ENV, a preview Space) sign tokens with a secret that is public in
+    // this repository, which is equivalent to no signature at all.
+    throw new Error(
+      "FATAL: APP_SECRET environment variable is not set. " +
+      "Generate a strong secret with: openssl rand -base64 64"
+    );
   }
 
-  const finalSecret = secret || "dev-only-secret-not-for-production-minimum-32-chars-long";
-  if (finalSecret.length < 32) {
+  if (secret.length < 32) {
     throw new Error("APP_SECRET must be at least 32 characters long.");
   }
 
-  return new TextEncoder().encode(finalSecret);
+  return new TextEncoder().encode(secret);
 }
 
 export interface TokenPayload {

@@ -1,10 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { SignJWT } from "jose";
 
-// Mock env BEFORE jwt.ts is imported (vi.mock is hoisted)
+// Mock env BEFORE jwt.ts is imported (vi.mock is hoisted).
+// ✅ cfskill run-3: the mock key is APP_SECRET (the real env.ts name) — the
+// old `appSecret` key made env.APP_SECRET undefined and silently relied on
+// the hardcoded dev fallback that audit fix U6-02 removed.
 vi.mock("./env", () => ({
   env: {
-    appSecret: "test-secret-key-that-is-32-characters!",
+    APP_SECRET: "test-secret-key-that-is-32-characters!",
     isProduction: false,
     JWT_ACCESS_EXPIRY: "30d",
   },

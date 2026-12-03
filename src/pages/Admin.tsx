@@ -14,8 +14,9 @@ import {ArrowUpRight, Bell, BellRing, BookOpen, Bot,
   LogOut, MailPlus,Megaphone, Menu, MessageSquareText, Newspaper, Palette, Pencil, Phone, PlayCircle, 
   Plus, Quote,RefreshCw, RotateCcw, Save, Shield, ShieldCheck, Star,Tag, ThumbsDown, ThumbsUp, Trash2, TrendingUp, 
   UserCheck, UserMinus, UserPlus, Users, UserX, X, 
-  Youtube, Zap, 
+  Zap, 
 } from "lucide-react";
+import { YoutubeIcon } from "@/components/BrandIcons";
 import { toast } from "sonner";
 import AdminNotificationPanel from "@/components/AdminNotificationPanel";
 import { AiProvidersPanel } from "@/components/admin/AiProvidersPanel";
@@ -261,13 +262,13 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   // phone back button walks back through tabs and out to the previous page,
   // and any tab is deep-linkable (/admin/users, /admin/payments…).
   // The in-content back arrow complements it with a one-tap "previous screen".
-  const urlTab = location.pathname.match(/^\/admin\/([a-z-]+)/i)?.[1] ?? null;
+  const urlTab = /^(?:\/admin\/([a-z-]+))?/i.exec(location.pathname)?.[1] ?? null;
   const activeTab = ADMIN_TAB_IDS.has(urlTab ?? "") ? (urlTab as string) : "dashboard";
 
   // Single navigation helper — every tab switch goes through the URL.
   const goToTab = useCallback((id: string) => {
     if (!ADMIN_TAB_IDS.has(id) || id === activeTab) return;
-    navigate(`/admin/${id}`);
+    navigate(`/admin/${id}`); // NOSONAR: S9383 — fire-and-forget by framework contract (void|Promise union)
   }, [navigate, activeTab]);
 
   // Back arrow: use the browser's history when this SPA actually has one
@@ -276,8 +277,8 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   // instead of exiting the site.
   const goBack = useCallback(() => {
     const idx = (window.history.state && typeof window.history.state.idx === "number") ? window.history.state.idx : 0;
-    if (idx > 0) navigate(-1);
-    else navigate("/admin/dashboard", { replace: true });
+    if (idx > 0) navigate(-1); // NOSONAR: S9383 — fire-and-forget by framework contract (void|Promise union)
+    else navigate("/admin/dashboard", { replace: true }); // NOSONAR: S9383 — fire-and-forget by framework contract (void|Promise union)
   }, [navigate]);
 
   // ✅ NOTIFICATION DEEP-LINK TARGET (owner directive, 2026-12-01): the
@@ -349,7 +350,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   }, [mobileSidebarOpen, isDesktop]);
 
   useEffect(() => {
-    if (!isLoading && (!isAuthenticated || !isAdmin)) navigate("/");
+    if (!isLoading && (!isAuthenticated || !isAdmin)) navigate("/"); // NOSONAR: S9383 — fire-and-forget by framework contract (void|Promise union)
   }, [isLoading, isAuthenticated, isAdmin, navigate]);
 
   const utils = trpc.useUtils();
@@ -379,9 +380,9 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   const gateEnabled = gateData?.enabled ?? true; // optimistic default = the server's fail-closed default
   const setGateMutation = trpc.admin.setApprovalGate.useMutation({
     onSuccess: (res) => {
-      utils.admin.approvalGate.invalidate();
-      utils.admin.pendingApprovals.invalidate();
-      utils.admin.users.invalidate();
+      utils.admin.approvalGate.invalidate().catch(() => {}).catch(() => {});
+      utils.admin.pendingApprovals.invalidate().catch(() => {}).catch(() => {});
+      utils.admin.users.invalidate().catch(() => {}).catch(() => {});
       toast.success(approvalGateToastText(res.enabled, isRTL));
     },
     onError: (err) => toast.error(err.message),
@@ -519,40 +520,40 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   const { data: faqAdminData, isLoading: faqLoading } = trpc.faq.adminList.useQuery(undefined, { enabled: !!isAdmin && activeTab === "faq" });
   const [faqForm, setFaqForm] = useState({ id: 0, questionEn: "", questionAr: "", answerEn: "", answerAr: "", category: "general", sortOrder: 0, isPublished: true });
   const [showFaqForm, setShowFaqForm] = useState(false);
-  const upsertFaq = trpc.faq.create.useMutation({ onSuccess: () => { utils.faq.adminList.invalidate(); utils.faq.list.invalidate(); setShowFaqForm(false); toast.success(isRTL ? "تم إضافة السؤال" : "FAQ added"); }, onError: (err) => toast.error(err.message) });
-  const updateFaq = trpc.faq.update.useMutation({ onSuccess: () => { utils.faq.adminList.invalidate(); utils.faq.list.invalidate(); setShowFaqForm(false); toast.success(isRTL ? "تم تحديث السؤال" : "FAQ updated"); }, onError: (err) => toast.error(err.message) });
-  const deleteFaq = trpc.faq.delete.useMutation({ onSuccess: () => { utils.faq.adminList.invalidate(); utils.faq.list.invalidate(); toast.success(isRTL ? "تم حذف السؤال" : "FAQ deleted"); }, onError: (err) => toast.error(err.message) });
+  const upsertFaq = trpc.faq.create.useMutation({ onSuccess: () => { utils.faq.adminList.invalidate().catch(() => {}).catch(() => {}); utils.faq.list.invalidate().catch(() => {}).catch(() => {}); setShowFaqForm(false); toast.success(isRTL ? "تم إضافة السؤال" : "FAQ added"); }, onError: (err) => toast.error(err.message) });
+  const updateFaq = trpc.faq.update.useMutation({ onSuccess: () => { utils.faq.adminList.invalidate().catch(() => {}).catch(() => {}); utils.faq.list.invalidate().catch(() => {}).catch(() => {}); setShowFaqForm(false); toast.success(isRTL ? "تم تحديث السؤال" : "FAQ updated"); }, onError: (err) => toast.error(err.message) });
+  const deleteFaq = trpc.faq.delete.useMutation({ onSuccess: () => { utils.faq.adminList.invalidate().catch(() => {}).catch(() => {}); utils.faq.list.invalidate().catch(() => {}).catch(() => {}); toast.success(isRTL ? "تم حذف السؤال" : "FAQ deleted"); }, onError: (err) => toast.error(err.message) });
 
   // ── Moderation tab (course reviews + lesson comments) ──
   const [modReviewPage, setModReviewPage] = useState(1);
   const [modCommentPage, setModCommentPage] = useState(1);
   const { data: modReviews } = trpc.review.adminList.useQuery({ page: modReviewPage, limit: 20 }, { enabled: !!isAdmin && activeTab === "moderation" });
   const { data: modComments } = trpc.comments.adminList.useQuery({ page: modCommentPage, limit: 20 }, { enabled: !!isAdmin && activeTab === "moderation" });
-  const toggleReviewPublish = trpc.review.adminTogglePublish.useMutation({ onSuccess: () => { utils.review.adminList.invalidate(); toast.success(isRTL ? "تم تحديث حالة المراجعة" : "Review updated"); }, onError: (err) => toast.error(err.message) });
-  const toggleCommentHide = trpc.comments.hide.useMutation({ onSuccess: () => { utils.comments.adminList.invalidate(); toast.success(isRTL ? "تم تحديث حالة التعليق" : "Comment updated"); }, onError: (err) => toast.error(err.message) });
-  const toggleCommentPin = trpc.comments.pin.useMutation({ onSuccess: () => { utils.comments.adminList.invalidate(); toast.success(isRTL ? "تم تحديث التثبيت" : "Pin updated"); }, onError: (err) => toast.error(err.message) });
-  const deleteComment = trpc.comments.delete.useMutation({ onSuccess: () => { utils.comments.adminList.invalidate(); toast.success(isRTL ? "تم حذف التعليق" : "Comment deleted"); }, onError: (err) => toast.error(err.message) });
+  const toggleReviewPublish = trpc.review.adminTogglePublish.useMutation({ onSuccess: () => { utils.review.adminList.invalidate().catch(() => {}).catch(() => {}); toast.success(isRTL ? "تم تحديث حالة المراجعة" : "Review updated"); }, onError: (err) => toast.error(err.message) });
+  const toggleCommentHide = trpc.comments.hide.useMutation({ onSuccess: () => { utils.comments.adminList.invalidate().catch(() => {}).catch(() => {}); toast.success(isRTL ? "تم تحديث حالة التعليق" : "Comment updated"); }, onError: (err) => toast.error(err.message) });
+  const toggleCommentPin = trpc.comments.pin.useMutation({ onSuccess: () => { utils.comments.adminList.invalidate().catch(() => {}).catch(() => {}); toast.success(isRTL ? "تم تحديث التثبيت" : "Pin updated"); }, onError: (err) => toast.error(err.message) });
+  const deleteComment = trpc.comments.delete.useMutation({ onSuccess: () => { utils.comments.adminList.invalidate().catch(() => {}).catch(() => {}); toast.success(isRTL ? "تم حذف التعليق" : "Comment deleted"); }, onError: (err) => toast.error(err.message) });
 
   // ── Audit log tab (append-only accountability trail) ──
   const [auditPage, setAuditPage] = useState(1);
   const { data: auditData } = trpc.admin.auditLog.useQuery({ page: auditPage, limit: 50 }, { enabled: !!isAdmin && activeTab === "audit" });
 
-  const updateTicket = trpc.admin.updateTicketStatus.useMutation({ onSuccess: () => { utils.admin.tickets.invalidate(); toast.success(lang === "en" ? "Ticket updated" : "تم تحديث التذكرة"); }, onError: (err) => toast.error(err.message) });
+  const updateTicket = trpc.admin.updateTicketStatus.useMutation({ onSuccess: () => { utils.admin.tickets.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Ticket updated" : "تم تحديث التذكرة"); }, onError: (err) => toast.error(err.message) });
   const [replyText, setReplyText] = useState("");
   const [replyingTo, setReplyingTo] = useState<number | null>(null);
-  const replyMutation = trpc.admin.replyTicket.useMutation({ onSuccess: () => { setReplyText(""); setReplyingTo(null); utils.admin.tickets.invalidate(); toast.success(lang === "en" ? "Reply sent" : "تم إرسال الرد"); }, onError: (err) => toast.error(err.message) });
-  const updateUserRole = trpc.admin.updateUserRole.useMutation({ onSuccess: () => { utils.admin.users.invalidate(); toast.success(lang === "en" ? "Role updated" : "تم تحديث الدور"); }, onError: (err) => toast.error(err.message) });
-  const updateCourse = trpc.admin.updateCourse.useMutation({ onSuccess: () => { utils.admin.listCourses.invalidate(); toast.success(lang === "en" ? "Course updated" : "تم تحديث الكورس"); }, onError: (err) => toast.error(err.message) });
+  const replyMutation = trpc.admin.replyTicket.useMutation({ onSuccess: () => { setReplyText(""); setReplyingTo(null); utils.admin.tickets.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Reply sent" : "تم إرسال الرد"); }, onError: (err) => toast.error(err.message) });
+  const updateUserRole = trpc.admin.updateUserRole.useMutation({ onSuccess: () => { utils.admin.users.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Role updated" : "تم تحديث الدور"); }, onError: (err) => toast.error(err.message) });
+  const updateCourse = trpc.admin.updateCourse.useMutation({ onSuccess: () => { utils.admin.listCourses.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Course updated" : "تم تحديث الكورس"); }, onError: (err) => toast.error(err.message) });
   const { data: adminCategories } = trpc.course.categories.useQuery(undefined, { enabled: !!isAdmin && activeTab === "courses" });
-  const createCourse = trpc.admin.createCourse.useMutation({ onSuccess: () => { utils.admin.listCourses.invalidate(); setShowCourseForm(false); toast.success(lang === "en" ? "Course created" : "تم إنشاء الكورس"); }, onError: (err) => toast.error(err.message) });
-  const deleteCourse = trpc.admin.deleteCourse.useMutation({ onSuccess: () => { utils.admin.listCourses.invalidate(); toast.success(lang === "en" ? "Course deleted" : "تم حذف الكورس"); }, onError: (err) => toast.error(err.message) });
+  const createCourse = trpc.admin.createCourse.useMutation({ onSuccess: () => { utils.admin.listCourses.invalidate().catch(() => {}).catch(() => {}); setShowCourseForm(false); toast.success(lang === "en" ? "Course created" : "تم إنشاء الكورس"); }, onError: (err) => toast.error(err.message) });
+  const deleteCourse = trpc.admin.deleteCourse.useMutation({ onSuccess: () => { utils.admin.listCourses.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Course deleted" : "تم حذف الكورس"); }, onError: (err) => toast.error(err.message) });
   // NOTE: lessonsCourse state must be declared BEFORE the listLessons useQuery below —
   // it previously lived after it, causing a TDZ ReferenceError that crashed the Admin page on every render.
   const [lessonsCourse, setLessonsCourse] = useState<CourseItem | null>(null);
   const { data: lessonsData } = trpc.admin.listLessons.useQuery({ courseId: lessonsCourse?.id ?? 0 }, { enabled: !!isAdmin && !!lessonsCourse });
-  const createLesson = trpc.admin.createLesson.useMutation({ onSuccess: () => { utils.admin.listLessons.invalidate(); setShowLessonForm(false); toast.success(lang === "en" ? "Lesson added" : "تمت إضافة الدرس"); }, onError: (err) => toast.error(err.message) });
-  const updateLesson = trpc.admin.updateLesson.useMutation({ onSuccess: () => { utils.admin.listLessons.invalidate(); setShowLessonForm(false); toast.success(lang === "en" ? "Lesson updated" : "تم تحديث الدرس"); }, onError: (err) => toast.error(err.message) });
-  const deleteLesson = trpc.admin.deleteLesson.useMutation({ onSuccess: () => { utils.admin.listLessons.invalidate(); toast.success(lang === "en" ? "Lesson deleted" : "تم حذف الدرس"); }, onError: (err) => toast.error(err.message) });
+  const createLesson = trpc.admin.createLesson.useMutation({ onSuccess: () => { utils.admin.listLessons.invalidate().catch(() => {}).catch(() => {}); setShowLessonForm(false); toast.success(lang === "en" ? "Lesson added" : "تمت إضافة الدرس"); }, onError: (err) => toast.error(err.message) });
+  const updateLesson = trpc.admin.updateLesson.useMutation({ onSuccess: () => { utils.admin.listLessons.invalidate().catch(() => {}).catch(() => {}); setShowLessonForm(false); toast.success(lang === "en" ? "Lesson updated" : "تم تحديث الدرس"); }, onError: (err) => toast.error(err.message) });
+  const deleteLesson = trpc.admin.deleteLesson.useMutation({ onSuccess: () => { utils.admin.listLessons.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Lesson deleted" : "تم حذف الدرس"); }, onError: (err) => toast.error(err.message) });
   // OWNER RULE enforcement: lesson titles for YouTube videos must be the exact
   // title written on YouTube — this button pulls it live from YouTube (oEmbed)
   // and fills BOTH title fields verbatim, so no hand-invented title survives.
@@ -570,12 +571,12 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   });
   // ── Full playlist control: reorder + bulk import ──
   const moveLesson = trpc.admin.moveLesson.useMutation({
-    onSuccess: () => { utils.admin.listLessons.invalidate(); },
+    onSuccess: () => { utils.admin.listLessons.invalidate().catch(() => {}).catch(() => {}); },
     onError: (err) => toast.error(err.message),
   });
   const importAllPlaylist = trpc.admin.importPlaylistVideos.useMutation({
     onSuccess: (res) => {
-      utils.admin.listLessons.invalidate();
+      utils.admin.listLessons.invalidate().catch(() => {}).catch(() => {});
       if (res.created > 0) {
         toast.success(isRTL
           ? `اتضاف ${res.created} درس بعناوين يوتيوب الرسمية حرفياً ✓ (متخطّى ${res.skipped} موجود مسبقاً)`
@@ -598,9 +599,9 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   });
   const syncPlaylistNow = trpc.admin.syncPlaylistNow.useMutation({
     onSuccess: (summary) => {
-      void refetchYtSync();
-      utils.admin.listCourses.invalidate();
-      utils.admin.listLessons.invalidate();
+      refetchYtSync().catch(() => {});
+      utils.admin.listCourses.invalidate().catch(() => {}).catch(() => {});
+      utils.admin.listLessons.invalidate().catch(() => {}).catch(() => {});
       if (summary.ok) {
         const coverNoteEn = summary.coverUpdated ? " · cover updated" : "";
         const coverNoteAr = summary.coverUpdated ? " · تحديث الغلاف" : "";
@@ -629,7 +630,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   const [showCats, setShowCats] = useState(false);
   interface CatItem { id: number; slug: string; nameEn: string; nameAr: string; icon: string; sortOrder: number; courseCount: number; }
   const [catForm, setCatForm] = useState<{ id?: number; slug: string; nameEn: string; nameAr: string; icon: string; sortOrder: number }>({ slug: "", nameEn: "", nameAr: "", icon: "book", sortOrder: 0 });
-  const invalidateCatCaches = () => { void refetchAdminCats(); utils.course.categories.invalidate(); utils.admin.listCourses.invalidate(); };
+  const invalidateCatCaches = () => { refetchAdminCats().catch(() => {}); utils.course.categories.invalidate().catch(() => {}).catch(() => {}); utils.admin.listCourses.invalidate().catch(() => {}).catch(() => {}); };
   const createCategory = trpc.admin.createCategory.useMutation({ onSuccess: () => { invalidateCatCaches(); setShowCats(false); toast.success(lang === "en" ? "Category created" : "تم إنشاء التصنيف"); }, onError: (err) => toast.error(err.message) });
   const updateCategory = trpc.admin.updateCategory.useMutation({ onSuccess: () => { invalidateCatCaches(); setShowCats(false); toast.success(lang === "en" ? "Category updated" : "تم تحديث التصنيف"); }, onError: (err) => toast.error(err.message) });
   const deleteCategory = trpc.admin.deleteCategory.useMutation({ onSuccess: () => { invalidateCatCaches(); toast.success(lang === "en" ? "Category deleted" : "تم حذف التصنيف"); }, onError: (err) => toast.error(err.message) });
@@ -692,7 +693,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
     { enabled: !!isAdmin && !!rosterCourse },
   );
   interface RosterRow { id: number; userId: number; username: string; email: string; fullName: string | null; status: string; progress: string; isCompleted: boolean | null; enrolledAt: string | Date; completedAt: string | Date | null; }
-  const invalidateRoster = () => { void refetchRoster(); utils.admin.enrollmentCounts.invalidate({ courseId: rosterCourse?.id ?? 0 }); utils.admin.listCourses.invalidate(); };
+  const invalidateRoster = () => { refetchRoster().catch(() => {}); utils.admin.enrollmentCounts.invalidate({ courseId: rosterCourse?.id ?? 0 }).catch(() => {}); utils.admin.listCourses.invalidate().catch(() => {}).catch(() => {}); };
   const grantEnrollment = trpc.admin.grantEnrollment.useMutation({
     onSuccess: (res) => { invalidateRoster(); if (res.alreadyActive) toast.info(isRTL ? "الطالب مسجل فعلاً في هذا الكورس" : "Student is already active in this course"); else toast.success(isRTL ? "تم تسجيل الطالب في الكورس" : "Student enrolled"); },
     onError: (err) => toast.error(err.message),
@@ -704,15 +705,15 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
 
   // ── Articles (blog) management ──
   const { data: articlesData } = trpc.articles.adminList.useQuery(undefined, { enabled: !!isAdmin && activeTab === "articles" });
-  const createArticle = trpc.articles.create.useMutation({ onSuccess: () => { utils.articles.adminList.invalidate(); setShowArticleForm(false); toast.success(lang === "en" ? "Article saved" : "تم حفظ المقال"); }, onError: (err) => toast.error(err.message) });
-  const updateArticle = trpc.articles.update.useMutation({ onSuccess: () => { utils.articles.adminList.invalidate(); setShowArticleForm(false); toast.success(lang === "en" ? "Article updated" : "تم تحديث المقال"); }, onError: (err) => toast.error(err.message) });
-  const toggleArticlePublish = trpc.articles.togglePublish.useMutation({ onSuccess: () => { utils.articles.adminList.invalidate(); toast.success(lang === "en" ? "Publish state updated" : "تم تحديث حالة النشر"); }, onError: (err) => toast.error(err.message) });
-  const deleteArticle = trpc.articles.delete.useMutation({ onSuccess: () => { utils.articles.adminList.invalidate(); toast.success(lang === "en" ? "Article deleted" : "تم حذف المقال"); }, onError: (err) => toast.error(err.message) });
+  const createArticle = trpc.articles.create.useMutation({ onSuccess: () => { utils.articles.adminList.invalidate().catch(() => {}).catch(() => {}); setShowArticleForm(false); toast.success(lang === "en" ? "Article saved" : "تم حفظ المقال"); }, onError: (err) => toast.error(err.message) });
+  const updateArticle = trpc.articles.update.useMutation({ onSuccess: () => { utils.articles.adminList.invalidate().catch(() => {}).catch(() => {}); setShowArticleForm(false); toast.success(lang === "en" ? "Article updated" : "تم تحديث المقال"); }, onError: (err) => toast.error(err.message) });
+  const toggleArticlePublish = trpc.articles.togglePublish.useMutation({ onSuccess: () => { utils.articles.adminList.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Publish state updated" : "تم تحديث حالة النشر"); }, onError: (err) => toast.error(err.message) });
+  const deleteArticle = trpc.articles.delete.useMutation({ onSuccess: () => { utils.articles.adminList.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Article deleted" : "تم حذف المقال"); }, onError: (err) => toast.error(err.message) });
 
   // ✅ Manual payment approval (Vodafone Cash / InstaPay / bank transfer)
-  const approveManualPayment = trpc.admin.approveManual.useMutation({ onSuccess: () => { utils.admin.payments.invalidate(); utils.admin.stats.invalidate(); toast.success(lang === "en" ? "Payment approved — course activated" : "تم اعتماد الدفع وتفعيل الكورس"); }, onError: (err) => toast.error(err.message) });
-  const rejectManualPayment = trpc.admin.rejectManual.useMutation({ onSuccess: () => { utils.admin.payments.invalidate(); toast.success(lang === "en" ? "Payment rejected" : "تم رفض الدفع"); }, onError: (err) => toast.error(err.message) });
-  const bulkUpsertPaymentSettings = trpc.settings.bulkUpsert.useMutation({ onSuccess: () => { utils.invalidate(); refetchManualPayDetails(); toast.success(lang === "en" ? "Payment details saved" : "تم حفظ تفاصيل الدفع اليدوي"); }, onError: (err) => toast.error(err.message) });
+  const approveManualPayment = trpc.admin.approveManual.useMutation({ onSuccess: () => { utils.admin.payments.invalidate().catch(() => {}).catch(() => {}); utils.admin.stats.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Payment approved — course activated" : "تم اعتماد الدفع وتفعيل الكورس"); }, onError: (err) => toast.error(err.message) });
+  const rejectManualPayment = trpc.admin.rejectManual.useMutation({ onSuccess: () => { utils.admin.payments.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Payment rejected" : "تم رفض الدفع"); }, onError: (err) => toast.error(err.message) });
+  const bulkUpsertPaymentSettings = trpc.settings.bulkUpsert.useMutation({ onSuccess: () => { utils.invalidate().catch(() => {}).catch(() => {}); refetchManualPayDetails().catch(() => {}); toast.success(lang === "en" ? "Payment details saved" : "تم حفظ تفاصيل الدفع اليدوي"); }, onError: (err) => toast.error(err.message) });
   const paymobSelfTest = trpc.admin.paymobSelfTest.useMutation({
     onSuccess: (res) => {
       if (res.ok) {
@@ -827,7 +828,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   const [cmsSection, setCmsSection] = useState("hero");
   const { data: cmsData, isLoading: cmsLoading } = trpc.settings.getSection.useQuery({ section: cmsSection }, { enabled: !!isAdmin && activeTab === "cms" });
   const [cmsValues, setCmsValues] = useState<Record<string, string>>({});
-  const cmsSave = trpc.settings.bulkUpsert.useMutation({ onSuccess: () => { utils.settings.getSection.invalidate({ section: cmsSection }); toast.success(lang === "en" ? "Content saved" : "تم حفظ المحتوى"); }, onError: (err) => toast.error(err.message) });
+  const cmsSave = trpc.settings.bulkUpsert.useMutation({ onSuccess: () => { utils.settings.getSection.invalidate({ section: cmsSection }).catch(() => {}); toast.success(lang === "en" ? "Content saved" : "تم حفظ المحتوى"); }, onError: (err) => toast.error(err.message) });
   useEffect(() => {
     if (cmsData) {
       if (Array.isArray(cmsData)) { const map: Record<string, string> = {}; (cmsData as SettingItem[]).forEach((s) => { map[s.key] = s.value; });
@@ -840,11 +841,11 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
 
   /* Themes */
   const { data: themes, isLoading: themesLoading } = trpc.settings.listThemes.useQuery(undefined, { enabled: !!isAdmin && activeTab === "themes" });
-  const seedThemes = trpc.settings.seedThemes.useMutation({ onSuccess: () => { utils.settings.listThemes.invalidate(); toast.success(lang === "en" ? "Themes seeded" : "تم تحميل الثيمات"); } });
-  const createTheme = trpc.settings.createTheme.useMutation({ onSuccess: () => { utils.settings.listThemes.invalidate(); setThemeDialogOpen(false); toast.success(lang === "en" ? "Theme created" : "تم إنشاء الثيم"); }, onError: (err) => toast.error(err.message) });
-  const activateTheme = trpc.settings.activateTheme.useMutation({ onSuccess: () => { utils.settings.listThemes.invalidate(); utils.settings.getActiveTheme.invalidate(); toast.success(lang === "en" ? "Theme activated" : "تم تفعيل الثيم"); }, onError: (err) => toast.error(err.message) });
-  const updateTheme = trpc.settings.updateTheme.useMutation({ onSuccess: () => { utils.settings.listThemes.invalidate(); utils.settings.getActiveTheme.invalidate(); setThemeDialogOpen(false); toast.success(lang === "en" ? "Theme updated" : "تم تحديث الثيم"); }, onError: (err) => toast.error(err.message) });
-  const deleteTheme = trpc.settings.deleteTheme.useMutation({ onSuccess: () => { utils.settings.listThemes.invalidate(); utils.settings.getActiveTheme.invalidate(); setDeleteConfirmId(null); toast.success(lang === "en" ? "Theme deleted" : "تم حذف الثيم"); }, onError: (err) => toast.error(err.message) });
+  const seedThemes = trpc.settings.seedThemes.useMutation({ onSuccess: () => { utils.settings.listThemes.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Themes seeded" : "تم تحميل الثيمات"); } });
+  const createTheme = trpc.settings.createTheme.useMutation({ onSuccess: () => { utils.settings.listThemes.invalidate().catch(() => {}).catch(() => {}); setThemeDialogOpen(false); toast.success(lang === "en" ? "Theme created" : "تم إنشاء الثيم"); }, onError: (err) => toast.error(err.message) });
+  const activateTheme = trpc.settings.activateTheme.useMutation({ onSuccess: () => { utils.settings.listThemes.invalidate().catch(() => {}).catch(() => {}); utils.settings.getActiveTheme.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Theme activated" : "تم تفعيل الثيم"); }, onError: (err) => toast.error(err.message) });
+  const updateTheme = trpc.settings.updateTheme.useMutation({ onSuccess: () => { utils.settings.listThemes.invalidate().catch(() => {}).catch(() => {}); utils.settings.getActiveTheme.invalidate().catch(() => {}).catch(() => {}); setThemeDialogOpen(false); toast.success(lang === "en" ? "Theme updated" : "تم تحديث الثيم"); }, onError: (err) => toast.error(err.message) });
+  const deleteTheme = trpc.settings.deleteTheme.useMutation({ onSuccess: () => { utils.settings.listThemes.invalidate().catch(() => {}).catch(() => {}); utils.settings.getActiveTheme.invalidate().catch(() => {}).catch(() => {}); setDeleteConfirmId(null); toast.success(lang === "en" ? "Theme deleted" : "تم حذف الثيم"); }, onError: (err) => toast.error(err.message) });
   const [themeDialogOpen, setThemeDialogOpen] = useState(false);
   const [editingTheme, setEditingTheme] = useState<Partial<ThemeItem> | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
@@ -876,24 +877,24 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   // error toast on failure. Duplicating toasts here masked the panel's honest
   // flow (both fired at once, and the panel's fired even on failure).
   const sendBroadcast = trpc.admin.sendBroadcast.useMutation();
-  const createPromo = trpc.promo.create.useMutation({ onSuccess: () => { utils.promo.list.invalidate(); setShowPromoForm(false); toast.success(lang === "en" ? "Promo created" : "تم إنشاء الكود"); }, onError: (err) => toast.error(err.message) });
-  const updatePromo = trpc.promo.update.useMutation({ onSuccess: () => { utils.promo.list.invalidate(); setShowPromoForm(false); toast.success(lang === "en" ? "Promo updated" : "تم تحديث الكود"); }, onError: (err) => toast.error(err.message) });
-  const deletePromo = trpc.promo.delete.useMutation({ onSuccess: () => { utils.promo.list.invalidate(); toast.success(lang === "en" ? "Promo deleted" : "تم حذف الكود"); }, onError: (err) => toast.error(err.message) });
+  const createPromo = trpc.promo.create.useMutation({ onSuccess: () => { utils.promo.list.invalidate().catch(() => {}).catch(() => {}); setShowPromoForm(false); toast.success(lang === "en" ? "Promo created" : "تم إنشاء الكود"); }, onError: (err) => toast.error(err.message) });
+  const updatePromo = trpc.promo.update.useMutation({ onSuccess: () => { utils.promo.list.invalidate().catch(() => {}).catch(() => {}); setShowPromoForm(false); toast.success(lang === "en" ? "Promo updated" : "تم تحديث الكود"); }, onError: (err) => toast.error(err.message) });
+  const deletePromo = trpc.promo.delete.useMutation({ onSuccess: () => { utils.promo.list.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Promo deleted" : "تم حذف الكود"); }, onError: (err) => toast.error(err.message) });
   const [showPromoForm, setShowPromoForm] = useState(false);
   const [editingPromo, setEditingPromo] = useState<Partial<PromoItem> | null>(null);
 
   /* Promotions */
   const { data: promotions } = trpc.settings.listPromotions.useQuery(undefined, { enabled: !!isAdmin && activeTab === "promotions" });
-  const createPromotion = trpc.settings.createPromotion.useMutation({ onSuccess: () => { utils.settings.listPromotions.invalidate(); setShowPromotionForm(false); toast.success(lang === "en" ? "Promotion created" : "تم إنشاء العرض"); }, onError: (err) => toast.error(err.message) });
-  const updatePromotion = trpc.settings.updatePromotion.useMutation({ onSuccess: () => { utils.settings.listPromotions.invalidate(); setShowPromotionForm(false); toast.success(lang === "en" ? "Promotion updated" : "تم تحديث العرض"); }, onError: (err) => toast.error(err.message) });
-  const deletePromotion = trpc.settings.deletePromotion.useMutation({ onSuccess: () => { utils.settings.listPromotions.invalidate(); toast.success(lang === "en" ? "Promotion deleted" : "تم حذف العرض"); }, onError: (err) => toast.error(err.message) });
+  const createPromotion = trpc.settings.createPromotion.useMutation({ onSuccess: () => { utils.settings.listPromotions.invalidate().catch(() => {}).catch(() => {}); setShowPromotionForm(false); toast.success(lang === "en" ? "Promotion created" : "تم إنشاء العرض"); }, onError: (err) => toast.error(err.message) });
+  const updatePromotion = trpc.settings.updatePromotion.useMutation({ onSuccess: () => { utils.settings.listPromotions.invalidate().catch(() => {}).catch(() => {}); setShowPromotionForm(false); toast.success(lang === "en" ? "Promotion updated" : "تم تحديث العرض"); }, onError: (err) => toast.error(err.message) });
+  const deletePromotion = trpc.settings.deletePromotion.useMutation({ onSuccess: () => { utils.settings.listPromotions.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Promotion deleted" : "تم حذف العرض"); }, onError: (err) => toast.error(err.message) });
   const [showPromotionForm, setShowPromotionForm] = useState(false);
   const [editingPromotion, setEditingPromotion] = useState<Partial<PromotionItem> | null>(null);
 
   /* Contact */
   const { data: contactData, isLoading: contactLoading } = trpc.settings.getSection.useQuery({ section: "contact" }, { enabled: !!isAdmin && activeTab === "contact" });
   const [contactValues, setContactValues] = useState<Record<string, string>>({});
-  const contactSave = trpc.settings.bulkUpsert.useMutation({ onSuccess: () => { utils.settings.getSection.invalidate({ section: "contact" }); utils.settings.getAll.invalidate(); toast.success(lang === "en" ? "Contact info saved" : "تم حفظ معلومات التواصل"); }, onError: (err) => toast.error(err.message) });
+  const contactSave = trpc.settings.bulkUpsert.useMutation({ onSuccess: () => { utils.settings.getSection.invalidate({ section: "contact" }).catch(() => {}); utils.settings.getAll.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Contact info saved" : "تم حفظ معلومات التواصل"); }, onError: (err) => toast.error(err.message) });
   useEffect(() => {
     if (contactData) {
       if (Array.isArray(contactData)) { const map: Record<string, string> = {}; (contactData as SettingItem[]).forEach((s) => { map[s.key] = s.value; });
@@ -1776,7 +1777,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="flex items-start gap-3">
                         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[rgba(244,63,94,0.12)]">
-                          <Youtube className="h-5 w-5 text-[#ff5f57]" />
+                          <YoutubeIcon className="h-5 w-5 text-[#ff5f57]" />
                         </div>
                         <div>
                           <h2 className="text-base font-semibold text-foreground">{isRTL ? "مزامنة بلاي ليست اليوتيوب" : "YouTube Playlist Sync"}</h2>
@@ -1862,7 +1863,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                       <p className="break-all text-xs text-text-muted" dir="ltr">
                         <span className="inline-flex items-center gap-1">
                           <ExternalLink className="h-3 w-3" />
-                          <a href={ytSync.playlistUrl} target="_blank" rel="noreferrer" className="text-accent-secondary hover:underline">{ytSync.playlistUrl}</a>
+                          <a href={ytSync.playlistUrl} target="_blank" rel="noopener noreferrer" className="text-accent-secondary hover:underline">{ytSync.playlistUrl}</a>
                         </span>
                       </p>
                     )}
@@ -3110,7 +3111,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                   onClick={() => setShowPlaylistImport(true)}
                   className="inline-flex items-center gap-1 rounded-md bg-[rgba(255,59,48,0.08)] px-2 py-1 text-[11px] font-semibold text-[#ff5f57] transition-colors hover:bg-[rgba(255,59,48,0.16)]"
                 >
-                  <Youtube className="h-3.5 w-3.5" />
+                  <YoutubeIcon className="h-3.5 w-3.5" />
                   {isRTL ? "استيراد من بلايليست اليوتيوب" : "Import from YouTube playlist"}
                 </button>
               </div>
@@ -3118,7 +3119,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
               {extractYouTubeId(lessonForm.videoUrl) && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="flex items-center gap-1 text-[11px] font-medium text-[#22d3ee]">
-                    <Youtube className="h-3 w-3" />
+                    <YoutubeIcon className="h-3 w-3" />
                     {isRTL ? "يوتيوب ✓ — هيُبث جوه الموقع من البلايليست بدون تحميل على السيرفر" : "YouTube ✓ — streams inside the site from the playlist, nothing hosted here"}
                   </p>
                   <button
@@ -3127,7 +3128,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                     disabled={syncYouTubeTitle.isPending}
                     className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[rgba(34,211,238,0.1)] px-2 py-1 text-[11px] font-semibold text-[#22d3ee] transition-colors hover:bg-[rgba(34,211,238,0.2)] disabled:opacity-50"
                   >
-                    <Youtube className="h-3 w-3" />
+                    <YoutubeIcon className="h-3 w-3" />
                     {syncYouTubeTitle.isPending
                       ? bilingual("جاري الجلب...", "Fetching...", isRTL)
                       : bilingual("استخدم عنوان اليوتيوب الرسمي", "Use official YouTube title", isRTL)}
@@ -3161,7 +3162,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
         <DialogContent className="bg-[#0d1420] border-border max-w-xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-foreground">
-              <Youtube className="h-4 w-4 text-[#ff5f57]" />
+              <YoutubeIcon className="h-4 w-4 text-[#ff5f57]" />
               {isRTL ? "فيديوهات بلايليست القناة" : "Channel playlist videos"}
             </DialogTitle>
             <DialogDescription className="text-text-muted">
@@ -3515,7 +3516,7 @@ function LessonSourceBadge({ videoUrl, isRTL }: { readonly videoUrl: string | nu
   if (extractYouTubeId(videoUrl)) {
     return (
       <span className="inline-flex items-center gap-1 rounded bg-[rgba(255,59,48,0.14)] px-1.5 py-0.5 text-[10px] font-semibold text-[#ff6b6b]">
-        <Youtube className="h-3 w-3" />{bilingual("يوتيوب", "YouTube", isRTL)}
+        <YoutubeIcon className="h-3 w-3" />{bilingual("يوتيوب", "YouTube", isRTL)}
       </span>
     );
   }

@@ -2047,7 +2047,7 @@ export default function ChatBot() { // NOSONAR — chatbot component with SSE st
   // streaming/loading it stays hidden — there is nothing to follow up on yet.
   const drawNowMsgId = (() => {
     if (isLoading || messages.length === 0) return "";
-    const last = messages[messages.length - 1];
+    const last = messages.at(-1);
     if (last?.role !== "assistant" || last.isError || last.id === "welcome") return "";
     return detectUnfulfilledDiagramPromise(last.content) ? last.id : "";
   })();
@@ -2110,7 +2110,7 @@ export default function ChatBot() { // NOSONAR — chatbot component with SSE st
   const pendingSinceRef = useRef<number | null>(null);
   useEffect(() => {
     if (pendingOpen) {
-      if (pendingSinceRef.current === null) pendingSinceRef.current = Date.now();
+      pendingSinceRef.current ??= Date.now();
     } else {
       pendingSinceRef.current = null;
     }
@@ -2129,7 +2129,7 @@ export default function ChatBot() { // NOSONAR — chatbot component with SSE st
       ? "يجب تسجيل الدخول أولاً لاستخدام المساعد الذكي"
       : "Please log in to use the AI assistant";
     toast(redirectMsg, { duration: 2500 });
-    navigate("/login");
+    navigate("/login"); // NOSONAR: S9383 — fire-and-forget by framework contract (void|Promise union)
   }, [authLoading, pendingOpen, isAuthenticated, navigate, lang]);
 
   // Deadman: if the auth check somehow never settles, cancel the queued click
@@ -2165,7 +2165,7 @@ export default function ChatBot() { // NOSONAR — chatbot component with SSE st
         ? "يجب تسجيل الدخول أولاً لاستخدام المساعد الذكي"
         : "Please log in to use the AI assistant";
       toast(redirectMsg, { duration: 2500 });
-      navigate("/login");
+      navigate("/login"); // NOSONAR: S9383 — fire-and-forget by framework contract (void|Promise union)
       return;
     }
     setIsOpen(true);
@@ -2204,7 +2204,7 @@ export default function ChatBot() { // NOSONAR — chatbot component with SSE st
           ? { dataUrl: img!.dataUrl || img!.thumb!, thumb: img?.thumb || img?.dataUrl || "", name: img?.name, source: img?.source }
           : null;
         setTimeout(() => {
-          sendMessage(lastUserMsg!.content, imageForApi);
+          sendMessage(lastUserMsg!.content, imageForApi).catch(() => {}).catch(() => {});
         }, 100);
         return filtered;
       }

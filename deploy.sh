@@ -32,7 +32,11 @@ git add api src public db contracts scripts tests infra docs \
 echo "=== Secret gate on staged diff ==="
 # ✅ PRODUCTION-READINESS (audit 2026-11-30): a token-like string in the
 # STAGED additions fails the deploy before anything is committed.
-if git diff --cached -U0 --no-color | grep -EIn 'github_pat_[A-Za-z0-9_]{10,}|ghp_[A-Za-z0-9]{10,}|hf_[A-Za-z0-9]{20,}|cfut_[A-Za-z0-9_]{10,}|sk-or-v1-[A-Za-z0-9_-]{10,}|sk-ant-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|egy_sk_[a-z]+_[A-Za-z0-9]{10,}'; then
+# ✅ SECURITY FIX (cfskill audit run-3, U6-04): the pattern families actually
+# used by this platform's providers (Resend re_, Groq gsk_, NVIDIA nvapi-,
+# Modal modal-, credentialed mysql:// URLs, Paymob secret keys) are covered
+# too — the original gate missed the four providers the app calls the most.
+if git diff --cached -U0 --no-color | grep -EIn 'github_pat_[A-Za-z0-9_]{10,}|ghp_[A-Za-z0-9]{10,}|hf_[A-Za-z0-9]{20,}|cfut_[A-Za-z0-9_]{10,}|sk-or-v1-[A-Za-z0-9_-]{10,}|sk-ant-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|egy_sk_[a-z]+_[A-Za-z0-9]{10,}|re_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|nvapi-[A-Za-z0-9_-]{20,}|modal-[A-Za-z0-9]{10,}|mysql:\/\/[^"'"'"'[:space:]]+:[^"'"'"'[:space:]]+@|fx_secret_key_[A-Za-z0-9]{10,}'; then
   echo "FATAL: token-like string staged — remove it before committing." >&2
   git reset >/dev/null
   exit 1

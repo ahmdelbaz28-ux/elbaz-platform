@@ -1,5 +1,5 @@
 import { pushSubscriptions } from "@db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { resolveOptionalUser } from "./context";
@@ -18,7 +18,7 @@ import { getDb, withTransaction } from "./queries/connection";
 //                        capability, so an exact-match delete is safe).
 
 const subscribeSchema = z.object({
-  endpoint: z.string().url().startsWith("https://").max(500)
+  endpoint: z.url().startsWith("https://").max(500)
     // ✅ SECURITY FIX (audit run-1, push-subscription.endpoint
     // .unvalidated-server-side-post): the endpoint becomes a SERVER-SIDE
     // request target on every broadcast — restrict it to real push-service
@@ -37,7 +37,7 @@ const subscribeSchema = z.object({
 const MAX_SUBSCRIPTIONS_PER_USER = 10;
 
 const unsubscribeSchema = z.object({
-  endpoint: z.string().url().max(500),
+  endpoint: z.url().max(500),
 });
 
 /** Client telemetry: a PERSISTENT push-registration refusal (device/network
@@ -121,6 +121,15 @@ pushSubscriptionRoute.post("/subscribe", async (c) => {
         return c.json({ error: "Too many push subscriptions for this account" }, 429);
       }
     } else {
+      // ✅ SECURITY FIX (cfskill audit run-3, U5-01): an endpoint registered to
+      // a DIFFERENT user is never re-bound to the caller — the previous
+      // onDuplicateKeyUpdate silently re-attributed the victim's row (their
+      // notifications were thereafter delivered under the attacker's per-user
+      // cap and their device row was remotely claimable by anyone holding the
+      // endpoint URL). Same-user re-subscribe (device re-login) stays allowed.
+      if (existingEndpoint.userId !== user.id) {
+        return c.json({ error: "This endpoint is registered to another account" }, 409);
+      }
       await db
         .insert(pushSubscriptions)
         .values({
@@ -134,7 +143,6 @@ pushSubscriptionRoute.post("/subscribe", async (c) => {
           set: {
             p256dh: keys.p256dh,
             auth: keys.auth,
-            userId: user.id,
             lastSeenAt: new Date(),
           },
         });
@@ -162,7 +170,19 @@ pushSubscriptionRoute.post("/unsubscribe", async (c) => {
 
   try {
     const db = getDb();
-    await db.delete(pushSubscriptions).where(eq(pushSubscriptions.endpoint, parsed.data.endpoint));
+    // ✅ SECURITY FIX (cfskill audit run-3, U5-01): a LOGGED-IN caller can only
+    // delete their OWN row on that endpoint — previously an exact-match delete
+    // let any authenticated user kill another user's subscription by knowing
+    // the endpoint URL. The anonymous capability-delete lane stays (documented
+    // contract: pre-login device cleanup with no session).
+    const caller = await resolveOptionalUser(c.req.raw);
+    await db
+      .delete(pushSubscriptions)
+      .where(
+        caller
+          ? and(eq(pushSubscriptions.endpoint, parsed.data.endpoint), eq(pushSubscriptions.userId, caller.id))
+          : eq(pushSubscriptions.endpoint, parsed.data.endpoint),
+      );
     return c.json({ ok: true });
   } catch (err) {
     logger.warn("[Push] unsubscribe failed", { error: err instanceof Error ? err.message : String(err) });

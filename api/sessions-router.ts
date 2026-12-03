@@ -19,11 +19,14 @@ export const sessionsRouter = createRouter({
 
   register: authMutation
     .input(z.object({
-      deviceFingerprint: z.string().optional(),
-      deviceName: z.string().optional(),
-      browser: z.string().optional(),
-      os: z.string().optional(),
-      ipAddress: z.string().optional(),
+      // ✅ SECURITY FIX (cfskill audit run-3, U5-03): bounds mirror the column
+      // widths (varchar 255/100/45) — previously unbounded strings produced a
+      // raw MySQL 500 instead of a clean 400 for oversized device metadata.
+      deviceFingerprint: z.string().max(255).optional(),
+      deviceName: z.string().max(100).optional(),
+      browser: z.string().max(100).optional(),
+      os: z.string().max(100).optional(),
+      ipAddress: z.string().max(45).optional(),
     }))
     .mutation(async ({ ctx, input }) => {
       const db = getDb();

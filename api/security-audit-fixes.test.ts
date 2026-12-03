@@ -377,7 +377,8 @@ describe("owner directives 2026-11-25 (revert guards)", () => {
     // headers to land BEFORE the LAST one (the effective fall-through)
     const fallthroughIdx = src.lastIndexOf("if (!wantsHtml)");
     const apiSkipIdx = src.indexOf('if (path.startsWith("/api/"))');
-    const assetSkipIdx = src.indexOf('if (path.match(/\\.(js|css');
+    // ✅ cfskill run-3: the asset gate now uses RegExp.test (Sonar S6594).
+    const assetSkipIdx = src.indexOf('if (/\\.(js|css');
     expect(headerIdx).toBeGreaterThan(-1);
     expect(assetSkipIdx).toBeGreaterThan(-1);
     expect(apiSkipIdx).toBeLessThan(headerIdx);

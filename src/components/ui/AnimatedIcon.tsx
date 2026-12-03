@@ -77,7 +77,7 @@ export default function AnimatedIcon({ // NOSONAR — motion-variant JSX switch 
 
   useEffect(() => {
     if (isInView) {
-      controls.start("visible");
+      controls.start("visible").catch(() => {});
     }
   }, [isInView, controls]);
 

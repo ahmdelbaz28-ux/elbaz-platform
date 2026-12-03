@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff, Gift, Hourglass, Zap } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { fetchPublicEnv } from "@/lib/google-env";
@@ -353,7 +353,7 @@ export default function Register() {
       } else {
         toast.success(t("registerSuccess"));
       }
-      navigate("/", { replace: true });
+      navigate("/", { replace: true }); // NOSONAR: S9383 — fire-and-forget by framework contract (void|Promise union)
     },
     onError: (err) => {
       trackPlatform("register_failed");
@@ -388,7 +388,7 @@ export default function Register() {
     return true;
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: FormEvent) => {
     e.preventDefault(); setError("");
     if (!validateRegistrationForm()) return;
     registerMutation.mutate({ username: username.trim(), password, name: name.trim() || undefined, email: email.trim() || undefined, refCode: refCode || undefined });

@@ -26,7 +26,7 @@ import { invalidateCourseCache, invalidateStatsCache } from "./lib/cache.js";
 import { env } from "./lib/env.js";
 import { logger } from "./lib/logger.js";
 import { type PaymobCallbackPayload, type PaymobCallbackTransaction, verifyPaymobAmount, verifyTransactionCallback } from "./lib/paymob.js";
-import { releasePromoUsageForPayment } from "./promo-router.js";
+import { reconsumePromoUsageForPayment, releasePromoUsageForPayment } from "./promo-router.js";
 import { db } from "./queries/connection.js";
 
 const paymobWebhook = new Hono();
@@ -47,7 +47,11 @@ function computeNewPaymentStatus(isSuccess: boolean, isRefunded: boolean, isVoid
 async function verifyWebhookAmount(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], paymentRecord: { finalAmount: string | null; amount: string }, obj: PaymobCallbackTransaction, merchantOrderId: string): Promise<Response | null> {
   const expectedAmount = Number.parseFloat(String(paymentRecord.finalAmount ?? paymentRecord.amount));
   const webhookAmountCents = Number(obj.amount_cents);
-  const amountValid = verifyPaymobAmount(webhookAmountCents, expectedAmount, "EGP");
+  // ✅ SECURITY FIX (cfskill audit run-3, U4-PAY-001): the signed callback
+  // currency is now actually passed to the verifier — the documented
+  // currency-binding fix existed in lib/paymob.ts but the production call
+  // site still passed only three arguments, leaving the comparison dead code.
+  const amountValid = verifyPaymobAmount(webhookAmountCents, expectedAmount, "EGP", obj.currency);
   if (amountValid) return null;
 
   logger.error(`[Paymob Webhook] Amount mismatch`, { expectedAmount, webhookAmountCents, merchantOrderId });
@@ -297,9 +301,32 @@ async function processWebhookInTransaction(
     await releasePromoUsageForPayment(Number(paymentRecord.id), Number(paymentRecord.userId), tx);
   }
 
+  // ✅ SECURITY FIX (cfskill audit run-3, U4-PAY-002 promo-quota-burn-on-fail):
+  // a terminal FAILED event also releases the quota. Previously only
+  // refund/void released — a declined/abandoned checkout burned the user's
+  // per-code quota AND the code's global maxUses forever, so enough abandoned
+  // attempts could exhaust a campaign for every real customer. The success
+  // path re-consumes (Step 6) when a later event completes the same order;
+  // the release is idempotent and passes the webhook tx for atomicity.
+  if (!isSuccess && !isPending && !isRefunded && !isVoided) {
+    await releasePromoUsageForPayment(Number(paymentRecord.id), Number(paymentRecord.userId), tx);
+    logger.info(`[Paymob Webhook] Promo quota released after failed payment`, { merchantOrderId });
+  }
+
   // ── Step 6: Create enrollment if payment successful ──
   if (isSuccess && newStatus === "completed") {
     await createEnrollmentIfMissing(tx, paymentRecord);
+
+    // ✅ SECURITY FIX (cfskill audit run-3, U4-PAY-002): when this success
+    // follows an earlier FAILED event on the same order (3DS retry path — the
+    // terminal guard above intentionally allows it), the failed-branch release
+    // below already returned the promo quota. Re-consume it so a customer who
+    // actually PAID with the discount is counted again. Idempotent: a usage
+    // row already present (normal intent-time consumption) means no-op.
+    const promoId = paymentRecord.promoCodeId != null ? Number(paymentRecord.promoCodeId) : null;
+    if (Number.isFinite(promoId) && promoId !== null && promoId > 0) {
+      await reconsumePromoUsageForPayment(Number(paymentRecord.id), Number(paymentRecord.userId), promoId, tx);
+    }
 
     // Invalidate caches (outside transaction logic but within handler)
     await invalidateCourseCache();

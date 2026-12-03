@@ -1,4 +1,5 @@
-import { Bell, BookOpen, Gift, Sparkles, X, Youtube } from "lucide-react";
+import { Bell, BookOpen, Gift, Sparkles, X } from "lucide-react";
+import { YoutubeIcon } from "@/components/BrandIcons";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { visualRandom } from "@/lib/random";
@@ -47,7 +48,7 @@ function ToastIcon({ type }: { readonly type: ToastType }) {
     lesson: <BookOpen className="h-4 w-4 text-[#10b981]" />,
     file: <Gift className="h-4 w-4 text-[#06b6d4]" />,
     software: <Sparkles className="h-4 w-4 text-[#8b5cf6]" />,
-    youtube: <Youtube className="h-4 w-4 text-[#ff3b30]" />,
+    youtube: <YoutubeIcon className="h-4 w-4 text-[#ff3b30]" />,
   };
   return <>{icons[type] || icons.info}</>;
 }

@@ -179,7 +179,7 @@ function UserMenu() {
     { to: "/journey", icon: <TrendingUp className="h-4 w-4" />, label: t("رحلتي", "My Journey") },
     ...(isAdmin ? [{ to: "/admin", icon: <Shield className="h-4 w-4" />, label: t("لوحة التحكم", "Admin Panel") }] : []),
     { to: "/support", icon: <Headphones className="h-4 w-4" />, label: t("الدعم الفني", "Support"), variant: "default" as const },
-    { to: "#", icon: <LogOut className="h-4 w-4" />, label: t("تسجيل الخروج", "Sign Out"), variant: "destructive" as const, onClick: () => { logout(); setUserMenuOpen(false); } },
+    { to: "#", icon: <LogOut className="h-4 w-4" />, label: t("تسجيل الخروج", "Sign Out"), variant: "destructive" as const, onClick: () => { logout().catch(() => {}); setUserMenuOpen(false); } },
   ];
 
   return (
@@ -252,7 +252,7 @@ function MobileMenuFooter({ close }: { readonly close: () => void }) {
         {lang === "en" ? "العربية" : "English"}
       </button>
       {isAuthenticated ? (
-        <button onClick={() => { logout(); close(); }} className="w-full rounded-xl px-4 py-2.5 text-sm font-medium text-destructive transition-colors hover:bg-destructive/10">
+        <button onClick={() => { logout().catch(() => {}); close(); }} className="w-full rounded-xl px-4 py-2.5 text-sm font-medium text-destructive transition-colors hover:bg-destructive/10">
           {t("تسجيل الخروج", "Sign Out")}
         </button>
       ) : (

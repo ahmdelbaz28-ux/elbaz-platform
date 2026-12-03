@@ -101,7 +101,7 @@ export default function NotificationPollerBridge() {
     }) => {
       const isRtl = document.documentElement.dir !== "ltr";
       const openUrl = (url: string) => {
-        if (url.startsWith("/")) navigate(url);
+        if (url.startsWith("/")) navigate(url); // NOSONAR: S9383 — fire-and-forget by framework contract (void|Promise union)
         // ✅ SECURITY FIX (audit run-1): http(s) URLs only — never open a
         // javascript:/data: destination from a notification payload.
         else if (/^https?:\/\//i.test(url)) window.open(url, "_blank", "noopener,noreferrer");

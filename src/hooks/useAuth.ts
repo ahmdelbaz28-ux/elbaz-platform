@@ -160,11 +160,11 @@ export function useAuth() {
 
   const logoutMutation = trpc.auth.logout.useMutation({
     onSuccess: () => {
-      utils.invalidate();
+      utils.invalidate().catch(() => {}).catch(() => {});
     },
     onError: () => {
       // Still invalidate even if error to clean state
-      utils.invalidate();
+      utils.invalidate().catch(() => {}).catch(() => {});
     },
   });
 
@@ -288,7 +288,7 @@ export function useAuth() {
       localStorage.removeItem("elbaz_chat_history"); // pre-fix global key
     } catch { /* ignore */ }
     queryClient.clear();
-    navigate("/login", { replace: true });
+    navigate("/login", { replace: true }); // NOSONAR: S9383 — fire-and-forget by framework contract (void|Promise union)
   }, [logoutMutation, navigate, queryClient]);
 
   // ✅ RACE GUARD (2026-11-20, sessionProbe migration): the probe used to ride

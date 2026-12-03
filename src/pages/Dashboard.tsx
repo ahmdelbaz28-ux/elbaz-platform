@@ -81,7 +81,7 @@ export default function Dashboard() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (!isLoading && !isAuthenticated) navigate("/login");
+    if (!isLoading && !isAuthenticated) navigate("/login"); // NOSONAR: S9383 — fire-and-forget by framework contract (void|Promise union)
   }, [isLoading, isAuthenticated, navigate]);
 
   const { data: myCertificates } = trpc.certificate.myCertificates.useQuery(undefined, { enabled: isAuthenticated });

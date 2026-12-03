@@ -94,7 +94,7 @@ export default function Wishlist() {
     try {
       await removeMutation.mutateAsync({ courseId });
       toast.success(lang === "ar" ? "تمت الإزالة من المفضلة" : "Removed from wishlist");
-      refetch();
+      refetch().catch(() => {});
     } catch {
       toast.error(lang === "ar" ? "فشل الإزالة" : "Failed to remove");
     }

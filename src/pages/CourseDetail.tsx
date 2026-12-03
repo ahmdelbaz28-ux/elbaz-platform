@@ -225,7 +225,7 @@ const ProtectedVideoPlayer = forwardRef<ProtectedVideoPlayerHandle, ProtectedVid
         // Intentionally ignored: exiting fullscreen can reject if already exited (S9383).
       });
     } else {
-      containerRef.current.requestFullscreen();
+      containerRef.current.requestFullscreen().catch(() => {});
     }
   }, []);
 
@@ -972,7 +972,7 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
           : "Certificate generated successfully!",
       );
       if (data.certificateNumber) {
-        navigate(`/certificate/${data.certificateNumber}`);
+        navigate(`/certificate/${data.certificateNumber}`); // NOSONAR: S9383 — fire-and-forget by framework contract (void|Promise union)
       }
     },
     onError: (error) => {
@@ -998,6 +998,15 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
 
         // Save transaction ID in case user closes the tab
         sessionStorage.setItem("pending_payment", data.transactionId);
+
+        // ✅ SECURITY HARDENING (cfskill audit run-3, U7-05): the server-driven
+        // redirect target is checked against the Paymob hosted-checkout host
+        // before navigating — a compromised/intercepted response can no longer
+        // aim the buyer's browser at an arbitrary checkout look-alike.
+        if (!/^https:\/\/accept\.paymob\.com\//i.test(data.paymentUrl ?? "")) {
+          console.error("[Payment] unexpected paymentUrl host — redirect blocked");
+          return;
+        }
 
         // Redirect to Paymob after a brief moment (to show the redirecting state)
         const tid = setTimeout(() => {

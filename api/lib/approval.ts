@@ -326,10 +326,17 @@ interface ApprovalTokenPayload {
 }
 
 function approvalTokenSecret(): string {
+  // ✅ SECURITY FIX (cfskill audit run-3, U6-02): no hardcoded fallback — a
+  // missing APP_SECRET must abort the approval-token path instead of signing
+  // admin approval links with a secret that is public in the repository.
   // APP_SECRET already guards JWTs; reusing it keeps the deployment surface
   // at exactly one secret. Rotating APP_SECRET invalidates outstanding
   // approval emails — the desired behavior for a rotation event.
-  return env.APP_SECRET || "dev-only-secret-not-for-production-minimum-32-chars-long";
+  const secret = env.APP_SECRET;
+  if (!secret || secret.length < 32) {
+    throw new Error("FATAL: APP_SECRET is missing or shorter than 32 chars — approval tokens cannot be signed safely.");
+  }
+  return secret;
 }
 
 function mac(payload: string): string {

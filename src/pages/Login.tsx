@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff, Hourglass, ShieldX, Zap } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -387,7 +387,7 @@ export default function Login() {
       if (data?.user?.id && data?.user?.username) identifyUser(data.user.id, data.user.username, { role: data.user.role || "user" });
       if (isNativePlatform() && data?.token) setStoredToken(data.token);
       toast.success(t("loginSuccess"));
-      navigate(safeRedirectTarget(), { replace: true });
+      navigate(safeRedirectTarget(), { replace: true }); // NOSONAR: S9383 — fire-and-forget by framework contract (void|Promise union)
     },
     onError: (err) => {
       trackPlatform("login_failed");
@@ -409,7 +409,7 @@ export default function Login() {
     },
   });
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     setError("");
     if (!username.trim() || !password.trim()) {

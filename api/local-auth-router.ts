@@ -410,7 +410,7 @@ export const localAuthRouter = createRouter({
              "Password must contain at least one uppercase letter, one lowercase letter, and one number"
            ),
          name: z.string().min(1).max(255).optional(),
-         email: z.string().email("Invalid email format").optional().or(z.literal("")),
+         email: z.email("Invalid email format").optional().or(z.literal("")),
          /** Referral code from /register?ref=CODE — grants both parties coupons. */
          refCode: z.string().max(24).optional(),
        })
@@ -538,14 +538,13 @@ export const localAuthRouter = createRouter({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const ip = getClientIpFromHeaders(ctx.req.headers);
-
       // ✅ RATE-LIMIT DEDUPE (review 2026-12-02): the authRateLimit('login')
       // middleware on this procedure already consumed the same bucket with the
       // same friendly 429 — the in-handler call made every attempt cost 2 of
       // the 10 documented points. Middleware-only now (covers invalid-input
       // requests too, which never reach this body).
-      void ip;
+      // ✅ Sonar S3735 (cfskill run-3): the dead `void ip;` statement is gone —
+      // the IP is simply no longer derived here.
 
       const db = getDb();
 
@@ -733,7 +732,7 @@ export const localAuthRouter = createRouter({
     .input(
       z.object({
         name: z.string().min(1).max(255).optional(),
-        email: z.string().email().optional(),
+        email: z.email().optional(),
         preferredLanguage: z.enum(["en", "ar"]).optional(),
       })
     )
@@ -887,7 +886,7 @@ export const localAuthRouter = createRouter({
   // Step 1: Request password reset (sends email with reset link)
   forgotPassword: publicQuery
     .use(authRateLimit('forgotPassword'))
-    .input(z.object({ email: z.string().email() }))
+    .input(z.object({ email: z.email() }))
     .mutation(async ({ ctx, input }) => {
       // ✅ FIXED: Use dedicated rate limit for forgotPassword (not shared with register)
       // ✅ RATE-LIMIT DEDUPE (review 2026-12-02): authRateLimit('forgotPassword')
@@ -902,7 +901,7 @@ export const localAuthRouter = createRouter({
     .use(authRateLimit('resetPassword'))
     .input(z.object({
       userId: z.number().int().positive().optional(),
-      email: z.string().email().optional(),
+      email: z.email().optional(),
       token: z.string().min(1).optional(),
       code: z.string().regex(/^\d{6}$/, "Verification code must be 6 digits").optional(),
       newPassword: z.string()

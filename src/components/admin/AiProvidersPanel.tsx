@@ -82,8 +82,8 @@ export function AiProvidersPanel() {
   const [testing, setTesting] = useState<number | null>(null);
 
   const invalidateAll = () => {
-    utils.admin.aiProviders.invalidate();
-    utils.admin.aiRouterHealth.invalidate();
+    utils.admin.aiProviders.invalidate().catch(() => {}).catch(() => {});
+    utils.admin.aiRouterHealth.invalidate().catch(() => {}).catch(() => {});
   };
 
   const saveProvider = trpc.admin.aiProviderSave.useMutation({

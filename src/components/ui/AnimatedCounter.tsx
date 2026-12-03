@@ -35,7 +35,7 @@ export default function AnimatedCounter({
 
   useEffect(() => {
     if (isInView) {
-      controls.start("visible");
+      controls.start("visible").catch(() => {});
       let startTime: number;
       let animationFrame: number;
 

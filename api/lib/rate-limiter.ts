@@ -249,12 +249,12 @@ async function checkRateLimit(ip: string, action: RateLimitAction): Promise<void
 
 function clearRateLimit(ip: string, action: RateLimitAction): void {
   if (rateLimiter) {
-    rateLimiter.delete(`${ip}:${action}`);
+    rateLimiter.delete(`${ip}:${action}`).catch(() => {}).catch(() => {});
   }
   if (action !== "api") {
     const authLimiter = authActionLimiters.get(action);
     if (authLimiter) {
-      authLimiter.delete(`${ip}`);
+      authLimiter.delete(`${ip}`).catch(() => {}).catch(() => {});
     }
   }
 }

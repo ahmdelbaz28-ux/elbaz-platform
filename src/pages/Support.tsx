@@ -6,7 +6,7 @@ import {
   Send,
   Ticket as TicketIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -25,8 +25,8 @@ function TicketThread({ ticketId, initialMessage, lang }: { readonly ticketId: n
   const replyMutation = trpc.support.reply.useMutation({
     onSuccess: () => {
       setReplyText("");
-      utils.support.getById.invalidate({ id: ticketId });
-      utils.support.list.invalidate();
+      utils.support.getById.invalidate({ id: ticketId }).catch(() => {});
+      utils.support.list.invalidate().catch(() => {}).catch(() => {});
     },
     // ✅ UX FIX (pre-launch audit): mutations had no onError — submit failures
     // (network drop, rate limit, validation) were completely silent, leaving
@@ -114,7 +114,7 @@ export default function Support() {
       setShowCreate(false);
       setSubject("");
       setMessage("");
-      utils.support.list.invalidate();
+      utils.support.list.invalidate().catch(() => {}).catch(() => {});
     },
     // ✅ UX FIX (pre-launch audit): silent-failure guard — see TicketThread.
     onError: (err) => {
@@ -135,7 +135,7 @@ export default function Support() {
     );
   }
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = (e: FormEvent) => {
     e.preventDefault();
     if (!subject.trim() || !message.trim()) return;
     createMutation.mutate({ subject: subject.trim(), message: message.trim(), category, priority: "medium" });
