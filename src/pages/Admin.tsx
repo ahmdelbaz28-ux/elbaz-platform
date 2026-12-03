@@ -1092,7 +1092,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
           ))}
         </nav>
         <div className="p-3 border-t border-border">
-          <button onClick={() => { navigate("/"); if (!isDesktop) setMobileSidebarOpen(false); }} className="admin-sidebar-item w-full text-destructive hover:bg-[rgba(244,63,94,0.08)]">
+          <button onClick={() => { navigate("/"); /* NOSONAR: S9383 — react-router navigate is fire-and-forget by framework contract */ if (!isDesktop) setMobileSidebarOpen(false); }} className="admin-sidebar-item w-full text-destructive hover:bg-[rgba(244,63,94,0.08)]">
             <LogOut className="h-4 w-4 shrink-0" />
             {(!isDesktop || !sidebarCollapsed) && <span>{isRTL ? "خروج" : "Exit Admin"}</span>}
           </button>
