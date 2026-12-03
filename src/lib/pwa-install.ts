@@ -122,3 +122,55 @@ export function shouldSuggestInstall(
   if (reAskDelayMs(decision.dismissedAt, now) > 0) return false;
   return true;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Early install-prompt capture (2026-12).
+//
+// RACE FIXED: Chrome may dispatch `beforeinstallprompt` while the entry
+// stylesheet is still loading — the SPA mounts AFTER `waitForEntryStylesheet()`
+// (see main.tsx), so on fast/warm loads the event could fire BEFORE the banner
+// hook's own listener existed. A session that hit that race never saw the
+// install offer at all. main.tsx now attaches this capture as the FIRST boot
+// step; the hook adopts whatever was captured via its lazy useState
+// initializer. Module-scoped storage, idempotent, safe on non-browser targets.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Shape of the deferred browser-install event the suggestion banner needs. */
+export type DeferredInstallPrompt = Event & {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+};
+
+let capturedInstallPrompt: DeferredInstallPrompt | null = null;
+
+/**
+ * Idempotently attach the earliest-possible `beforeinstallprompt` /
+ * `appinstalled` listeners. No-op on targets without an EventTarget surface
+ * (node tests, exotic runtimes). Called once from main.tsx at boot.
+ */
+export function attachInstallPromptCapture(
+  target: EventTarget = globalThis as unknown as EventTarget,
+): void {
+  if (typeof target.addEventListener !== "function") return;
+  const holder = target as EventTarget & { __elbazInstallPromptCapture?: boolean };
+  if (holder.__elbazInstallPromptCapture) return;
+  holder.__elbazInstallPromptCapture = true;
+  target.addEventListener("beforeinstallprompt", (e: Event) => {
+    // Suppress the browser's own mini-infobar — our banner is the single offer.
+    e.preventDefault();
+    capturedInstallPrompt = e as DeferredInstallPrompt;
+  });
+  target.addEventListener("appinstalled", () => {
+    capturedInstallPrompt = null;
+  });
+}
+
+/** The event captured pre-mount, if any (read by the hook's lazy state init). */
+export function getCapturedInstallPrompt(): DeferredInstallPrompt | null {
+  return capturedInstallPrompt;
+}
+
+/** Drop the captured reference once adopted/spent so a stale event is never reused. */
+export function clearCapturedInstallPrompt(): void {
+  capturedInstallPrompt = null;
+}

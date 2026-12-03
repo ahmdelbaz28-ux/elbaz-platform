@@ -15,6 +15,10 @@ import { useTranslation } from "@/hooks/useTranslation";
  * The show/hide policy lives in src/lib/pwa-install.ts (pure, unit-tested);
  * this component is presentation only. Placement stays clear of the ChatBot
  * FAB (bottom-right) and the mobile bottom nav.
+ *
+ * A11y (Sonar S6819): this is a non-modal suggestion CARD — a polite live
+ * region (role="status"), NOT a dialog. Screen readers announce the offer
+ * once when it appears, without trapping focus.
  */
 export default function InstallAppPrompt() {
   const { lang } = useTranslation();
@@ -32,7 +36,7 @@ export default function InstallAppPrompt() {
 
   return (
     <div
-      role="dialog"
+      role="status"
       aria-label={title}
       className="fixed inset-x-4 bottom-20 z-40 sm:inset-x-auto sm:bottom-6 sm:left-6 sm:w-[360px] animate-in fade-in slide-in-from-bottom-3 duration-300"
     >

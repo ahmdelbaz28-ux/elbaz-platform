@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router'
 import './index.css'
+import { attachInstallPromptCapture } from "@/lib/pwa-install"
 import { TRPCProvider } from "@/providers/trpc"
 import App from './App.tsx'
 
@@ -173,6 +174,15 @@ try {
 } catch {
   // Never block boot on the purge.
 }
+
+// 📲 Install-suggestion early capture (2026-12): Chrome can dispatch
+// beforeinstallprompt while the entry stylesheet is still in flight — i.e.
+// BEFORE React mounts and the banner hook attaches its listener. A session
+// hitting that race never saw the post-login install offer ("ثبّت المنصة")
+// on exactly the fast/warm loads real users hit. Attaching here — before the
+// await below — adopts every event; the hook picks it up via its lazy state
+// initializer (see src/lib/pwa-install.ts).
+attachInstallPromptCapture();
 
 await waitForEntryStylesheet();
 createRoot(document.getElementById('root')!).render(

@@ -10,6 +10,9 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  attachInstallPromptCapture,
+  clearCapturedInstallPrompt,
+  getCapturedInstallPrompt,
   isIosUserAgent,
   markDismissed,
   markInstalled,
@@ -123,5 +126,43 @@ describe("shouldSuggestInstall", () => {
     expect(shouldSuggestInstall(decision, false, false, NOW)).toBe(false);
     const expired = { dismissedAt: NOW - (REASK_AFTER_DAYS + 1) * DAY, installed: false };
     expect(shouldSuggestInstall(expired, false, false, NOW)).toBe(true);
+  });
+});
+
+describe("install prompt early capture", () => {
+  it("captures beforeinstallprompt dispatched pre-mount and suppresses it", () => {
+    const target = new EventTarget();
+    attachInstallPromptCapture(target);
+    // beforeinstallprompt is dispatched cancelable in real browsers — mirror that.
+    const e = new Event("beforeinstallprompt", { cancelable: true });
+    target.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+    expect(getCapturedInstallPrompt()).toBe(e);
+    clearCapturedInstallPrompt();
+    expect(getCapturedInstallPrompt()).toBeNull();
+  });
+
+  it("is idempotent — a second attach never double-captures", () => {
+    const target = new EventTarget();
+    attachInstallPromptCapture(target);
+    attachInstallPromptCapture(target);
+    const e = new Event("beforeinstallprompt");
+    target.dispatchEvent(e);
+    expect(getCapturedInstallPrompt()).toBe(e);
+    clearCapturedInstallPrompt();
+  });
+
+  it("clears the capture when the app is actually installed", () => {
+    const target = new EventTarget();
+    attachInstallPromptCapture(target);
+    target.dispatchEvent(new Event("beforeinstallprompt"));
+    expect(getCapturedInstallPrompt()).not.toBeNull();
+    target.dispatchEvent(new Event("appinstalled"));
+    expect(getCapturedInstallPrompt()).toBeNull();
+  });
+
+  it("is a no-op on a target without an EventTarget surface", () => {
+    expect(() => attachInstallPromptCapture({} as unknown as EventTarget)).not.toThrow();
+    expect(getCapturedInstallPrompt()).toBeNull();
   });
 });
