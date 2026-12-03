@@ -160,7 +160,7 @@ export default function GlobalSearch() {
   const totalResults = useMemo(() => (data ? data.total : 0), [data]);
 
   const handleResultClick = (_type: string, link: string) => {
-    navigate(link);
+    navigate(link); // NOSONAR: S9383 — fire-and-forget by framework contract (void|Promise union)
     setIsOpen(false);
     setQuery("");
     setDebouncedQuery("");

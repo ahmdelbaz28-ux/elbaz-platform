@@ -1,4 +1,5 @@
-import { Facebook, Instagram, Linkedin, Mail, Twitter, Youtube } from "lucide-react";
+import { Mail } from "lucide-react";
+import { FacebookIcon, InstagramIcon, LinkedinIcon, TwitterIcon, YoutubeIcon } from "@/components/BrandIcons";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { useContactSettings } from "@/hooks/useContactSettings";
@@ -43,13 +44,13 @@ function buildSocialLinks(contact: {
   const out: SocialLink[] = [];
   // Order mirrors the owner's requested lineup:
   // YouTube → Telegram → Facebook → Instagram → TikTok → Email
-  pushIfValid(out, contact.youtubeUrl, <Youtube className="h-4 w-4" />, "YouTube");
+  pushIfValid(out, contact.youtubeUrl, <YoutubeIcon className="h-4 w-4" />, "YouTube");
   pushIfValid(out, contact.telegramUrl, <TelegramIcon className="h-4 w-4" />, "Telegram");
-  pushIfValid(out, contact.facebookUrl, <Facebook className="h-4 w-4" />, "Facebook");
-  pushIfValid(out, contact.instagramUrl, <Instagram className="h-4 w-4" />, "Instagram");
+  pushIfValid(out, contact.facebookUrl, <FacebookIcon className="h-4 w-4" />, "Facebook");
+  pushIfValid(out, contact.instagramUrl, <InstagramIcon className="h-4 w-4" />, "Instagram");
   pushIfValid(out, contact.tiktokUrl, <TiktokIcon className="h-4 w-4" />, "TikTok");
-  pushIfValid(out, contact.linkedinUrl, <Linkedin className="h-4 w-4" />, "LinkedIn");
-  pushIfValid(out, contact.twitterUrl, <Twitter className="h-4 w-4" />, "Twitter");
+  pushIfValid(out, contact.linkedinUrl, <LinkedinIcon className="h-4 w-4" />, "LinkedIn");
+  pushIfValid(out, contact.twitterUrl, <TwitterIcon className="h-4 w-4" />, "Twitter");
   pushIfValid(out, contact.email, <Mail className="h-4 w-4" />, "Email", (e) => `mailto:${e}`);
   return out;
 }

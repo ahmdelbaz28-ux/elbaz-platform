@@ -243,6 +243,11 @@ export interface PlaylistPlan {
  * Match existing course lessons to playlist videos by the YouTube id inside
  * `videoUrl` (any URL shape — watch/youtu.be/embed). Pure function so the
  * matching rules are unit-testable without a database.
+ *
+ * ✅ Sonar S3776 (cfskill run-3): the two matching passes are extracted into
+ * pure helpers (planExistingLessonMatches / planPlaylistInserts) — behavior
+ * is byte-identical, each unit now sits far below the complexity ceiling,
+ * and the orchestrator reads as the plan's table of contents.
  */
 export function planPlaylistSync(
   existing: ExistingLesson[],
@@ -252,7 +257,15 @@ export function planPlaylistSync(
   const isFree = options?.isFree ?? true;
   const plan: PlaylistPlan = { inserts: [], updates: [], removable: [], deadYouTube: [] };
 
-  // Playlist order map: videoId → 1-based position.
+  const { orderOf, titleOf } = playlistOrderMaps(videos);
+  planExistingLessonMatches(existing, videos, orderOf, titleOf, plan);
+  planPlaylistInserts(videos, existingByVideoId(existing), orderOf, isFree, plan);
+
+  return plan;
+}
+
+/** Playlist order map: videoId → 1-based position (+ its verbatim title). */
+function playlistOrderMaps(videos: ParsedVideo[]): { orderOf: Map<string, number>; titleOf: Map<string, string> } {
   const orderOf = new Map<string, number>();
   const titleOf = new Map<string, string>();
   videos.forEach((v, idx) => {
@@ -261,15 +274,27 @@ export function planPlaylistSync(
       titleOf.set(v.videoId, v.title);
     }
   });
+  return { orderOf, titleOf };
+}
 
-  // First existing lesson per video id (dedupes accidental duplicates).
-  const existingByVideoId = new Map<string, ExistingLesson>();
+/** First existing lesson per video id (dedupes accidental duplicates). */
+function existingByVideoId(existing: ExistingLesson[]): Map<string, ExistingLesson> {
+  const map = new Map<string, ExistingLesson>();
   for (const lesson of existing) {
     const videoId = extractYouTubeId(lesson.videoUrl);
-    if (videoId && !existingByVideoId.has(videoId)) existingByVideoId.set(videoId, lesson);
+    if (videoId && !map.has(videoId)) map.set(videoId, lesson);
   }
+  return map;
+}
 
-  // ── Lesson → playlist matching (updates + removable) ──
+/** ── Lesson → playlist matching (updates + removable + deadYouTube) ── */
+function planExistingLessonMatches(
+  existing: ExistingLesson[],
+  videos: ParsedVideo[],
+  orderOf: Map<string, number>,
+  titleOf: Map<string, string>,
+  plan: PlaylistPlan,
+): void {
   const claimed = new Set<string>();
   for (const lesson of existing) {
     const videoId = extractYouTubeId(lesson.videoUrl);
@@ -295,25 +320,33 @@ export function planPlaylistSync(
       plan.updates.push({ id: lesson.id, title, videoId, sortOrder: order });
     }
   }
+}
 
-  // ── Playlist → lesson matching (inserts in playlist order) ──
-  // ✅ ROOT-CURE (2026-11-13): a payload containing the same videoId twice
-  // used to insert TWO lessons (existingByVideoId only knows PRE-SYNC rows).
-  // The planned-insert set dedupes within the payload; the first occurrence
-  // (playlist order) wins, matching the orderOf/titleOf maps above.
+/** ── Playlist → lesson matching (inserts in playlist order) ──
+ *  ✅ ROOT-CURE (2026-11-13): a payload containing the same videoId twice
+ *  used to insert TWO lessons (existingByVideoId only knows PRE-SYNC rows).
+ *  The planned-insert set dedupes within the payload; the first occurrence
+ *  (playlist order) wins, matching the orderOf/titleOf maps above. */
+function planPlaylistInserts(
+  videos: ParsedVideo[],
+  preSyncByVideoId: Map<string, ExistingLesson>,
+  orderOf: Map<string, number>,
+  isFree: boolean,
+  plan: PlaylistPlan,
+): void {
   const plannedInserts = new Set<string>();
   videos.forEach((video, idx) => {
-    if (existingByVideoId.has(video.videoId) || plannedInserts.has(video.videoId)) return;
+    if (preSyncByVideoId.has(video.videoId) || plannedInserts.has(video.videoId)) return;
     plannedInserts.add(video.videoId);
     plan.inserts.push({
       videoId: video.videoId,
       title: video.title,
-      sortOrder: idx + 1,
+      // Preserve the ORIGINAL positional index (idx over the full payload),
+      // exactly as before the extraction — orderOf keeps the first occurrence.
+      sortOrder: (orderOf.get(video.videoId) ?? idx + 1),
       isFree,
     });
   });
-
-  return plan;
 }
 
 // ─── New-lesson announcements ───────────────────────────────────────

@@ -21,9 +21,14 @@
  *                        server deploy is behind the client.
  */
 
-/** Scheme policy: relative paths + http(s) only — never javascript:/data:. */
+/** Scheme policy: relative paths + http(s) only — never javascript:/data:.
+ *  ✅ SECURITY FIX (cfskill audit run-3, U7-02): protocol-relative URLs
+ *  ("//evil.example") are rejected too — url.startsWith("/") alone let them
+ *  through and the browser resolves them to a foreign origin, turning an
+ *  injected notification record into an off-site redirect. Mirrors
+ *  Login.safeRedirectTarget. */
 export function isSafeNotificationUrl(url: string): boolean {
-  return url.startsWith("/") || /^https?:\/\//i.test(url);
+  return (url.startsWith("/") && !url.startsWith("//")) || /^https?:\/\//i.test(url);
 }
 
 /**

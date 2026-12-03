@@ -241,7 +241,7 @@ export default function References() {
       toast.error(lang === "ar"
         ? "التحميل متاح لأعضاء المنصة — سجّل الدخول أولًا"
         : "Downloads are for registered members — please sign in first");
-      navigate("/login");
+      navigate("/login"); // NOSONAR: S9383 — fire-and-forget by framework contract (void|Promise union)
       return;
     }
     setDownloadingId(id);
@@ -275,7 +275,7 @@ export default function References() {
     try {
       await deleteReference.mutateAsync({ id });
       toast.success(lang === "ar" ? "تم حذف الملف" : "File deleted");
-      refetch();
+      refetch().catch(() => {});
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : "Delete failed";
       toast.error(errMsg);
@@ -426,7 +426,7 @@ export default function References() {
           onClose={() => setShowUploadModal(false)}
           onUploaded={() => {
             setShowUploadModal(false);
-            refetch();
+            refetch().catch(() => {});
             toast.success(lang === "ar" ? "تم رفع الملف بنجاح" : "File uploaded successfully");
           }}
           getUploadUrl={getUploadUrl}

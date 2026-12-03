@@ -19,8 +19,8 @@ import {
   Sparkles,
   Timer,
   Users,
-  Youtube,
 } from "lucide-react";
+import { YoutubeIcon } from "@/components/BrandIcons";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShowNotification } from "@/components/NotificationCenter";
 import { Badge } from "@/components/ui/badge";
@@ -177,7 +177,7 @@ const NOTIFICATION_TYPE_CONFIG: Record<
     toastType: "info",
   },
   youtube: {
-    icon: <Youtube className="h-4 w-4" />,
+    icon: <YoutubeIcon className="h-4 w-4" />,
     color: "text-[#f87171]",
     bg: "bg-[rgba(248,113,113,0.1)]",
     labelEn: "YouTube Video",

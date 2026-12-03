@@ -142,14 +142,32 @@ describe("GET /state", () => {
     expect(res.status).toBe(503);
   });
 
-  it("returns the sync state for a valid state-probe signature", async () => {
+  it("returns the sync state for a valid timestamped state-probe signature", async () => {
     vi.stubEnv("SYNC_INGEST_SECRET", SECRET);
     getSyncState.mockReturnValue({ lastSyncAt: "2026-11-09T00:00:00Z", videosFound: 2 });
     getSyncSettings.mockReturnValue({ autoImport: true, autoImportFree: true, autoCover: true });
-    const sig = crypto.createHmac("sha256", SECRET).update("state-probe", "utf8").digest("hex");
-    const res = await ytSyncIngestRoute.request("/state", { headers: { "x-sync-signature": sig } });
+    // ✅ ADMIN-AUTH-02 regression: the probe is now bound to x-sync-ts —
+    // sign `state-probe.<ts>` and send the timestamp header.
+    const ts = String(Date.now());
+    const sig = crypto.createHmac("sha256", SECRET).update(`state-probe.${ts}`, "utf8").digest("hex");
+    const res = await ytSyncIngestRoute.request("/state", { headers: { "x-sync-signature": sig, "x-sync-ts": ts } });
     expect(res.status).toBe(200);
     const json = await res.json() as { state: { videosFound: number } };
     expect(json.state.videosFound).toBe(2);
+  });
+
+  it("rejects the legacy constant state-probe signature (eternal replay lane removed)", async () => {
+    vi.stubEnv("SYNC_INGEST_SECRET", SECRET);
+    const staleSig = crypto.createHmac("sha256", SECRET).update("state-probe", "utf8").digest("hex");
+    const res = await ytSyncIngestRoute.request("/state", { headers: { "x-sync-signature": staleSig } });
+    expect(res.status).toBe(401);
+  });
+
+  it("rejects a state-probe timestamp outside the 10-minute window", async () => {
+    vi.stubEnv("SYNC_INGEST_SECRET", SECRET);
+    const staleTs = String(Date.now() - 11 * 60_000);
+    const sig = crypto.createHmac("sha256", SECRET).update(`state-probe.${staleTs}`, "utf8").digest("hex");
+    const res = await ytSyncIngestRoute.request("/state", { headers: { "x-sync-signature": sig, "x-sync-ts": staleTs } });
+    expect(res.status).toBe(401);
   });
 });

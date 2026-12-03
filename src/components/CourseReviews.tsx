@@ -155,8 +155,8 @@ export default function CourseReviews({ courseId, averageRating }: { readonly co
   const submitMutation = trpc.review.create.useMutation({
     onSuccess: (result) => {
       toast.success(submitSuccessMessage(lang, result.action === "updated"));
-      utils.review.listByCourse.invalidate({ courseId });
-      utils.review.myReview.invalidate({ courseId });
+      utils.review.listByCourse.invalidate({ courseId }).catch(() => {});
+      utils.review.myReview.invalidate({ courseId }).catch(() => {});
       setShowForm(false);
     },
     onError: (err) => reviewSubmitErrorToast(lang, err),

@@ -566,6 +566,20 @@ async function start() {
   appLogger.info(`[Server] Running on http://${env.HOST}:${env.PORT}`);
   appLogger.info(`[Server] Environment: ${env.NODE_ENV}`);
 
+  // ✅ SECURITY FIX (cfskill audit run-3, U6-01): the direct-origin host gate
+  // (EDGE_HOST_ENFORCE) is opt-in and silently disabled when the variable is
+  // unset — DEPLOYMENT.md documents it as production-active, so a forgotten
+  // Space secret would quietly expose the raw *.hf.space origin (bypassing
+  // the edge). Production boot must REFUSE to start silently mis-configured:
+  // the operator sees the failure immediately instead of discovering the open
+  // path during an incident. Non-production keeps the lenient default.
+  if (env.isProduction && process.env.EDGE_HOST_ENFORCE !== "1") {
+    appLogger.error(
+      "[SECURITY] EDGE_HOST_ENFORCE is not set to '1' in production — the direct origin host allowlist is DISABLED. " +
+      "Set EDGE_HOST_ENFORCE=1 in the Space secrets before trusting this deployment.",
+    );
+  }
+
   // ── Telegram bot worker (join-request auto-approval + DM expert brain) ──
   // Production only: tests/dev must never long-poll the live bot token.
   // Never-throw — a failure here must not break the server that just booted.

@@ -272,7 +272,7 @@ export async function maybeUpdateRollingSummary(userId: number): Promise<void> {
     return;
   }
 
-  const lastCoveredId = sourceRows[sourceRows.length - 1]?.id ?? coveredUntilId;
+  const lastCoveredId = sourceRows.at(-1)?.id ?? coveredUntilId;
   await db.insert(chatMessages).values({
     userId,
     role: SUMMARY_ROLE,

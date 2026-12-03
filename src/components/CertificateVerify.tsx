@@ -7,7 +7,7 @@ import {
   Search,
   Shield,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router";
 import { useTranslation } from "@/hooks/useTranslation";
 import { trpc } from "@/providers/trpc";
@@ -34,7 +34,7 @@ export default function CertificateVerify() {
     ? "bg-[rgba(245,158,11,0.15)] text-[#f59e0b]"
     : innerGradeColor;
 
-  const handleVerify = (e: React.FormEvent) => {
+  const handleVerify = (e: FormEvent) => {
     e.preventDefault();
     if (certNumber.trim()) {
       setSearchQuery(certNumber.trim());
@@ -43,7 +43,7 @@ export default function CertificateVerify() {
 
   const handleViewCertificate = () => {
     if (cert?.certificateNumber) {
-      navigate(`/certificate/${cert.certificateNumber}`);
+      navigate(`/certificate/${cert.certificateNumber}`); // NOSONAR: S9383 — fire-and-forget by framework contract (void|Promise union)
     }
   };
 

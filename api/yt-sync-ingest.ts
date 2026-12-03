@@ -43,7 +43,7 @@ import {
   getSyncState,
   isPlaceholderTitle,
 } from "./lib/playlist-sync.js";
-import { authenticateIngest, computeSignature, signatureMatches } from "./lib/yt-sync-auth.js";
+import { authenticateIngest, computeSignature, signatureMatches, TS_WINDOW_MS } from "./lib/yt-sync-auth.js";
 
 // ✅ ROOT-CURE (2026-11-13): the old caps (100 videos / 16 KB) rejected legal
 // payloads — 100 Arabic titles escape to ~2 bytes/char and long course titles
@@ -150,9 +150,20 @@ ytSyncIngestRoute.post("/ingest", async (c) => {
 ytSyncIngestRoute.get("/state", async (c) => {
   const secret = ingestSecret();
   if (!secret) return c.json({ error: "ingest disabled" }, 503);
+  // ✅ SECURITY FIX (cfskill audit run-3, ADMIN-AUTH-02): the GET probe used to
+  // sign a CONSTANT string ("state-probe"), so one captured signature header
+  // stayed valid forever — an eternal replay lane for internal sync-state
+  // reads. Same freshness contract as POST now: the probe MUST send
+  // `x-sync-ts` and sign `state-probe.<ts>`; timestamps outside the shared
+  // 10-minute window are refused.
+  const ts = (c.req.header("x-sync-ts") ?? "").trim();
   const received = c.req.header("x-sync-signature");
-  // GET has no body — sign a constant probe string instead.
-  if (!signatureMatches(computeSignature(secret, "state-probe"), received)) {
+  const tsNum = Number(ts);
+  if (!ts || !Number.isFinite(tsNum) || Math.abs(Date.now() - tsNum) > TS_WINDOW_MS) {
+    return c.json({ error: "invalid signature" }, 401);
+  }
+  // GET has no body — sign the probe string bound to the request timestamp.
+  if (!signatureMatches(computeSignature(secret, `state-probe.${ts}`), received)) {
     return c.json({ error: "invalid signature" }, 401);
   }
   // ✅ FIX (2026-11-13): getSyncState is async — the un-awaited promise used

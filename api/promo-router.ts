@@ -285,7 +285,7 @@ export { applyPromoCodeInternal, promoRouter, verifyPromoHmac };
  * their `tx`, so a caller rollback can no longer leave the quota released for
  * a payment row that no longer exists.
  */
-type PromoReleaseExecutor = Pick<typeof db, "select" | "delete" | "update">;
+type PromoReleaseExecutor = Pick<typeof db, "select" | "delete" | "update" | "insert">;
 
 export async function releasePromoUsageForPayment(
   paymentId: number,
@@ -311,4 +311,36 @@ export async function releasePromoUsageForPayment(
         .where(eq(promoCodes.id, promoCodeId)),
     ),
   );
+}
+
+/**
+ * ✅ SECURITY FIX (cfskill audit run-3, U4-PAY-002): the counterpart of
+ * releasePromoUsageForPayment for the 3DS retry path. When a webhook FAILED
+ * event releases the quota and a later event completes the SAME order, the
+ * customer did pay with the discount — the usage must count again.
+ * Idempotent: an existing usage row for this payment (the normal intent-time
+ * insert) makes this a no-op, so the regular success path stays unchanged.
+ * Best-effort accounting: the usage row is re-inserted and the global counter
+ * re-advanced (clamped at zero on the release side already), without a
+ * re-check of the caps — refusing to count a PAID discounted purchase would
+ * corrupt the books worse than a rare one-unit overshoot on a retried order.
+ */
+export async function reconsumePromoUsageForPayment(
+  paymentId: number,
+  userId: number,
+  promoCodeId: number,
+  executor?: PromoReleaseExecutor,
+): Promise<void> {
+  const dbx: PromoReleaseExecutor = executor ?? db;
+  const existing = await dbx
+    .select({ id: promoCodeUsage.id })
+    .from(promoCodeUsage)
+    .where(and(eq(promoCodeUsage.paymentId, paymentId), eq(promoCodeUsage.userId, userId)))
+    .limit(1);
+  if (existing.length > 0) return;
+  await dbx.insert(promoCodeUsage).values({ promoCodeId, userId, paymentId });
+  await dbx
+    .update(promoCodes)
+    .set({ usedCount: sql`${promoCodes.usedCount} + 1` })
+    .where(eq(promoCodes.id, promoCodeId));
 }

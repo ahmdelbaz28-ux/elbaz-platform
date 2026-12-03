@@ -173,11 +173,19 @@ class RedisCache {
     try {
       const client = await this.getClient();
       if (!client) return;
+      // ✅ SECURITY FIX (cfskill audit run-3, ADMIN-AUTH-01): every caller of
+      // delPattern passes a PREFIX ("settings:", "courses:list:") while Redis
+      // SCAN MATCH expects a GLOB — a prefix without '*' matches only the
+      // literal key, so invalidation was a silent no-op under Redis and stale
+      // settings (contact info, approval-gate state) kept serving for the
+      // full section TTL. Normalize prefix → glob here so both cache backends
+      // (in-memory startsWith and Redis SCAN) share one call contract.
+      const glob = pattern.includes("*") || pattern.includes("?") || pattern.includes("[") ? pattern : `${pattern}*`;
       // ✅ Use SCAN instead of KEYS — KEYS is O(N) and blocks the Redis server in production
       let cursor = '0';
       do {
         // Cursor-based SCAN pagination: each round's cursor comes from the previous reply, so rounds cannot be parallelized.
-        const [nextCursor, keys] = await client.scan(cursor, 'MATCH', pattern, 'COUNT', 100); // NOSONAR: intentional sequential/throttled processing
+        const [nextCursor, keys] = await client.scan(cursor, 'MATCH', glob, 'COUNT', 100); // NOSONAR: intentional sequential/throttled processing
         if (keys.length > 0) await client.del(...keys); // NOSONAR: intentional sequential/throttled processing
         cursor = nextCursor;
       } while (cursor !== '0');

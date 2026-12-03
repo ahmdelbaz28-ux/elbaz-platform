@@ -194,16 +194,16 @@ export async function pinnedLookup(
 let pinnedAgent: Agent | null = null;
 
 function getPinnedAgent(): Agent {
-  if (!pinnedAgent) {
-    pinnedAgent = new Agent({
-      connect: {
-        // undici's connect options accept a net-style lookup hook; the pinned
-        // signature matches at runtime — typed loosely to avoid coupling to
-        // undici's internal option types (they differ across undici majors).
-        lookup: pinnedLookup as never,
-      },
-    });
-  }
+  // ✅ Sonar S6606 (cfskill run-3): nullish-coalescing assignment instead of
+  // the explicit null-check + assignment block.
+  pinnedAgent ??= new Agent({
+    connect: {
+      // undici's connect options accept a net-style lookup hook; the pinned
+      // signature matches at runtime — typed loosely to avoid coupling to
+      // undici's internal option types (they differ across undici majors).
+      lookup: pinnedLookup as never,
+    },
+  });
   return pinnedAgent;
 }
 

@@ -16,8 +16,8 @@ import {
   Sparkles,
   TriangleAlert,
   X,
-  Youtube,
 } from "lucide-react";
+import { YoutubeIcon } from "@/components/BrandIcons";
 import {
   type ReactNode,
   useCallback,
@@ -1098,7 +1098,7 @@ export function useRealtimeNotifications(
     }
 
     // Initial poll
-    pollNow();
+    pollNow().catch(() => {});
 
     const timer = setInterval(pollNow, interval);
 
@@ -1200,7 +1200,7 @@ const DISPLAY_CONFIG: Record<
     accent: "text-[#10b981]",
   },
   youtube: {
-    icon: <Youtube className="h-4 w-4" />,
+    icon: <YoutubeIcon className="h-4 w-4" />,
     iconBg: "bg-[rgba(255,59,48,0.1)]",
     ring: "ring-[rgba(255,59,48,0.18)]",
     accent: "text-[#ff5f57]",
@@ -1247,7 +1247,7 @@ function NotificationRow({
     const url = normalizeNotificationUrl(record.url);
     if (!url) return;
     if (url.startsWith("/")) {
-      navigate(url);
+      navigate(url); // NOSONAR: S9383 — fire-and-forget by framework contract (void|Promise union)
     } else {
       window.open(url, "_blank", "noopener,noreferrer");
     }
@@ -1327,7 +1327,7 @@ function NotificationRow({
               onClick={(e) => e.stopPropagation()}
               className="flex items-center gap-1 text-[11px] font-semibold text-[#ff5f57] transition-colors hover:text-[#ff8179]"
             >
-              <Youtube className="h-3 w-3" />
+              <YoutubeIcon className="h-3 w-3" />
               {lang === "ar" ? "القناة + الجرس 🔔" : "Channel + bell 🔔"}
             </a>
           )}
@@ -1627,7 +1627,7 @@ export default function NotificationCenter() { // NOSONAR — large component wi
           }
         }
         const url = normalizeNotificationUrl(path);
-        if (url?.startsWith("/")) navigate(url);
+        if (url?.startsWith("/")) navigate(url); // NOSONAR: S9383 — fire-and-forget by framework contract (void|Promise union)
       }
     };
     navigator.serviceWorker.addEventListener("message", handler);
