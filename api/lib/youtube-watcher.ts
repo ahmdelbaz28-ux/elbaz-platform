@@ -198,12 +198,18 @@ async function fetchInnertubePlaylist(): Promise<ParsedVideo[]> {
  * by union so ANY healthy source carries the tick, and the first non-empty
  * title wins (the relay leads the order, so its titles win ties). A single
  * degraded source can no longer blind us; an unconfigured relay is a no-op.
+ *
+ * `fresh` (2026-12-05 ROOT-CURE) rides the worker as `fresh=1`: the worker's
+ * ≤5-min edge cache READ is skipped so an EXPLICIT admin action ("Sync now",
+ * the import dialog) is answered from a LIVE YouTube fetch, never from a
+ * snapshot that predates a brand-new upload. Background tickers keep the
+ * cached lane — their minute-scale cadence never needs to beat 5 minutes.
  */
-async function fetchAllSources(): Promise<ParsedVideo[]> {
+async function fetchAllSources(fresh = false): Promise<ParsedVideo[]> {
   // Concurrent, not serial — the admin import dialog is user-facing and must
   // not eat an extra round-trip to Cloudflare.
   const [relay, innertube] = await Promise.all([
-    fetchRelayPlaylist(PLAYLIST_ID),
+    fetchRelayPlaylist(PLAYLIST_ID, { fresh }),
     fetchInnertubePlaylist(),
   ]);
 
@@ -354,9 +360,9 @@ export interface PlaylistImportItem {
  * fully unreachable the scraped, placeholder-free list degrades through with
  * the flag set, never silently.
  */
-export async function fetchPlaylistVideosForImport(): Promise<{ items: PlaylistImportItem[]; verified: boolean }> {
+export async function fetchPlaylistVideosForImport(opts?: { fresh?: boolean }): Promise<{ items: PlaylistImportItem[]; verified: boolean }> {
   const { buildYouTubeThumbnailUrl } = await import("../../src/lib/youtube-url");
-  const candidates = (await fetchAllSources()).filter((v) => v.videoId && !isUnavailableTitle(v.title));
+  const candidates = (await fetchAllSources(opts?.fresh ?? false)).filter((v) => v.videoId && !isUnavailableTitle(v.title));
   if (candidates.length === 0) return { items: [], verified: false };
 
   const toImportItem = (videoId: string, title: string): PlaylistImportItem => ({

@@ -139,6 +139,18 @@ describe("fetchRelayPlaylist", () => {
     ]);
   });
 
+  it("fresh:true appends fresh=1 — the explicit admin-sync lane never reads a stale edge cache", async () => {
+    stubRelayEnv();
+    const spy = makeFetchRouter([
+      ["/yt/playlist", { status: 200, json: { ok: true, playlistId: "PLx", items: [{ videoId: "0l7WBjMF6uo", title: VERBATIM_TITLE }] } }],
+    ]);
+    await expect(fetchRelayPlaylist("PLx", { fresh: true })).resolves.toHaveLength(1);
+    expect(spy).toHaveBeenCalledWith(
+      `${WORKER}/yt/playlist?list=PLx&fresh=1`,
+      expect.objectContaining({ headers: { "X-Yt-Relay-Token": TOKEN } }),
+    );
+  });
+
   it("non-ok payload / HTTP error / transport failure → null (fail-open)", async () => {
     stubRelayEnv();
     makeFetchRouter([["/yt/playlist", { status: 200, json: { ok: false } }]]);
@@ -191,5 +203,21 @@ describe("integration — the import pipeline rides the relay when configured", 
     expect(verified).toBe(true);
     expect(spy.mock.calls.some(([url]) => String(url).includes("/yt/playlist"))).toBe(true);
     expect(spy.mock.calls.some(([url]) => String(url).includes("/yt/oembed"))).toBe(true);
+  });
+
+  it("fresh:true reaches the relay with fresh=1 (the explicit sync lane)", async () => {
+    stubRelayEnv();
+    const spy = makeFetchRouter([
+      ["/yt/playlist", { status: 200, json: { ok: true, items: [{ videoId: "0l7WBjMF6uo", title: VERBATIM_TITLE }] } }],
+      ["/yt/oembed", { status: 200, json: { ok: true, exists: true, title: VERBATIM_TITLE } }],
+      ["youtube.com", "fail"],
+    ]);
+
+    const { items } = await fetchPlaylistVideosForImport({ fresh: true });
+
+    expect(items).toHaveLength(1);
+    const playlistCall = spy.mock.calls.find(([url]) => String(url).includes("/yt/playlist"));
+    expect(playlistCall).toBeDefined();
+    expect(String(playlistCall![0])).toContain("fresh=1");
   });
 });

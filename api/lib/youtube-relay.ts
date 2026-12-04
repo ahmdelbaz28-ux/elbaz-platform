@@ -116,9 +116,16 @@ async function relayGet(path: string): Promise<Response | null> {
  * Returns sanitized {videoId, title} pairs with titles VERBATIM as YouTube
  * serves them, or null when the relay is unconfigured/failed (fail-open —
  * the caller's direct sources remain the fallback).
+ *
+ * `fresh: true` (2026-12-05 ROOT-CURE) requests `fresh=1` from the worker:
+ * the edge cache READ is skipped and YouTube is fetched LIVE. Mandatory for
+ * the explicit admin "Sync" lane — a click minutes after a new upload must
+ * never be answered from a ≤5-min-old snapshot that predates the upload.
+ * Background tickers (watcher/notifications) keep the cached lane: their
+ * cadence is minutes, so a ≤5-min-old listing is never the limiting factor.
  */
-export async function fetchRelayPlaylist(playlistId: string): Promise<ParsedVideo[] | null> {
-  const res = await relayGet(`/yt/playlist?list=${encodeURIComponent(playlistId)}`);
+export async function fetchRelayPlaylist(playlistId: string, opts?: { fresh?: boolean }): Promise<ParsedVideo[] | null> {
+  const res = await relayGet(`/yt/playlist?list=${encodeURIComponent(playlistId)}${opts?.fresh ? "&fresh=1" : ""}`);
   if (!res?.ok) return null;
   try {
     const data = (await res.json()) as { ok?: unknown; items?: unknown };
