@@ -6,6 +6,8 @@
  * unit-testable without mocking the database.
  */
 
+import { TRPCError } from "@trpc/server";
+
 export interface ManualPaymentDetails {
   enabled: boolean;
   vodafoneCashNumber: string;
@@ -80,6 +82,63 @@ export type ManualPaymentAction = "approve" | "reject";
 export type ManualPaymentGuardResult =
   | { ok: true; alreadyProcessed: boolean }
   | { ok: false; error: "NOT_MANUAL" | "INVALID_STATUS"; status: string };
+
+/**
+ * Methods that reach the Paymob electronic gateway (intention / legacy
+ * checkout APIs). Manual transfer methods NEVER belong here — they complete
+ * outside the platform and are settled by admin approval, not the gateway.
+ */
+export const PAYMOB_INTENT_METHODS: ReadonlySet<string> = new Set([
+  "visa",
+  "wallet",
+  "paypal",
+  "kiosk",
+  "cash_collection",
+]);
+
+/**
+ * Production test-key guard for PAID electronic intents — fails closed when
+ * a `…_sk_test_…` secret key is configured in production.
+ *
+ * ✅ ROOT FIX (2026-12-04, free-enroll-blocked-by-paymob-guard): this check
+ * used to run inside payment.create BEFORE the course price was known, and
+ * it treated `wallet` — the method the FREE-enroll button sends — as an
+ * electronic intent. With a Paymob TEST key configured in production, every
+ * "Enroll for Free" click on a FREE course threw INTERNAL_SERVER_ERROR,
+ * which the tRPC errorFormatter masks into the generic "An internal error
+ * occurred. Please try again later." the users reported (HF Space runtime
+ * log 2026-12-04T07:13:55Z, path payment.create, payment-router.ts:342).
+ *
+ * A FREE enrollment never touches the gateway, so:
+ *  1. `isFree` short-circuits FIRST — free enrollments succeed even while
+ *     the gateway is misconfigured (this is the reported bug).
+ *  2. Non-gateway (manual) methods stay untouched, as before.
+ *  3. The refusal is PRECONDITION_FAILED (412), NOT INTERNAL_SERVER_ERROR —
+ *     the errorFormatter masks the latter into a messageless error, hiding
+ *     the exact misconfiguration from paid customers (same rationale as
+ *     initiatePaymobCheckout in payment-router.ts).
+ *
+ * Pure function (no DB/env imports) so the free-course exemption is
+ * unit-testable in isolation; the call site logs the refusal.
+ */
+export function assertLivePaymobKeyForPaidIntent(args: {
+  isFree: boolean;
+  paymentMethod: string;
+  isProduction: boolean;
+  secretKey: string | undefined;
+}): void {
+  if (args.isFree) return; // ✅ THE FIX: free enrollments never touch the gateway
+  if (!args.isProduction) return;
+  if (!PAYMOB_INTENT_METHODS.has(args.paymentMethod)) return; // manual methods never call the gateway
+  const secretKey = args.secretKey ?? "";
+  if (secretKey.includes("_test_") || secretKey.includes("_sk_test")) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message:
+        "Electronic payment is temporarily unavailable — gateway misconfiguration detected. Manual transfer is still available.",
+    });
+  }
+}
 
 /**
  * State-machine guard for admin approve/reject of manual payments:

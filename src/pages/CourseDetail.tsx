@@ -1170,7 +1170,13 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
       trackEvent("enrollment_click", { courseId: course?.id, slug, source: "enroll_button", isLoggedIn: true, isPremium: false });
       enrollMutation.mutate({
         courseId: course!.id,
-        paymentMethod: "wallet",
+        // ✅ ROOT FIX (2026-12-04, free-enroll-blocked-by-paymob-guard): free
+        // enrollments are NOT gateway payments. "wallet" used to route the
+        // request through the Paymob electronic-intent guard, which refused
+        // FREE enrollments with a masked INTERNAL_SERVER_ERROR whenever a
+        // TEST key was configured in production. "other" (the server records
+        // it as "free") keeps the free path outside every gateway branch.
+        paymentMethod: "other",
         idempotencyKey: crypto.randomUUID(),
         phoneNumber: "",
         promoCodeId: promoValidation?.valid && promoValidation.promoId ? promoValidation.promoId : undefined,
