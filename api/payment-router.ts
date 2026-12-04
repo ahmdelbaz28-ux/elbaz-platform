@@ -7,7 +7,7 @@ import { invalidateCourseCache, invalidateStatsCache } from "./lib/cache";
 import { env } from "./lib/env";
 import { logger } from "./lib/logger";
 import { getManualPaymentDetails, resolvePaymobRuntimeConfig } from "./lib/payments-config";
-import { MANUAL_PAYMENT_METHODS, resolveManualChannel } from "./lib/payments-core";
+import { assertLivePaymobKeyForPaidIntent, MANUAL_PAYMENT_METHODS, resolveManualChannel } from "./lib/payments-core";
 import {
   createIntention,
   createLegacyWalletCheckout,
@@ -102,7 +102,11 @@ async function enrollInFreeCourse(
     amount,
     currency: "EGP",
     provider: "free",
-    paymentMethod: input.paymentMethod,
+    // ✅ ROOT FIX (2026-12-04, free-enroll-blocked-by-paymob-guard): canonical
+    // method label — whatever the client sends (it used to masquerade as a
+    // "wallet" payment) must never make a FREE enrollment look like a gateway
+    // transaction in the payments table / dashboard.
+    paymentMethod: "free",
     transactionId,
     status: "completed",
     paidAt: new Date(),
@@ -334,18 +338,16 @@ export const paymentRouter = createRouter({
       // checkout minted TEST-mode intents against a LIVE storefront. Fail
       // closed, with an actionable message, before any write happens. Manual
       // transfer methods are untouched (they never call the gateway).
-      const PAYMOB_INTENT_METHODS = new Set(["visa", "wallet", "paypal", "kiosk", "cash_collection"]);
-      if (env.isProduction && PAYMOB_INTENT_METHODS.has(input.paymentMethod)) {
-        const secretKey = env.PAYMOB_SECRET_KEY ?? "";
-        if (secretKey.includes("_test_") || secretKey.includes("_sk_test")) {
-          logger.error("[Payments] Refused Paymob intent: TEST secret key configured in production");
-          throw new TRPCError({
-            code: "INTERNAL_SERVER_ERROR",
-            message: "Electronic payment is temporarily unavailable — gateway misconfiguration detected. Manual transfer is still available.",
-          });
-        }
-      }
-      // ✅ CRITICAL FIX: Use transaction to prevent race conditions
+      //
+      // ✅ ROOT FIX (2026-12-04, free-enroll-blocked-by-paymob-guard): the old
+      // inline guard ran BEFORE the course price was known and treated
+      // `wallet` — the method the FREE-enroll button sends — as an electronic
+      // intent. With a Paymob TEST key configured in production, clicking
+      // "Enroll for Free" on a FREE course threw INTERNAL_SERVER_ERROR, which
+      // the errorFormatter masks into the generic "An internal error
+      // occurred. Please try again later." users reported. The guard now runs
+      // ONLY for PAID electronic intents, AFTER the server fetched the real
+      // price (see assertLivePaymobKeyForPaidIntent in payments-core.ts).
       return await withTransaction(async (tx) => {
         // ✅ Server fetches the actual price — never trust client-sent amount
         // Select the course slug too — the Paymob redirect lands back on
@@ -366,6 +368,28 @@ export const paymentRouter = createRouter({
 
         if (!course?.isPublished) {
           throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
+        }
+
+        // ✅ Server-side price → FREE vs PAID classification FIRST, so a free
+        // course can never be routed into any gateway logic below.
+        const amount = course.price;
+        const isFree = Number.parseFloat(amount) === 0;
+
+        // ✅ Paymob test-key guard — PAID electronic intents ONLY (2026-12-04
+        // root fix): free enrollments must succeed even while the gateway is
+        // misconfigured. The refusal is logged here (the pure helper stays
+        // log-free) and thrown as PRECONDITION_FAILED so the actionable
+        // message survives the production errorFormatter.
+        try {
+          assertLivePaymobKeyForPaidIntent({
+            isFree,
+            paymentMethod: input.paymentMethod,
+            isProduction: env.isProduction,
+            secretKey: env.PAYMOB_SECRET_KEY,
+          });
+        } catch (error) {
+          logger.error("[Payments] Refused Paymob intent: TEST secret key configured in production");
+          throw error;
         }
 
         // ✅ Idempotency (audit run-1, payment-router.create
@@ -396,8 +420,6 @@ export const paymentRouter = createRouter({
           throw new TRPCError({ code: "CONFLICT", message: "Already enrolled in this course" });
         }
 
-        const amount = course.price;
-        const isFree = Number.parseFloat(amount) === 0;
         const transactionId = isFree
           ? `FREE-${nanoid(12)}`
           : `TXN-${nanoid(16)}`;
