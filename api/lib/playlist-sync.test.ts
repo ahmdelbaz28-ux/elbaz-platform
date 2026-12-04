@@ -8,7 +8,7 @@ vi.mock("./env.js", () => ({ env: { NODE_ENV: "test", isProduction: false } }));
 vi.mock("./youtube-watcher.js", () => ({ fetchPlaylistVideosForImport: vi.fn(async () => ({ items: [], verified: true })) }));
 vi.mock("./cache.js", () => ({ invalidateCourseDetailCache: vi.fn() }));
 
-import { planPlaylistSync, isPlaceholderTitle, type ExistingLesson } from "./playlist-sync.js";
+import { planPlaylistSync, isPlaceholderTitle, deadYouTubePurgeIds, type ExistingLesson } from "./playlist-sync.js";
 import type { ParsedVideo } from "./notification-utils.js";
 
 const V1: ParsedVideo = { videoId: "0l7WBjMF6uo", title: "كورس ETAP المجاني | تعلم ETAP من الصفر وحتى الاحتراف" };
@@ -134,6 +134,48 @@ describe("planPlaylistSync", () => {
     // trusted sync may purge it (same video still plays via lesson 1 —
     // nothing is lost, the mirror becomes exactly the playlist).
     expect(plan.deadYouTube.map((r) => r.id)).toEqual([2]);
+  });
+});
+
+// ✅ ROOT-CURE regression (2026-12-04, the dead-lesson self-heal was a silent
+// no-op): planExistingLessonMatches pushes the SAME left-the-playlist lesson
+// into BOTH `removable` and `deadYouTube`, so deadYouTube ⊆ removable always.
+// The purge decision therefore cannot subtract removable ids — on a trusted
+// ingest tick (replace=false) it must return exactly the deadYouTube ids, or a
+// dead lesson stays published forever (production: lesson #46 "ETAP 3D
+// Database" survived green relay runs 2026-12-03 + 2026-12-04 08:06).
+describe("deadYouTubePurgeIds (self-heal no-op root-cure 2026-12-04)", () => {
+  const DEAD_PLAN = planPlaylistSync(
+    [
+      lesson({ id: 9, titleEn: "حلقة محذوفة", titleAr: "حلقة محذوفة", videoUrl: "https://www.youtube.com/watch?v=DeadVideo11", sortOrder: 1 }),
+      lesson({ id: 46, titleEn: "ETAP 3D Database #06", titleAr: "ETAP 3D Database #06", videoUrl: "https://www.youtube.com/watch?v=Gone46Video", sortOrder: 5 }),
+    ],
+    [V1],
+  );
+
+  it("invariant: left-the-playlist lessons land in BOTH removable and deadYouTube", () => {
+    expect(DEAD_PLAN.deadYouTube.map((r) => r.id)).toEqual([9, 46]);
+    const removableIds = new Set(DEAD_PLAN.removable.map((r) => r.id));
+    for (const dead of DEAD_PLAN.deadYouTube) expect(removableIds.has(dead.id)).toBe(true);
+  });
+
+  it("normal trusted ingest tick (replace purge did NOT run) → purges exactly the deadYouTube ids", () => {
+    // THE regression: the old subtraction filter returned [] here forever, so
+    // the self-heal never deleted anything on the ingest path.
+    expect(deadYouTubePurgeIds(DEAD_PLAN, false)).toEqual([9, 46]);
+  });
+
+  it("replace purge ran → deadYouTube rows were already swept by it — nothing pending", () => {
+    expect(deadYouTubePurgeIds(DEAD_PLAN, true)).toEqual([]);
+  });
+
+  it("nothing dead → nothing to purge, either way", () => {
+    const clean = planPlaylistSync(
+      [lesson({ id: 7, titleEn: V1.title, titleAr: V1.title, videoUrl: "https://youtu.be/0l7WBjMF6uo", sortOrder: 1 })],
+      [V1],
+    );
+    expect(deadYouTubePurgeIds(clean, false)).toEqual([]);
+    expect(deadYouTubePurgeIds(clean, true)).toEqual([]);
   });
 });
 
