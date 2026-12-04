@@ -70,7 +70,27 @@ export function getMigrationOutcome(): MigrationOutcome {
 async function migratePaymentsIdempotencyUnique(conn: DbMigrationConn): Promise<void> {
   await ensurePaymentsColumns(conn);
   await normalizeIdempotencyColumn(conn);
+  await logPaymentsColumnState(conn);
   await ensureIndexIfMissing(conn);
+}
+
+/**
+ * ✅ ROOT CURE (2026-12-04, free-enroll-payments-ledger-drift): dump the LIVE
+ * payments column state (nullability, default, generated marker) every boot.
+ * The free-enroll INSERT lists every schema column and sends `default` for
+ * the absent ones — ANY live column that is NOT NULL without a default breaks
+ * it even when the column name exists. One INFO line gives the operator the
+ * full drift picture without a DB shell.
+ */
+async function logPaymentsColumnState(conn: DbMigrationConn): Promise<void> {
+  const rows = await rowsOf<{ COLUMN_NAME: string; IS_NULLABLE: string; COLUMN_DEFAULT: string | null; EXTRA: string }>(
+    conn,
+    "SELECT COLUMN_NAME, IS_NULLABLE, COLUMN_DEFAULT, EXTRA FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payments' ORDER BY ORDINAL_POSITION",
+  );
+  const state = rows
+    .map((r) => `${r.COLUMN_NAME}=${r.IS_NULLABLE === "YES" ? "null" : "NOT_NULL"}${r.COLUMN_DEFAULT !== null ? `:def` : ""}${String(r.EXTRA ?? "").includes("GENERATED") ? ":gen" : ""}`)
+    .join(", ");
+  logger.info(`[DB] payments columns: ${state}`);
 }
 
 /** Expected non-PK payments columns per @db/schema payments.ts — older or
