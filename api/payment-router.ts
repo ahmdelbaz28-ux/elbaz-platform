@@ -87,7 +87,9 @@ async function applyPromoCode(
 }
 
 /**
- * Handle a free course: insert a completed payment + enrollment + bump student count.
+ * Handle a free course: enroll immediately (+ bump student count) and write
+ * a completed "free" ledger row when the payments table allows it (2026-12-04
+ * root cure: a drifted ledger must never block free-course access).
  */
 async function enrollInFreeCourse(
   tx: Parameters<Parameters<typeof withTransaction>[0]>[0],
@@ -96,22 +98,41 @@ async function enrollInFreeCourse(
   amount: string,
   transactionId: string,
 ): Promise<{ success: true; transactionId: string; paymentId: number; requiresRedirect: false; message: string }> {
-  const [payment] = await tx.insert(payments).values({
-    userId: ctx.user.id,
-    courseId: input.courseId,
-    amount,
-    currency: "EGP",
-    provider: "free",
-    // ✅ ROOT FIX (2026-12-04, free-enroll-blocked-by-paymob-guard): canonical
-    // method label — whatever the client sends (it used to masquerade as a
-    // "wallet" payment) must never make a FREE enrollment look like a gateway
-    // transaction in the payments table / dashboard.
-    paymentMethod: "free",
-    transactionId,
-    status: "completed",
-    paidAt: new Date(),
-    phoneNumber: input.phoneNumber || null,
-  });
+  // ✅ ROOT FIX (2026-12-04, free-enroll-payments-ledger-drift): the FREE
+  // ledger row is SECONDARY to the enrollment itself. A drifted/broken
+  // payments table (the production incident: a NOT NULL generated
+  // idempotencyKey column that only the metadata-less FREE path exposes)
+  // must never lock a student out of a FREE course — the enrollment is the
+  // product promise, the 0.00 ledger row is bookkeeping. PAID paths keep
+  // strict all-or-nothing semantics (money rows are never swallowed); the
+  // free-path failure is logged loudly for the operator instead.
+  let paymentId = 0;
+  try {
+    const [payment] = await tx.insert(payments).values({
+      userId: ctx.user.id,
+      courseId: input.courseId,
+      amount,
+      currency: "EGP",
+      provider: "free",
+      // ✅ ROOT FIX (2026-12-04, free-enroll-blocked-by-paymob-guard): canonical
+      // method label — whatever the client sends (it used to masquerade as a
+      // "wallet" payment) must never make a FREE enrollment look like a gateway
+      // transaction in the payments table / dashboard.
+      paymentMethod: "free",
+      transactionId,
+      status: "completed",
+      paidAt: new Date(),
+      phoneNumber: input.phoneNumber || null,
+    });
+    paymentId = Number(payment.insertId);
+  } catch (ledgerError) {
+    logger.error("[Payments] FREE-enroll ledger write failed — enrollment continues (free access is a product promise)", {
+      userId: ctx.user.id,
+      courseId: input.courseId,
+      transactionId,
+      error: ledgerError instanceof Error ? ledgerError.message : String(ledgerError),
+    });
+  }
 
   const [existingEnrollment] = await tx
     .select({ id: enrollments.id, status: enrollments.status })
@@ -147,7 +168,7 @@ async function enrollInFreeCourse(
   return {
     success: true,
     transactionId,
-    paymentId: Number(payment.insertId),
+    paymentId,
     requiresRedirect: false,
     message: "Enrolled successfully!",
   };

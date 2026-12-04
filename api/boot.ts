@@ -200,12 +200,27 @@ app.all("/api/trpc/*", (c) => {
     // logs show only "status 500" with NO cause — undiagnosable. Every
     // internal error now lands in the log stream with its stack.
     onError: ({ error, path, type }) => {
+      // ✅ ROOT CURE (2026-12-04, trpc-cause-chain-visibility): drizzle wraps
+      // driver errors TWO levels deep (DrizzleQueryError{message:"Failed
+      // query…", cause: DriverError{errno, code, message}}) — the old single
+      // .cause hop logged only the generic "Failed query" line and hid the
+      // errno that names the real problem (e.g. "Column 'idempotencyKey'
+      // cannot be null" on the free-enroll ledger write). Walk the full
+      // cause chain so DB failures are diagnosable straight from the logs.
+      const causeChain: string[] = [];
+      let cursor: unknown = error.cause;
+      for (let depth = 0; depth < 4 && cursor instanceof Error; depth += 1) {
+        const code = (cursor as { code?: string }).code;
+        causeChain.push(`${code ?? ""} ${cursor.message}`.trim().slice(0, 500));
+        cursor = cursor.cause;
+      }
       appLogger.error("[tRPC] request failed", {
         path,
         type,
         message: error.message,
         stack: error.stack?.slice(0, 800),
         cause: error.cause instanceof Error ? error.cause.message : String(error.cause ?? ""),
+        causeChain: causeChain.length > 0 ? causeChain.join(" <== ") : "(none)",
       });
     },
   });

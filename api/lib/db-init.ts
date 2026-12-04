@@ -52,21 +52,116 @@ export function getMigrationOutcome(): MigrationOutcome {
  * NULL keys (legacy rows, webhook/manual paths without a key) are exempt —
  * MySQL unique indexes allow multiple NULLs. Idempotent via column/index
  * probes from the db-migrations module.
+ *
+ * ✅ ROOT CURE (2026-12-04, free-enroll-payments-ledger-drift): the v16 probe
+ * only checked whether `idempotencyKey` EXISTS — never HOW it is defined. A
+ * hand-created / partially-migrated column (e.g. NOT NULL, or a plain
+ * non-generated VARCHAR) silently passes the existence probe and then
+ * poisons EVERY insert that does not write `metadata` — which is exactly
+ * the FREE-enroll path (provider "free" leaves metadata NULL, so the
+ * generated value is NULL; paid paths always write an idempotencyKey inside
+ * metadata and keep working). The production symptom: "Enroll for Free" →
+ * 500 → masked by the errorFormatter into "Transaction Failed — An internal
+ * error occurred. Please try again later.". This step now NORMALIZES the
+ * table to the drizzle shape every boot: all schema columns present, the
+ * generated column exactly nullable+generated, the unique index enforced.
+ * Everything is probed (INFORMATION_SCHEMA) and isolated — safe on restart.
  */
 async function migratePaymentsIdempotencyUnique(conn: DbMigrationConn): Promise<void> {
-  await ensureColumnIfMissing(conn);
+  await ensurePaymentsColumns(conn);
+  await normalizeIdempotencyColumn(conn);
   await ensureIndexIfMissing(conn);
 }
 
-async function ensureColumnIfMissing(conn: DbMigrationConn): Promise<void> {
-  if (await dbColumnExists(conn, "payments", "idempotencyKey")) return;
+/** Expected non-PK payments columns per @db/schema payments.ts — older or
+ * hand-edited tables may be missing any of these, which would fail the
+ * exact INSERT the payment router issues (drizzle lists every schema column). */
+const PAYMENTS_EXPECTED_COLUMNS: ReadonlyArray<{ column: string; ddl: string }> = [
+  { column: "enrollmentId", ddl: "BIGINT UNSIGNED NULL" },
+  { column: "discountAmount", ddl: "DECIMAL(10,2) NULL DEFAULT '0.00'" },
+  { column: "providerPaymentId", ddl: "VARCHAR(255) NULL" },
+  { column: "promoCodeId", ddl: "BIGINT UNSIGNED NULL" },
+  { column: "metadata", ddl: "JSON NULL" },
+  { column: "transactionId", ddl: "VARCHAR(255) NULL" },
+  { column: "paymentMethod", ddl: "VARCHAR(50) NULL" },
+  { column: "phoneNumber", ddl: "VARCHAR(20) NULL" },
+  { column: "paymobOrderId", ddl: "VARCHAR(255) NULL" },
+  { column: "finalAmount", ddl: "DECIMAL(10,2) NULL" },
+];
+
+/** ✅ ROOT CURE (2026-12-04): add any payments column the live table is missing. */
+async function ensurePaymentsColumns(conn: DbMigrationConn): Promise<void> {
+  for (const { column, ddl } of PAYMENTS_EXPECTED_COLUMNS) {
+    if (await dbColumnExists(conn, "payments", column)) continue;
+    try {
+      await conn.query(`ALTER TABLE \`payments\` ADD COLUMN \`${column}\` ${ddl}`);
+      logger.info(`[DB]   + payments.${column} (drift repair)`);
+    } catch (e) {
+      logger.warn(`[DB] payments.${column} drift repair`, { error: (e as Error).message });
+    }
+  }
+}
+
+const IDEMPOTENCY_COLUMN_DDL =
+  "ALTER TABLE `payments` ADD COLUMN `idempotencyKey` VARCHAR(80) GENERATED ALWAYS AS (JSON_UNQUOTE(JSON_EXTRACT(`metadata`, '$.idempotencyKey'))) STORED";
+
+/**
+ * ✅ ROOT CURE (2026-12-04): force `payments.idempotencyKey` to the ONLY
+ * definition the insert paths tolerate — nullable + GENERATED from
+ * metadata.idempotencyKey. Anything else is normalized:
+ *  - NOT NULL (the production drift): every metadata-less insert (FREE
+ *    enroll) fails with "Column 'idempotencyKey' cannot be null" — dropped
+ *    and re-created nullable.
+ *  - Plain (non-generated) column: silently disables the engine-level
+ *    replay guard — logged loudly; re-creating it over existing values is
+ *    left to the operator (data-loss risk is theirs to weigh).
+ * The unique index referencing the column is dropped before the DROP and
+ * re-created by ensureIndexIfMissing afterwards.
+ */
+async function normalizeIdempotencyColumn(conn: DbMigrationConn): Promise<void> {
+  const rows = await rowsOf<{ IS_NULLABLE: string; EXTRA: string }>(
+    conn,
+    "SELECT IS_NULLABLE, EXTRA FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payments' AND COLUMN_NAME = 'idempotencyKey'",
+  );
+  const col = rows[0];
+  if (!col) {
+    // Missing entirely — v16's original create path.
+    try {
+      await conn.query(IDEMPOTENCY_COLUMN_DDL);
+      logger.info("[DB]   + payments.idempotencyKey (generated column)");
+    } catch (e) {
+      logger.warn("[DB] payments.idempotencyKey generated column", { error: (e as Error).message });
+    }
+    return;
+  }
+  const isNullable = col.IS_NULLABLE === "YES";
+  const isGenerated = String(col.EXTRA ?? "").includes("GENERATED");
+  if (isNullable && isGenerated) return; // exactly the intended shape
+  if (!isGenerated) {
+    logger.warn("[DB] payments.idempotencyKey is a PLAIN column — engine-level replay guard disabled; operator must decide (existing values prevent auto re-creation)", {
+      isNullable: col.IS_NULLABLE,
+    });
+    return;
+  }
+  logger.warn("[DB] payments.idempotencyKey drifted (NOT NULL generated) — normalizing to nullable STORED generated", {
+    isNullable: col.IS_NULLABLE,
+  });
   try {
-    await conn.query(
-      "ALTER TABLE `payments` ADD COLUMN `idempotencyKey` VARCHAR(80) GENERATED ALWAYS AS (JSON_UNQUOTE(JSON_EXTRACT(`metadata`, '$.idempotencyKey'))) STORED",
-    );
-    logger.info("[DB]   + payments.idempotencyKey (generated column)");
+    await conn.query("ALTER TABLE `payments` DROP INDEX `payments_user_idempotency_unique`");
+  } catch {
+    // index may not exist on a drifted table — nothing to drop
+  }
+  try {
+    await conn.query("ALTER TABLE `payments` DROP COLUMN `idempotencyKey`");
   } catch (e) {
-    logger.warn("[DB] payments.idempotencyKey generated column", { error: (e as Error).message });
+    logger.warn("[DB] payments.idempotencyKey drop failed — normalization incomplete", { error: (e as Error).message });
+    return;
+  }
+  try {
+    await conn.query(IDEMPOTENCY_COLUMN_DDL);
+    logger.info("[DB]   + payments.idempotencyKey re-created (nullable STORED generated)");
+  } catch (e) {
+    logger.warn("[DB] payments.idempotencyKey re-create", { error: (e as Error).message });
   }
 }
 
@@ -173,7 +268,7 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
       const MIGRATIONS: MigrationStep[] = [
         {
           id: "v16-payments-idempotency-unique",
-          description: "engine-level replay guard: UNIQUE(userId, metadata.idempotencyKey)",
+          description: "payments schema drift normalization + engine-level replay guard: UNIQUE(userId, metadata.idempotencyKey)",
           run: (c) => migratePaymentsIdempotencyUnique(c),
         },
         {
