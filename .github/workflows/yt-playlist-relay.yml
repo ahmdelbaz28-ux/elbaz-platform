@@ -14,15 +14,18 @@
 #   SYNC_INGEST_SECRET — same value as the Space's secret (≥16 chars).
 # Everything else is derived in code (playlist id default, ingest URL default).
 #
-# CADENCE (2026-12-02 ROOT-CURE, production-audit): the self-chaining design
-# (each run sleeping ~14 min in-job, then dispatching the next) assumed
-# "public-repo Actions are unmetered" — WRONG for this PRIVATE repo. The
-# chain burned ~1,400 min/DAY and, together with the telegram worker chain,
-# exhausted the 2,000 free minutes/month within ~13.5 h of every monthly
-# reset (measured 2026-12-01: all CI red from 13:46). The relay is now a
-# plain 4-hour cron: 6 runs/day × ~1.5 min ≈ 270 min/month. Playlist
-# freshness within 4 h is ample for a course mirror; UptimeRobot-class
-# liveness is NOT this workflow's job.
+# CADENCE (2026-12-04 ROOT-CURE, measured): the 4-hour cron delivered ~1 run
+# per DAY in practice — GitHub's scheduler dropped/merged most slots (observed
+# scheduled runs since the 4h cron landed 2026-12-02: 12:52 Dec 2, 10:34 Dec 3,
+# 08:06 Dec 4 — 3 runs in a ~44-slot window, i.e. ~75% of slots never fired).
+# A new upload therefore took up to a day to auto-appear. The relay is now an
+# HOURLY cron: 24 firing chances/day, a dropped slot only shifts freshness by
+# ~1 h instead of ~4 h. Minutes budget is a non-issue on this PUBLIC repo
+# (Actions are unmetered for public repositories); each run is ~15-20 s. The
+# rule below still stands for private-repo scenarios:
+#   if freshness ever needs tuning, raise the cron frequency WITH a
+#   minutes-budget check in DEPLOYMENT.md section 1 — never reintroduce
+#   in-job sleeps.
 #
 # Manual run: Actions → YT playlist relay → Run workflow.
 # ════════════════════════════════════════════════════════════════════════════
@@ -31,8 +34,8 @@ name: YT playlist relay
 on:
   schedule:
     # Off-boundary minute offset (33) — GitHub's scheduler is congested at the
-    # round boundaries; offsets reduce skips. 4 h cadence = quota-sustainable.
-    - cron: "33 */4 * * *"
+    # round boundaries; offsets reduce skips. Hourly = survives heavy slot drops.
+    - cron: "33 * * * *"
   workflow_dispatch: {} # manual run for testing
 
 permissions:
@@ -56,8 +59,7 @@ jobs:
           python3 scripts/yt_playlist_relay.py
 
       # ROOT-CURE (2026-12-02): the self-pacing chain (840 s in-job sleep +
-      # next-run dispatch) is REMOVED — it metered ~14 idle minutes per run on
-      # a private repo and exhausted the monthly Actions budget. The 4 h cron
-      # above is the sole scheduler now. If playlist freshness ever needs to
-      # be tightened again, raise the cron frequency WITH a minutes-budget
-      # check in DEPLOYMENT.md section 1 — never reintroduce in-job sleeps.
+      # next-run dispatch) is REMOVED — never reintroduce in-job sleeps; the
+      # cron above is the sole scheduler. (2026-12-04: the cron was raised
+      # from 4 h to hourly — see the CADENCE note at the top for the
+      # measured ~1 run/day slot-drop evidence.)

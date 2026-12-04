@@ -552,19 +552,34 @@ async function purgeNonPlaylistLessons(plan: PlaylistPlan, replace: boolean, sum
  * NEVER deletes: a blind/partial fetch must not look like a mass departure.
  * R2/self-hosted lessons are untouched by this lane (they are not
  * YouTube-linked, so they never enter plan.deadYouTube).
+ *
+ * ✅ ROOT-CURE (2026-12-04, the self-heal was a SILENT NO-OP): planExistingLesson
+ * Matches pushes the SAME lesson into `removable` AND `deadYouTube` in the same
+ * branch, so deadYouTube is always a SUBSET of removable. The old "already
+ * handled" filter (deadIds minus removable ids) therefore produced an EMPTY
+ * pending set on every call — on the exact path this lane exists for (trusted
+ * ingest tick, replace=false) nothing was EVER deleted, and a lesson whose
+ * video left the playlist stayed published forever (production: lesson #46
+ * "ETAP 3D Database" survived green relay runs 2026-12-03 + 2026-12-04 08:06).
+ * The decision is now a pure, unit-tested rule:
+ *   - the replace purge ran  → its sweep already deleted the deadYouTube rows
+ *     (they are a subset of `removable`) — deleting again would double-cascade.
+ *   - the replace purge did NOT run (every normal ingest tick) → the
+ *     deadYouTube rows are exactly the pending delete set.
  */
+export function deadYouTubePurgeIds(plan: PlaylistPlan, replacePurgeRan: boolean): number[] {
+  return replacePurgeRan ? [] : plan.deadYouTube.map((r) => r.id);
+}
+
 async function purgeDeadYouTubeLessons(
   plan: PlaylistPlan,
   reason: string | undefined,
   summary: SyncSummary,
+  replacePurgeRan: boolean,
 ): Promise<void> {
   const trusted = typeof reason === "string" && (reason.startsWith("ingest:") || reason === "admin-manual");
   if (!trusted) return;
-  const deadIds = plan.deadYouTube.map((r) => r.id);
-  const alreadyHandled = new Set(plan.removable.map((r) => r.id));
-  // When the full replace-purge already ran, deadYouTube rows were included
-  // in it — never cascade-delete twice.
-  const pending = deadIds.filter((id) => !alreadyHandled.has(id));
+  const pending = deadYouTubePurgeIds(plan, replacePurgeRan);
   if (pending.length === 0) return;
   await deleteLessonsCascade(pending);
   summary.removed += pending.length;
@@ -704,7 +719,7 @@ export async function applyPlaylistSync(
       await insertPlannedLessons(course.id, plan, summary);
       await updateDriftedLessons(plan, summary);
       await purgeNonPlaylistLessons(plan, replace, summary);
-      await purgeDeadYouTubeLessons(plan, options.reason, summary);
+      await purgeDeadYouTubeLessons(plan, options.reason, summary, replace);
       await syncCourseCoverFromFirstVideo(course, videos, settings, summary);
       await announcePlannedInserts(plan, summary);
 
