@@ -69,6 +69,7 @@ export function getMigrationOutcome(): MigrationOutcome {
  */
 async function migratePaymentsIdempotencyUnique(conn: DbMigrationConn): Promise<void> {
   await ensurePaymentsColumns(conn);
+  await repairLegacyEnumColumns(conn);
   await normalizeIdempotencyColumn(conn);
   await logPaymentsColumnState(conn);
   await ensureIndexIfMissing(conn);
@@ -118,6 +119,40 @@ async function ensurePaymentsColumns(conn: DbMigrationConn): Promise<void> {
       logger.info(`[DB]   + payments.${column} (drift repair)`);
     } catch (e) {
       logger.warn(`[DB] payments.${column} drift repair`, { error: (e as Error).message });
+    }
+  }
+}
+
+/**
+ * ✅ ROOT CURE (2026-12-04, free-enroll-payments-ledger-drift): convert legacy
+ * ENUM-typed payments columns to the drizzle-declared type. The drizzle
+ * schema NEVER defines a MySQL ENUM for payments — but the production table
+ * predates the code shape and carried `paymentMethod` as a legacy ENUM that
+ * rejected the canonical 'free' value with "Data truncated for column
+ * 'paymentMethod' at row 1" (WARN_DATA_TRUNCATED / 1265, strict mode) —
+ * failing every FREE-enroll ledger write. ENUM → VARCHAR conversion cannot
+ * truncate data (every enum member is a short string that fits its declared
+ * varchar), so the repair is safe and idempotent; columns without a code
+ * counterpart are only reported.
+ */
+async function repairLegacyEnumColumns(conn: DbMigrationConn): Promise<void> {
+  const rows = await rowsOf<{ COLUMN_NAME: string; COLUMN_TYPE: string }>(
+    conn,
+    "SELECT COLUMN_NAME, COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payments'",
+  );
+  for (const r of rows) {
+    const columnType = String(r.COLUMN_TYPE ?? "").toLowerCase();
+    if (!columnType.startsWith("enum(")) continue;
+    const intended = PAYMENTS_EXPECTED_COLUMNS.find((c) => c.column === r.COLUMN_NAME);
+    if (!intended) {
+      logger.warn(`[DB] payments.${r.COLUMN_NAME} is legacy ENUM (${String(r.COLUMN_TYPE)}) — no code counterpart; operator review`, {});
+      continue;
+    }
+    try {
+      await conn.query(`ALTER TABLE \`payments\` MODIFY COLUMN \`${r.COLUMN_NAME}\` ${intended.ddl}`);
+      logger.info(`[DB]   ~ payments.${r.COLUMN_NAME} converted ${String(r.COLUMN_TYPE)} → ${intended.ddl} (legacy enum drift repair)`);
+    } catch (e) {
+      logger.warn(`[DB] payments.${r.COLUMN_NAME} enum→varchar repair`, { error: (e as Error).message });
     }
   }
 }
