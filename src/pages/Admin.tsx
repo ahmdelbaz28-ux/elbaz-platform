@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
@@ -292,8 +292,11 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   const [approvalsHighlight, setApprovalsHighlight] = useState(false);
   useEffect(() => {
     if (!wantsApprovalFocus) {
-      setApprovalsHighlight(false);
-      return;
+      // Deferred reset (react-hooks set-state-in-effect): the synchronous
+      // reset cascaded a render; one macrotask later the outcome is identical
+      // (the highlight is never rendered outside the approvals-focus path).
+      const resetTimer = window.setTimeout(() => setApprovalsHighlight(false), 0);
+      return () => window.clearTimeout(resetTimer);
     }
     let cancelled = false;
     let highlightTimer: number | undefined;
@@ -366,7 +369,10 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
     enabled: !!isAdmin,
     refetchInterval: 15_000,
   });
-  const pendingApprovals = approvalsData?.items ?? [];
+  // Stable per-query-result reference (react-hooks exhaustive-deps): the bare
+  // `?? []` rebuilt the array on every render, so every callback/effect that
+  // depended on it saw a new dependency each render.
+  const pendingApprovals = useMemo(() => approvalsData?.items ?? [], [approvalsData]);
   const pendingApprovalsCount = approvalsData?.total ?? 0;
 
   // ✅ OWNER SWITCH (owner request 2026-12-01): a dashboard toggle for the
@@ -400,7 +406,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   const recentEmailOutcomes = (emailDeliveryLog?.items ?? []).slice(0, 3);
   // IDs already sitting in the approval queue — the users table hides its
   // re-review button for them (they are already gated).
-  const pendingApprovalIds = new Set(pendingApprovals.map((u) => u.id));
+  const pendingApprovalIds = useMemo(() => new Set(pendingApprovals.map((u) => u.id)), [pendingApprovals]);
   const invalidateUsersLists = useCallback(() => {
     void refetchApprovals();
     void refetchUsers();
@@ -431,15 +437,19 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   const selectedApprovalCount = selectedApprovalIds.size;
   // Prune to still-pending rows whenever the queue changes — an id that got
   // decided elsewhere (email action link, second admin) must not ride the
-  // next batch silently.
+  // next batch silently. The functional update is deferred one macrotask
+  // (react-hooks set-state-in-effect) so it never cascades synchronously;
+  // the pruned set commits before any frame a user can interact with.
   useEffect(() => {
-    setSelectedApprovalIds((prev) => {
-      if (prev.size === 0) return prev;
-      const live = new Set(pendingApprovals.map((u) => u.id));
-      const next = new Set([...prev].filter((id) => live.has(id)));
-      return next.size === prev.size ? prev : next;
-    });
-  }, [pendingApprovals]);
+    const pruneTimer = window.setTimeout(() => {
+      setSelectedApprovalIds((prev) => {
+        if (prev.size === 0) return prev;
+        const next = new Set([...prev].filter((id) => pendingApprovalIds.has(id)));
+        return next.size === prev.size ? prev : next;
+      });
+    }, 0);
+    return () => window.clearTimeout(pruneTimer);
+  }, [pendingApprovals, pendingApprovalIds]);
   const toggleApprovalSelection = useCallback((id: number) => {
     setSelectedApprovalIds((prev) => {
       const next = new Set(prev);
