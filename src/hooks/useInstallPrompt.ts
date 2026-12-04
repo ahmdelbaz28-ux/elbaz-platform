@@ -104,14 +104,21 @@ export function useInstallPrompt(): InstallPromptState {
   }, []);
 
   // ── Auth-settle gate + dwell timer ────────────────────────────────────
+  // `settled` is a pure derivation — the banner's master gate. Resetting
+  // dwellDone synchronously inside the effect cascaded a render
+  // (react-hooks set-state-in-effect), so the reset is deferred one
+  // macrotask instead: identical outcome (every sign-in gets a fresh
+  // 5s dwell) with no synchronous cascading update, and `visible` below
+  // is additionally gated by `settled` so the interim frame shows nothing.
+  const settled = !isLoading && isAuthenticated;
   useEffect(() => {
-    if (isLoading || !isAuthenticated) {
-      setDwellDone(false);
+    if (!settled) {
       if (dwellTimer.current !== null) {
         window.clearTimeout(dwellTimer.current);
         dwellTimer.current = null;
       }
-      return;
+      const resetTimer = window.setTimeout(() => setDwellDone(false), 0);
+      return () => window.clearTimeout(resetTimer);
     }
     if (dwellTimer.current !== null) return;
     dwellTimer.current = window.setTimeout(() => {
@@ -125,7 +132,7 @@ export function useInstallPrompt(): InstallPromptState {
         dwellTimer.current = null;
       }
     };
-  }, [isAuthenticated, isLoading]);
+  }, [settled]);
 
   const touchCapable = useMemo(() => "ontouchend" in document, []);
   const flavor: InstallFlavor = isIosUserAgent(window.navigator.userAgent, touchCapable)
@@ -133,6 +140,7 @@ export function useInstallPrompt(): InstallPromptState {
     : "native";
 
   const visible =
+    settled &&
     dwellDone &&
     !appInstalled &&
     !standalone &&
