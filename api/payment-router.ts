@@ -126,11 +126,23 @@ async function enrollInFreeCourse(
     });
     paymentId = Number(payment.insertId);
   } catch (ledgerError) {
+    // ✅ ROOT CURE (2026-12-04, trpc-cause-chain-visibility): drizzle wraps the
+    // driver error two levels deep — log the FULL chain so the exact errno
+    // (e.g. "Column 'X' doesn't have a default value") lands in the log stream
+    // instead of the generic "Failed query" line.
+    const causeChain: string[] = [];
+    let cursor: unknown = ledgerError instanceof Error ? ledgerError.cause : undefined;
+    for (let depth = 0; depth < 4 && cursor instanceof Error; depth += 1) {
+      const code = (cursor as { code?: string }).code;
+      causeChain.push(`${code ?? ""} ${cursor.message}`.trim().slice(0, 500));
+      cursor = cursor.cause;
+    }
     logger.error("[Payments] FREE-enroll ledger write failed — enrollment continues (free access is a product promise)", {
       userId: ctx.user.id,
       courseId: input.courseId,
       transactionId,
       error: ledgerError instanceof Error ? ledgerError.message : String(ledgerError),
+      causeChain: causeChain.length > 0 ? causeChain.join(" <== ") : "(none)",
     });
   }
 
