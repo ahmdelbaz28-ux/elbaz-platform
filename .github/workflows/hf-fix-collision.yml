@@ -20,15 +20,10 @@ jobs:
           echo "=== secrets (with status) ==="
           curl -s --max-time 20 -H "Authorization: Bearer $HF_TOKEN" -o /tmp/s.json -w "HTTP %{http_code}\n" \
             "https://huggingface.co/api/spaces/$S/secrets"
-          python3 -c "
-import json
-d=json.load(open('/tmp/s.json'))
-names=[x['key'] if isinstance(x,dict) else x for x in d]
-print('secret names:', names)
-import collections
-dup=[k for k,c in collections.Counter(names).items() if c>1]
-print('duplicates:', dup)
-" 2>&1 | head -8
+          # One-liner on purpose: a multi-line column-0 python heredoc inside a
+          # block scalar terminates the scalar and breaks GitHub's YAML parse —
+          # the file then phantom-fails on every push with no jobs.
+          python3 -c "import json,collections; d=json.load(open('/tmp/s.json')); names=[x['key'] if isinstance(x,dict) else x for x in d]; print('secret names:', names); dup=[k for k,c in collections.Counter(names).items() if c>1]; print('duplicates:', dup)" 2>&1 | head -8
           echo "=== factory reboot ==="
           curl -s --max-time 20 -X POST -H "Authorization: Bearer $HF_TOKEN" \
             -o /tmp/fr.json -w "factory HTTP %{http_code}\n" \
