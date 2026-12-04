@@ -7,8 +7,11 @@
 # fine. This workflow fetches the playlist VERBATIM and pushes it to the
 # Space's HMAC-gated ingest endpoint (/api/yt-sync/ingest), which feeds the
 # SAME applyPlaylistSync engine: verbatim titles, first-video cover,
-# fake-lesson purge. The CF-worker relay stays wired but Access-gated; this
-# path needs zero Cloudflare configuration.
+# fake-lesson purge. ✅ 2026-12-05: the CF-worker relay (/yt/*) is ALSO live
+# again — a path-scoped Cloudflare Access BYPASS app was created via API for
+# /yt* + /tg* only (the worker's own derived-token gates remain the sole
+# authority on those routes), so the Space's watcher and the admin "Sync"
+# button reach YouTube through the worker's clean egress directly.
 #
 # SECRETS (repo-level):
 #   SYNC_INGEST_SECRET — same value as the Space's secret (≥16 chars).

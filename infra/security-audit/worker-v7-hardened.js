@@ -782,9 +782,20 @@ async function handleYoutubeRelay(request, requestUrl, ctx) {
   }
 
   const cache = (typeof caches !== 'undefined' && caches.default) ? caches.default : null;
+  // ✅ ROOT-CURE (2026-12-05, owner report "sync showed nothing new"): the
+  // ≤5-min edge cache could serve a playlist snapshot taken BEFORE a brand-new
+  // upload, so an admin "Sync" clicked minutes after the upload reported
+  // success with zero changes. `fresh=1` on /yt/playlist skips the cache READ —
+  // an explicit sync always re-fetches YouTube LIVE. The rebuilt payload still
+  // overwrites the shared cache entry (the param is stripped below BEFORE the
+  // cache key is built) so the cached lane gets the fresher data too.
+  // /yt/oembed keeps its cache: per-video keys are cold for new uploads, so a
+  // cached entry can never hide a new video.
+  const freshBypass = requestUrl.searchParams.get('fresh') === '1';
+  requestUrl.searchParams.delete('fresh');
   const cacheKey = new Request(requestUrl.toString(), { method: 'GET' });
-  const serve = async (build) => {
-    if (cache) {
+  const serve = async (build, opts = {}) => {
+    if (cache && opts.skipCacheRead !== true) {
       try {
         const hit = await cache.match(cacheKey);
         if (hit) {
@@ -794,11 +805,11 @@ async function handleYoutubeRelay(request, requestUrl, ctx) {
         }
       } catch { /* best-effort cache */ }
     }
-    const fresh = await build();
-    if (fresh?.status === 200 && cache && typeof ctx?.waitUntil === 'function') {
-      try { ctx.waitUntil(cache.put(cacheKey, fresh.clone())); } catch { /* best-effort cache */ }
+    const built = await build();
+    if (built?.status === 200 && cache && typeof ctx?.waitUntil === 'function') {
+      try { ctx.waitUntil(cache.put(cacheKey, built.clone())); } catch { /* best-effort cache */ }
     }
-    return fresh;
+    return built;
   };
 
   const pathname = requestUrl.pathname;
@@ -830,7 +841,7 @@ async function handleYoutubeRelay(request, requestUrl, ctx) {
     return serve(async () => {
       const { items, sources } = await ytFetchPlaylistUpstream(playlistId);
       return ytJson({ ok: true, playlistId, items, sources }, 300);
-    });
+    }, { skipCacheRead: freshBypass });
   }
   return new Response(JSON.stringify({ error: 'Not Found' }), {
     status: 404,

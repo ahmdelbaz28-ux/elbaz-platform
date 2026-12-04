@@ -260,9 +260,11 @@ jobs:
               *cloudflareaccess.com*)
                 echo "⚠️  workers.dev is behind a Cloudflare Access LOGIN WALL — the /yt (and /tg)"
                 echo "    relays are unreachable for server-to-server callers until bypassed."
-                echo "    FIX (2 min): Cloudflare Dashboard → Zero Trust → Access → Applications →"
-                echo "    the app covering ahmedelbaz.ahmdelbaz28.workers.dev → add a Bypass policy"
-                echo "    for paths /yt* and /tg* (the worker's own secret gates already auth them)."
+                echo "    STATE 2026-12-05: a path-scoped Access BYPASS app for /yt* + /tg* EXISTS"
+                echo "    (created via the Access API; the worker's own derived-token gates remain"
+                echo "    the sole authority). Seeing this wall again means that app was DELETED —"
+                echo "    recreate it: Access API POST /accounts/{id}/access/apps with"
+                echo "    domain ahmedelbaz.ahmdelbaz28.workers.dev/yt* (+ /tg*), decision bypass."
                 echo "    The worker script itself deployed fine — skipping live relay assertions."
                 exit 0
                 ;;

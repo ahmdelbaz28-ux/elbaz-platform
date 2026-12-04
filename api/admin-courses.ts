@@ -410,7 +410,10 @@ export const adminCoursesProcedures = {
   youtubePlaylistVideos: adminQuery
     .query(async () => {
       try {
-        const { items, verified } = await fetchPlaylistVideosForImport();
+        // ✅ 2026-12-05: the import dialog is an EXPLICIT owner action — it
+        // rides fresh:true (worker `fresh=1`) so a video uploaded moments ago
+        // is listed immediately, never shadowed by the relay's edge cache.
+        const { items, verified } = await fetchPlaylistVideosForImport({ fresh: true });
         return { playlistId: getPlaylistId(), items, verified, error: null as string | null };
       } catch (err) {
         return {
@@ -466,6 +469,14 @@ export const adminCoursesProcedures = {
    * course that is not a real playlist video (the "only real videos" cleanup).
    * Uses the oEmbed-verified import pipeline: placeholders dropped, exact
    * YouTube titles, nothing invented.
+   *
+   * ✅ 2026-12-05 ROOT-CURE (owner report: "synced right after uploading a
+   * new video — it never appeared"): the explicit click rides `fresh: true`
+   * (worker relay `fresh=1` → the ≤5-min edge cache READ is skipped), so the
+   * playlist is fetched LIVE from YouTube at click time. A video uploaded
+   * minutes earlier can no longer be answered from a stale snapshot. The
+   * response also states the outcome honestly instead of a bare "0 added":
+   * empty fetch = throttle notice, zero-diff fetch = "already up to date".
    */
   syncPlaylistNow: adminMutation
     .input(z.object({ replace: z.boolean().default(false) }))
@@ -478,10 +489,20 @@ export const adminCoursesProcedures = {
       // progress — and the videos returned as NEW lesson ids once YouTube
       // was reachable again. A degraded fetch is now forced to additive
       // mode; the destructive cleanup only ever runs on a VERIFIED snapshot.
-      const { items, verified } = await fetchPlaylistVideosForImport();
+      const { items, verified } = await fetchPlaylistVideosForImport({ fresh: true });
       const videos = items.map((i) => ({ videoId: i.videoId, title: i.title }));
       const replace = input.replace && verified;
       const summary = await applyPlaylistSync(videos, { replace, reason: "admin-manual" });
+      if (videos.length === 0) {
+        // Every lane (relay + direct) was dark this click — say so plainly
+        // instead of a bare "nothing changed" the owner reads as broken.
+        summary.message = [
+          summary.message,
+          "تعذّر الوصول إلى قائمة يوتيوب في هذه اللحظة (تقييد شبكة مؤقت) — لم يتغير شيء. حاول بعد دقيقة أو دقيقتين؛ المزامنة التلقائية مستمرة كل 15 دقيقة عبر مسارات مستقلة.",
+        ].filter(Boolean).join(" — ");
+      } else if (summary.ok && summary.added === 0 && summary.updated === 0 && summary.removed === 0) {
+        summary.message = "القائمة محدّثة بالفعل — لا يوجد فيديو جديد في بلاي ليست اليوتيوب.";
+      }
       if (input.replace && !verified) {
         summary.message = [
           summary.message,

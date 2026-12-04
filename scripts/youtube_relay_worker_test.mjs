@@ -120,6 +120,20 @@ check("second serve = X-Yt-Cache: hit", r.headers.get("X-Yt-Cache") === "hit", S
 check("cache hit → zero extra upstream fetches (3 total)", upstreamCalls.length === 3, JSON.stringify(upstreamCalls));
 check("cache hit returns same verbatim payload", body.items.length === 2 && body.items[0].title === AR_TITLE_1);
 
+// ── 3b. fresh=1 — the explicit admin-sync lane (2026-12-05 ROOT-CURE) ──
+// A "Sync" clicked minutes after a new upload must NEVER be answered from
+// the ≤5-min edge cache: fresh=1 skips the cache READ, re-fetches YouTube
+// LIVE, and the rebuilt payload still refreshes the shared cache entry
+// (keyed WITHOUT the fresh param) so the cached lane benefits too.
+const beforeFresh = upstreamCalls.length;
+r = await call("/yt/playlist?list=PLTEST12345&fresh=1", { "X-Yt-Relay-Token": TOKEN });
+body = await r.json();
+check("fresh=1 → X-Yt-Cache: miss (cache read skipped)", r.headers.get("X-Yt-Cache") === "miss", String(r.headers.get("X-Yt-Cache")));
+check("fresh=1 → upstream re-fetched LIVE", upstreamCalls.length > beforeFresh, `${beforeFresh} → ${upstreamCalls.length}`);
+check("fresh=1 returns the verbatim payload", body.ok === true && body.items.length === 2 && body.items[0].title === AR_TITLE_1);
+r = await call("/yt/playlist?list=PLTEST12345", { "X-Yt-Relay-Token": TOKEN });
+check("post-fresh cached lane = hit again (fresh refreshed the shared entry)", r.headers.get("X-Yt-Cache") === "hit", String(r.headers.get("X-Yt-Cache")));
+
 // ── 4. oEmbed verdicts ──
 r = await call("/yt/oembed?v=0l7WBjMF6uo", { "X-Yt-Relay-Token": TOKEN });
 body = await r.json();
