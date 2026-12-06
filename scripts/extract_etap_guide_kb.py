@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 EXTRACTOR for the ETAP 21.0.1 User Guide Knowledge Base.
 
@@ -30,6 +29,7 @@ import json
 import os
 import re
 import time
+
 import fitz
 
 DEFAULT_PDF = r"D:\BAZ\ETAP USER GUIDE.PDF"
@@ -68,7 +68,6 @@ def build_toc_structures(doc: fitz.Document):
     cur_ch_id = "1"
     cur_ch_title = "Product Description"
     cur_l3 = ""
-    cur_l4 = ""
 
     # Track active section at any page using sorted start-page lists
     chap_starts: list[tuple[int, str, str]] = []
@@ -84,7 +83,6 @@ def build_toc_structures(doc: fitz.Document):
         if lvl == 1:
             cur_ch_id, cur_ch_title = parse_chapter_meta(title)
             cur_l3 = ""
-            cur_l4 = ""
             chapters.append({
                 "ch": cur_ch_id,
                 "title": cur_ch_title,
@@ -92,16 +90,20 @@ def build_toc_structures(doc: fitz.Document):
             })
             chap_starts.append((page, cur_ch_id, cur_ch_title))
             sec_starts.append((page, cur_ch_title))
+            ch_label = (
+                f"Ch.{cur_ch_id} - {cur_ch_title}"
+                if cur_ch_id.isdigit()
+                else f"Appendix {cur_ch_id} - {cur_ch_title}"
+            )
             toc_index_entries.append({
                 "k": "ch",
                 "ch": cur_ch_id,
                 "chTitle": cur_ch_title,
                 "p": page,
-                "title": f"Ch.{cur_ch_id} - {cur_ch_title}" if cur_ch_id.isdigit() else f"Appendix {cur_ch_id} - {cur_ch_title}",
+                "title": ch_label,
             })
         elif lvl == 3:
             cur_l3 = title
-            cur_l4 = ""
             sec_starts.append((page, title))
             headings_on_page.setdefault(page, [])
             if title not in headings_on_page[page]:
@@ -114,7 +116,6 @@ def build_toc_structures(doc: fitz.Document):
                 "title": title,
             })
         elif lvl == 4:
-            cur_l4 = title
             crumb = f"{cur_l3} > {title}" if cur_l3 else title
             sec_starts.append((page, crumb))
             headings_on_page.setdefault(page, [])
@@ -132,7 +133,7 @@ def build_toc_structures(doc: fitz.Document):
             if title not in headings_on_page[page] and len(headings_on_page[page]) < 12:
                 headings_on_page[page].append(title)
 
-    # Sort start lists defensively (TOC is already page-ordered, bisect needs monotonic)
+    # Sort lists defensively (TOC is already page-ordered, bisect needs monotonic)
     chap_starts.sort(key=lambda x: x[0])
     sec_starts.sort(key=lambda x: x[0])
     return chapters, toc_index_entries, headings_on_page, chap_starts, sec_starts
@@ -140,12 +141,12 @@ def build_toc_structures(doc: fitz.Document):
 
 def extract_clean_page(raw_text: str) -> tuple[str, str, str]:
     """
-    Separates the running header ("<Chap> | <Sec> | ETAP | <gp> | ETAP 21 User Guide")
+    Separate the running header ("<Chap> | <Sec> | ETAP | <gp> | ETAP 21 User Guide")
     from the page body without losing actual text.
     Returns (guide_page, header_sec, clean_body).
     """
-    lines = [clean_ws(l) for l in raw_text.splitlines()]
-    non_empty = [l for l in lines if l]
+    lines = [clean_ws(line) for line in raw_text.splitlines()]
+    non_empty = [line for line in lines if line]
     if not non_empty:
         return "", "", ""
 
@@ -172,7 +173,9 @@ def extract_clean_page(raw_text: str) -> tuple[str, str, str]:
                 break
         if etap_idx > 0:
             # Lines before "ETAP" are running header chapter / section
-            hdr_parts = [non_empty[k] for k in range(etap_idx) if non_empty[k] != "ETAP"]
+            hdr_parts = [
+                non_empty[k] for k in range(etap_idx) if non_empty[k] != "ETAP"
+            ]
             if len(hdr_parts) >= 2:
                 header_sec = hdr_parts[-1]
             elif len(hdr_parts) == 1:
@@ -180,8 +183,7 @@ def extract_clean_page(raw_text: str) -> tuple[str, str, str]:
         body_start_idx = ug_idx + 1
 
     body_lines = non_empty[body_start_idx:]
-    # Join hyphenated line wraps gently or keep readable lines separated by '\n'
-    # Collapse trivial lone bullet symbols "•" onto the next line to save chars & improve readability
+    # Collapse lone bullet symbols onto the next line to improve readability
     merged: list[str] = []
     i = 0
     while i < len(body_lines):
@@ -211,7 +213,9 @@ def main():
     total_pages = len(doc)
     print(f"Total PDF pages: {total_pages}")
 
-    chapters, toc_entries, headings_on_page, chap_starts, sec_starts = build_toc_structures(doc)
+    chapters, toc_entries, headings_on_page, chap_starts, sec_starts = (
+        build_toc_structures(doc)
+    )
     chap_pages = [x[0] for x in chap_starts]
     sec_pages = [x[0] for x in sec_starts]
 
@@ -220,7 +224,10 @@ def main():
     with open(toc_path, "w", encoding="utf-8", newline="\n") as f:
         meta = {
             "k": "meta",
-            "source": "ETAP® 21.0.1 User Guide (Operation Technology, Inc., November 2021)",
+            "source": (
+                "ETAP® 21.0.1 User Guide "
+                "(Operation Technology, Inc., November 2021)"
+            ),
             "totalPdfPages": total_pages,
             "bodyStartPage": BODY_START_PAGE,
             "chapterCount": len(chapters),
@@ -229,7 +236,8 @@ def main():
         f.write(json.dumps(meta, ensure_ascii=False, separators=(",", ":")) + "\n")
         for row in toc_entries:
             f.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
-    print(f"Wrote {toc_path} ({os.path.getsize(toc_path):,} bytes, {len(toc_entries)} entries)")
+    toc_size = os.path.getsize(toc_path)
+    print(f"Wrote {toc_path} ({toc_size:,} bytes, {len(toc_entries)} entries)")
 
     # Extract all body pages (19..total_pages)
     records: list[dict] = []
@@ -263,7 +271,10 @@ def main():
             rec["sub"] = subs
         records.append(rec)
 
-    print(f"Extracted {len(records)} body pages (pages without detected gp: {no_header_count})")
+    print(
+        f"Extracted {len(records)} body pages "
+        f"(pages without detected gp: {no_header_count})"
+    )
 
     # Split evenly across SHARD_COUNT files
     per_shard = (len(records) + SHARD_COUNT - 1) // SHARD_COUNT
@@ -272,8 +283,10 @@ def main():
         shard_path = os.path.join(out_dir, f"etap-guide-pages-{s + 1}.ndjson")
         with open(shard_path, "w", encoding="utf-8", newline="\n") as f:
             for rec in chunk:
-                f.write(json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n")
-        print(f"Wrote {shard_path} ({os.path.getsize(shard_path):,} bytes, {len(chunk)} pages)")
+                rec_json = json.dumps(rec, ensure_ascii=False, separators=(",", ":"))
+                f.write(rec_json + "\n")
+        shard_size = os.path.getsize(shard_path)
+        print(f"Wrote {shard_path} ({shard_size:,} bytes, {len(chunk)} pages)")
 
     print(f"Extraction finished in {time.time() - t0:.2f}s")
 

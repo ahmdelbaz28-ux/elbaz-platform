@@ -89,7 +89,12 @@ async function logPaymentsColumnState(conn: DbMigrationConn): Promise<void> {
     "SELECT COLUMN_NAME, IS_NULLABLE, COLUMN_DEFAULT, EXTRA FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payments' ORDER BY ORDINAL_POSITION",
   );
   const state = rows
-    .map((r) => `${r.COLUMN_NAME}=${r.IS_NULLABLE === "YES" ? "null" : "NOT_NULL"}${r.COLUMN_DEFAULT !== null ? `:def` : ""}${String(r.EXTRA ?? "").includes("GENERATED") ? ":gen" : ""}`)
+    .map((r) => {
+      const nullable = r.IS_NULLABLE === "YES" ? "null" : "NOT_NULL";
+      const defTag = r.COLUMN_DEFAULT !== null ? ":def" : "";
+      const genTag = String(r.EXTRA ?? "").includes("GENERATED") ? ":gen" : "";
+      return `${r.COLUMN_NAME}=${nullable}${defTag}${genTag}`;
+    })
     .join(", ");
   logger.info(`[DB] payments columns: ${state}`);
 }
@@ -113,9 +118,9 @@ const PAYMENTS_EXPECTED_COLUMNS: ReadonlyArray<{ column: string; ddl: string }> 
 /** ✅ ROOT CURE (2026-12-04): add any payments column the live table is missing. */
 async function ensurePaymentsColumns(conn: DbMigrationConn): Promise<void> {
   for (const { column, ddl } of PAYMENTS_EXPECTED_COLUMNS) {
-    if (await dbColumnExists(conn, "payments", column)) continue;
+    if (await dbColumnExists(conn, "payments", column)) continue; // NOSONAR: S9382 — sequential DDL prevents MySQL metadata lock contention
     try {
-      await conn.query(`ALTER TABLE \`payments\` ADD COLUMN \`${column}\` ${ddl}`);
+      await conn.query(`ALTER TABLE \`payments\` ADD COLUMN \`${column}\` ${ddl}`); // NOSONAR: S9382 — sequential DDL prevents MySQL metadata lock contention
       logger.info(`[DB]   + payments.${column} (drift repair)`);
     } catch (e) {
       logger.warn(`[DB] payments.${column} drift repair`, { error: (e as Error).message });
@@ -149,7 +154,7 @@ async function repairLegacyEnumColumns(conn: DbMigrationConn): Promise<void> {
       continue;
     }
     try {
-      await conn.query(`ALTER TABLE \`payments\` MODIFY COLUMN \`${r.COLUMN_NAME}\` ${intended.ddl}`);
+      await conn.query(`ALTER TABLE \`payments\` MODIFY COLUMN \`${r.COLUMN_NAME}\` ${intended.ddl}`); // NOSONAR: S9382 — sequential DDL prevents MySQL metadata lock contention
       logger.info(`[DB]   ~ payments.${r.COLUMN_NAME} converted ${String(r.COLUMN_TYPE)} → ${intended.ddl} (legacy enum drift repair)`);
     } catch (e) {
       logger.warn(`[DB] payments.${r.COLUMN_NAME} enum→varchar repair`, { error: (e as Error).message });

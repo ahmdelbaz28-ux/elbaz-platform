@@ -94,12 +94,190 @@ export function normalizeEtapText(text: string): string {
 
 // ─── Intent gate (ETAP-only, avoids course-price false positives) ───────────
 
-const ETAP_EXPLICIT_RE = /\betap\b|ايتاب|اي\s?تاب|starz|etrax|arcfault|datahub|etappy|study case editor|user guide.*etap|دليل.*ايتاب|كتالوج.*ايتاب/;
-const OTHER_SOFTWARE_RE = /\b(power\s?factory|digsilent|skm|power\s?\*?\s?tools|pvsyst|matlab|simulink)\b|باور\s?فاكتوري|دي\s?جي\s?سايلنت|اس\s?كي\s?ام|بي\s?في\s?سيست/;
-const OTHER_KB_EXPLICIT_RE = /\b(saadat|elsewedy|schneider|abb|dps-?01|saudi|gilany|egyptian code)\b|سعدت|سعادت|السويدي|شنايدر|جيلاني|الكود\s+السعودي|الكود\s+المصري|الدليل\s+الارشادي/;
+const ETAP_EXPLICIT_TERMS = [
+  "ايتاب",
+  "اي تاب",
+  "starz",
+  "etrax",
+  "arcfault",
+  "datahub",
+  "etappy",
+  "study case editor",
+] as const;
+const ETAP_EXPLICIT_PATTERNS = [
+  /\betap\b/,
+  /اي\s?تاب/,
+  /user guide.*etap/,
+  /(?:دليل|كتالوج).*ايتاب/,
+] as const;
 
-const COURSE_PRICING_RE = /(كم سعر|بكام|سعر كورس|سعر دوره|اسعار الكورسات|مصاريف|اشتراك|تسجيل|شهاده|خصم|كوبون|مدفوع|مجاني|كام ساعه|مده الكورس|how much|course price|pricing|enroll|certificate|discount|duration|hours)/;
-const ETAP_USAGE_RE = /(load flow|short[\s-]?circuit|arc[\s-]?flash|arcfault|star\s?view|star\s?mode|starz|motor\s?accel|motor\s?start|transient|harmonic|ground\s?grid|battery\s?siz|cable\s?ampac|cable\s?pull|underground|raceway|panel\s?system|contingency|switching|python|datax|datahub|gis|etrax|one[\s-]?line|study\s?case|editor|toolbar|menu|tab|button|option|library|report|odbc|setup|install|license|capabilit|overview|what is etap|used for|how to|steps|guide|manual|تدفق|قصر|اعطال|قوس|وميض|تنسيق|حمايه|حماية|ريليه|محرك|استقرار|توافقيات|تاريض|بطاريه|كابل|محول|مكثف|مخطط|واجهه|شريط|قائمه|تبويب|زر|نافذه|مكتبه|تقرير|بايثون|استخدام|فائده|فايده|مميزات|امكانيات|قدرات|شرح|خطوات|ازاي|كيف|طريقه|تثبيت|تنصيب|اعداد|ضبط|ادخال|دراسه|حساب)/;
+const OTHER_SOFTWARE_WORDS = [
+  "power factory",
+  "powerfactory",
+  "digsilent",
+  "pvsyst",
+  "matlab",
+  "simulink",
+  "power tools",
+  "باور فاكتوري",
+  "دي جي سايلنت",
+  "اس كي ام",
+  "بي في سيست",
+] as const;
+const OTHER_SOFTWARE_PATTERNS = [
+  /\bskm\b/,
+  /power\s?\*?\s?tools/,
+  /باور\s?فاكتوري|دي\s?جي\s?سايلنت/,
+  /اس\s?كي\s?ام|بي\s?في\s?سيست/,
+] as const;
+
+const OTHER_KB_WORDS = [
+  "saadat",
+  "elsewedy",
+  "schneider",
+  "egyptian code",
+  "سعدت",
+  "سعادت",
+  "السويدي",
+  "شنايدر",
+  "جيلاني",
+  "الكود السعودي",
+  "الكود المصري",
+  "الدليل الارشادي",
+] as const;
+const OTHER_KB_PATTERNS = [/\b(?:abb|saudi|gilany|dps-?01)\b/, /الكود\s+(?:السعودي|المصري)/] as const;
+
+const COURSE_PRICING_TERMS = [
+  "كم سعر",
+  "بكام",
+  "سعر كورس",
+  "سعر دوره",
+  "اسعار الكورسات",
+  "مصاريف",
+  "اشتراك",
+  "تسجيل",
+  "شهاده",
+  "خصم",
+  "كوبون",
+  "مدفوع",
+  "مجاني",
+  "كام ساعه",
+  "مده الكورس",
+  "how much",
+  "course price",
+  "pricing",
+  "enroll",
+  "certificate",
+  "discount",
+  "duration",
+  "hours",
+] as const;
+
+const ETAP_USAGE_LITERALS = [
+  "arcfault",
+  "starz",
+  "transient",
+  "harmonic",
+  "underground",
+  "raceway",
+  "contingency",
+  "switching",
+  "python",
+  "datax",
+  "datahub",
+  "gis",
+  "etrax",
+  "editor",
+  "toolbar",
+  "menu",
+  "tab",
+  "button",
+  "option",
+  "library",
+  "report",
+  "odbc",
+  "setup",
+  "install",
+  "license",
+  "capabilit",
+  "overview",
+  "what is etap",
+  "used for",
+  "how to",
+  "steps",
+  "guide",
+  "manual",
+  "تدفق",
+  "قصر",
+  "اعطال",
+  "قوس",
+  "وميض",
+  "تنسيق",
+  "حمايه",
+  "حماية",
+  "ريليه",
+  "محرك",
+  "استقرار",
+  "توافقيات",
+  "تاريض",
+  "بطاريه",
+  "كابل",
+  "محول",
+  "مكثف",
+  "مخطط",
+  "واجهه",
+  "شريط",
+  "قائمه",
+  "تبويب",
+  "زر",
+  "نافذه",
+  "مكتبه",
+  "تقرير",
+  "بايثون",
+  "استخدام",
+  "فائده",
+  "فايده",
+  "مميزات",
+  "امكانيات",
+  "قدرات",
+  "شرح",
+  "خطوات",
+  "ازاي",
+  "كيف",
+  "طريقه",
+  "تثبيت",
+  "تنصيب",
+  "اعداد",
+  "ضبط",
+  "ادخال",
+  "دراسه",
+  "حساب",
+] as const;
+const ETAP_USAGE_FLEX_PATTERNS = [
+  /load flow|short[\s-]?circuit|arc[\s-]?flash|star\s?view|star\s?mode/,
+  /motor\s?(?:accel|start)|ground\s?grid|battery\s?siz/,
+  /cable\s?(?:ampac|pull)|panel\s?system|one[\s-]?line|study\s?case/,
+] as const;
+
+function matchesTermsOrPatterns(
+  norm: string,
+  terms: ReadonlyArray<string>,
+  patterns: ReadonlyArray<RegExp>,
+): boolean {
+  return terms.some((t) => norm.includes(t)) || patterns.some((re) => re.test(norm));
+}
+
+function hasEtapExplicitTerm(norm: string): boolean {
+  return matchesTermsOrPatterns(norm, ETAP_EXPLICIT_TERMS, ETAP_EXPLICIT_PATTERNS);
+}
+
+function hasOtherSoftwareTerm(norm: string): boolean {
+  return matchesTermsOrPatterns(norm, OTHER_SOFTWARE_WORDS, OTHER_SOFTWARE_PATTERNS);
+}
+
+function hasEtapUsageTerm(norm: string): boolean {
+  return matchesTermsOrPatterns(norm, ETAP_USAGE_LITERALS, ETAP_USAGE_FLEX_PATTERNS);
+}
 
 /**
  * True when a user message asks specifically about ETAP course pricing/enrollment
@@ -108,9 +286,9 @@ const ETAP_USAGE_RE = /(load flow|short[\s-]?circuit|arc[\s-]?flash|arcfault|sta
  */
 export function hasCourseOnlyEtapIntent(text: string): boolean {
   const n = normalizeEtapText(text);
-  if (!ETAP_EXPLICIT_RE.test(n)) return false;
-  if (!COURSE_PRICING_RE.test(n)) return false;
-  return !ETAP_USAGE_RE.test(n);
+  if (!hasEtapExplicitTerm(n)) return false;
+  if (!COURSE_PRICING_TERMS.some((term) => n.includes(term))) return false;
+  return !hasEtapUsageTerm(n);
 }
 
 /**
@@ -120,7 +298,7 @@ export function hasCourseOnlyEtapIntent(text: string): boolean {
 export function hasEtapGuideIntent(text: string): boolean {
   const n = normalizeEtapText(text);
   if (n.length < 2) return false;
-  if (!ETAP_EXPLICIT_RE.test(n)) return false;
+  if (!hasEtapExplicitTerm(n)) return false;
   if (hasCourseOnlyEtapIntent(n)) return false;
   return true;
 }
@@ -130,7 +308,7 @@ export function hasEtapGuideIntent(text: string): boolean {
  * (Saadat / Cables / Saudi DPS / ABB / Schneider / Gilany).
  */
 export function hasExplicitExternalRef(text: string): boolean {
-  return OTHER_KB_EXPLICIT_RE.test(normalizeEtapText(text));
+  return matchesTermsOrPatterns(normalizeEtapText(text), OTHER_KB_WORDS, OTHER_KB_PATTERNS);
 }
 
 function messagePlainText(m: { role?: unknown; content?: unknown } | undefined): string {
@@ -175,8 +353,8 @@ export function resolveEtapQueryFromMessages(
   const normLatest = normalizeEtapText(latest);
   if (
     hasCourseOnlyEtapIntent(normLatest) ||
-    OTHER_SOFTWARE_RE.test(normLatest) ||
-    OTHER_KB_EXPLICIT_RE.test(normLatest) ||
+    hasOtherSoftwareTerm(normLatest) ||
+    hasExplicitExternalRef(normLatest) ||
     FOLLOWUP_STOP_RE.test(normLatest) ||
     normLatest.length < 3
   ) {
@@ -249,27 +427,42 @@ function stemEnglishToken(t: string): string | null {
   return null;
 }
 
+function addTermWithStem(
+  tok: string,
+  weight: number,
+  counts: Map<string, number>,
+  totalRef: { len: number },
+): void {
+  if (ETAP_STOPWORDS.has(tok)) return;
+  counts.set(tok, (counts.get(tok) ?? 0) + weight);
+  totalRef.len += weight;
+  const stem = stemEnglishToken(tok);
+  if (stem && !ETAP_STOPWORDS.has(stem)) {
+    counts.set(stem, (counts.get(stem) ?? 0) + weight);
+  }
+}
+
+function addSplitTokenParts(
+  tok: string,
+  weight: number,
+  counts: Map<string, number>,
+  totalRef: { len: number },
+): void {
+  if (!tok.includes("-") && !tok.includes(".")) return;
+  for (const part of tok.split(/[.-]/)) {
+    if (part.length < 2 || ETAP_STOPWORDS.has(part)) continue;
+    counts.set(part, (counts.get(part) ?? 0) + weight);
+    totalRef.len += weight;
+  }
+}
+
 function tokenizeInto(text: string, weight: number, counts: Map<string, number>, totalRef: { len: number }): void {
   const normalized = normalizeEtapText(text);
   const raw = normalized.match(/[a-z0-9]+(?:[.-][a-z0-9]+)*/g) ?? [];
   for (const tok of raw) {
     if (tok.length < 2) continue;
-    if (!ETAP_STOPWORDS.has(tok)) {
-      counts.set(tok, (counts.get(tok) ?? 0) + weight);
-      totalRef.len += weight;
-      const stem = stemEnglishToken(tok);
-      if (stem && !ETAP_STOPWORDS.has(stem)) {
-        counts.set(stem, (counts.get(stem) ?? 0) + weight);
-      }
-    }
-    if (tok.includes("-") || tok.includes(".")) {
-      for (const part of tok.split(/[.-]/)) {
-        if (part.length >= 2 && !ETAP_STOPWORDS.has(part)) {
-          counts.set(part, (counts.get(part) ?? 0) + weight);
-          totalRef.len += weight;
-        }
-      }
-    }
+    addTermWithStem(tok, weight, counts, totalRef);
+    addSplitTokenParts(tok, weight, counts, totalRef);
   }
 }
 
@@ -602,6 +795,47 @@ const BM25_K1 = 1.4;
 const BM25_B = 0.72;
 const MIN_HIT_SCORE = 3.2;
 
+function countTokenOverlap(tToks: string[], qSet: Set<string>): number {
+  let overlap = 0;
+  for (const t of tToks) {
+    if (qSet.has(t)) overlap++;
+  }
+  return overlap;
+}
+
+function scoreSingleTocEntry(
+  entry: EtapTocEntry,
+  tToks: string[],
+  qSet: Set<string>,
+  primaryChapters: Set<string>,
+  secondaryChapters: Set<string>,
+  phrases: string[],
+): EtapTocHit | null {
+  const overlap = countTokenOverlap(tToks, qSet);
+  if (overlap === 0) return null;
+
+  let score = overlap * 2.5 + (overlap / Math.max(1, tToks.length)) * 3.0;
+  if (primaryChapters.has(entry.ch)) score += 3.0;
+  else if (secondaryChapters.has(entry.ch)) score += 1.0;
+  if (entry.k === "ch" && primaryChapters.has(entry.ch)) score += 2.0;
+
+  if (phrases.length > 0 && overlap >= 2) {
+    const titleNorm = normalizeEtapText(entry.title);
+    for (const ph of phrases) {
+      if (titleNorm.includes(ph)) score += 5.0;
+    }
+  }
+  if (score < 4.5) return null;
+  return {
+    kind: entry.k,
+    chapter: entry.ch,
+    chapterTitle: entry.chTitle,
+    pdfPage: entry.p,
+    title: entry.title,
+    score: Math.round(score * 100) / 100,
+  };
+}
+
 function scoreTocEntries(
   idx: EtapIndex,
   qTerms: string[],
@@ -615,34 +849,15 @@ function scoreTocEntries(
   const qSet = new Set(qTerms);
   const scored: EtapTocHit[] = [];
   for (let i = 0; i < idx.toc.length; i++) {
-    const entry = idx.toc[i]!;
-    const tToks = idx.tocTokens[i]!;
-    let overlap = 0;
-    for (const t of tToks) {
-      if (qSet.has(t)) overlap++;
-    }
-    if (overlap === 0) continue;
-    let score = overlap * 2.5 + (overlap / Math.max(1, tToks.length)) * 3.0;
-    if (primaryChapters.has(entry.ch)) score += 3.0;
-    else if (secondaryChapters.has(entry.ch)) score += 1.0;
-    if (entry.k === "ch" && primaryChapters.has(entry.ch)) score += 2.0;
-
-    if (phrases.length > 0 && overlap >= 2) {
-      const titleNorm = normalizeEtapText(entry.title);
-      for (const ph of phrases) {
-        if (titleNorm.includes(ph)) score += 5.0;
-      }
-    }
-    if (score >= 4.5) {
-      scored.push({
-        kind: entry.k,
-        chapter: entry.ch,
-        chapterTitle: entry.chTitle,
-        pdfPage: entry.p,
-        title: entry.title,
-        score: Math.round(score * 100) / 100,
-      });
-    }
+    const hit = scoreSingleTocEntry(
+      idx.toc[i]!,
+      idx.tocTokens[i]!,
+      qSet,
+      primaryChapters,
+      secondaryChapters,
+      phrases,
+    );
+    if (hit) scored.push(hit);
   }
   scored.sort((a, b) => b.score - a.score || a.pdfPage - b.pdfPage);
   const topToc = scored.slice(0, 6);
@@ -697,6 +912,99 @@ export function formatEtapCitation(page: Pick<EtapGuidePage, "ch" | "ct" | "p" |
   return `[ETAP 21 User Guide, ${chLabel} — ${page.ct}, p.${page.p}${gpPart}]`;
 }
 
+function findUnmatchedDomainTerms(
+  idx: EtapIndex,
+  rawLatin: string[],
+  matchedConceptCount: number,
+): { unmatchedSpecificTerms: string[]; shouldRefuseEarly: boolean } {
+  const specificDomainLatin = rawLatin.filter((t) => !GENERIC_UI_TERMS.has(t));
+  const unmatchedSpecificTerms = specificDomainLatin.filter((t) => {
+    if (idx.postings.has(t)) return false;
+    const stem = stemEnglishToken(t);
+    return !(stem && idx.postings.has(stem));
+  });
+  const allMissing =
+    specificDomainLatin.length > 0 && unmatchedSpecificTerms.length === specificDomainLatin.length;
+  const mostlyMissingWithoutConcept =
+    specificDomainLatin.length > 0 &&
+    matchedConceptCount === 0 &&
+    unmatchedSpecificTerms.length >= Math.ceil(specificDomainLatin.length * 0.6);
+  return {
+    unmatchedSpecificTerms,
+    shouldRefuseEarly: allMissing || mostlyMissingWithoutConcept,
+  };
+}
+
+function accumulateBm25Scores(
+  idx: EtapIndex,
+  englishTerms: string[],
+  rawSet: Set<string>,
+  pageBoosts: Map<number, number>,
+): Map<number, number> {
+  const nDocs = idx.pages.length;
+  const scores = new Map<number, number>();
+  for (const qt of englishTerms) {
+    const list = idx.postings.get(qt);
+    if (!list) continue;
+    const df = list.length / 2;
+    const idf = Math.log(1 + (nDocs - df + 0.5) / (df + 0.5));
+    const queryWeight = rawSet.has(qt) ? 1.5 : 1.0;
+    for (let j = 0; j < list.length; j += 2) {
+      const docIdx = list[j]!;
+      const tf = list[j + 1]!;
+      const dl = idx.docLens[docIdx]!;
+      const bm =
+        queryWeight *
+        idf *
+        ((tf * (BM25_K1 + 1)) / (tf + BM25_K1 * (1 - BM25_B + (BM25_B * dl) / idx.avgLen)));
+      scores.set(docIdx, (scores.get(docIdx) ?? 0) + bm);
+    }
+  }
+  for (const [pdfPage, boost] of pageBoosts) {
+    const docIdx = idx.pageByNum.get(pdfPage);
+    if (docIdx !== undefined) {
+      scores.set(docIdx, (scores.get(docIdx) ?? 0) + boost);
+    }
+  }
+  return scores;
+}
+
+function refineCandidateScores(
+  idx: EtapIndex,
+  scores: Map<number, number>,
+  primaryChapters: Set<string>,
+  secondaryChapters: Set<string>,
+  phrases: string[],
+  rawLatin: string[],
+): Array<{ docIdx: number; score: number }> {
+  const preRanked: Array<{ docIdx: number; score: number }> = [];
+  for (const [docIdx, baseScore] of scores) {
+    const pg = idx.pages[docIdx]!;
+    let s = baseScore;
+    if (primaryChapters.has(pg.ch)) s += 6.0;
+    else if (secondaryChapters.has(pg.ch)) s += 1.5;
+    if (s >= MIN_HIT_SCORE) preRanked.push({ docIdx, score: s });
+  }
+  preRanked.sort((a, b) => b.score - a.score || a.docIdx - b.docIdx);
+
+  const refined = preRanked.slice(0, 50).map(({ docIdx, score }) => {
+    const pg = idx.pages[docIdx]!;
+    let total = score;
+    if (phrases.length > 0 || rawLatin.length > 0) {
+      const hay = normalizeEtapText(`${pg.ct} ${pg.sec} ${pg.t}`);
+      for (const ph of phrases) {
+        if (hay.includes(ph)) total += 4.0;
+      }
+      for (const rt of rawLatin) {
+        if (hay.includes(rt)) total += 2.5;
+      }
+    }
+    return { docIdx, score: total };
+  });
+  refined.sort((a, b) => b.score - a.score || a.docIdx - b.docIdx);
+  return refined;
+}
+
 /**
  * Hybrid TOC + inverted-BM25 retrieval over all 7,614 ETAP 21 User Guide pages.
  * Automatically rejects fabricated/out-of-guide specific terms so the model
@@ -713,100 +1021,25 @@ export function retrieveEtapGuide(query: string, k = 3, maxExcerptLen = 1350): E
   }
 
   const rawLatin = extractRawQueryLatinTerms(query);
-  const specificDomainLatin = rawLatin.filter((t) => !GENERIC_UI_TERMS.has(t));
-  const termExistsInGuide = (t: string): boolean => {
-    if (idx.postings.has(t)) return true;
-    const stem = stemEnglishToken(t);
-    return Boolean(stem && idx.postings.has(stem));
-  };
-
-  const unmatchedSpecificTerms = specificDomainLatin.filter((t) => !termExistsInGuide(t));
-
-  // If the user asked about concrete non-UI Latin technical identifiers and
-  // ALL of them are absent from the entire 7,632-page guide (or when no Arabic
-  // concept matched and most specific terms are absent), refuse false positives.
-  if (
-    specificDomainLatin.length > 0 &&
-    (unmatchedSpecificTerms.length === specificDomainLatin.length ||
-      (matchedConceptCount === 0 && unmatchedSpecificTerms.length >= Math.ceil(specificDomainLatin.length * 0.6)))
-  ) {
+  const { unmatchedSpecificTerms, shouldRefuseEarly } = findUnmatchedDomainTerms(
+    idx,
+    rawLatin,
+    matchedConceptCount,
+  );
+  if (shouldRefuseEarly) {
     return { hits: [], tocHits: [], expandedQuery: expanded, unmatchedSpecificTerms };
   }
 
   const phrases = extractMultiWordPhrases(query);
   const { tocHits, pageBoosts } = scoreTocEntries(idx, englishTerms, primaryChapters, secondaryChapters, phrases);
+  const scores = accumulateBm25Scores(idx, englishTerms, new Set(rawLatin), pageBoosts);
+  const refined = refineCandidateScores(idx, scores, primaryChapters, secondaryChapters, phrases, rawLatin);
 
-  const nDocs = idx.pages.length;
-  const scores = new Map<number, number>();
-  const rawSet = new Set(rawLatin);
-
-  for (const qt of englishTerms) {
-    const list = idx.postings.get(qt);
-    if (!list) continue;
-    const df = list.length / 2;
-    const idf = Math.log(1 + (nDocs - df + 0.5) / (df + 0.5));
-    // Give extra weight to terms the user typed explicitly vs synonym expansions
-    const queryWeight = rawSet.has(qt) ? 1.5 : 1.0;
-    for (let j = 0; j < list.length; j += 2) {
-      const docIdx = list[j]!;
-      const tf = list[j + 1]!;
-      const dl = idx.docLens[docIdx]!;
-      const bm = queryWeight * idf * ((tf * (BM25_K1 + 1)) / (tf + BM25_K1 * (1 - BM25_B + (BM25_B * dl) / idx.avgLen)));
-      scores.set(docIdx, (scores.get(docIdx) ?? 0) + bm);
-    }
-  }
-
-  for (const [pdfPage, boost] of pageBoosts) {
-    const docIdx = idx.pageByNum.get(pdfPage);
-    if (docIdx !== undefined) {
-      scores.set(docIdx, (scores.get(docIdx) ?? 0) + boost);
-    }
-  }
-
-  // Stage 1 fast pre-rank (pure numeric arithmetic, zero string work) → top 50
-  const preRanked: Array<{ docIdx: number; score: number }> = [];
-  for (const [docIdx, baseScore] of scores) {
-    const pg = idx.pages[docIdx]!;
-    let s = baseScore;
-    if (primaryChapters.has(pg.ch)) s += 6.0;
-    else if (secondaryChapters.has(pg.ch)) s += 1.5;
-    if (s >= MIN_HIT_SCORE) {
-      preRanked.push({ docIdx, score: s });
-    }
-  }
-  preRanked.sort((a, b) => b.score - a.score || a.docIdx - b.docIdx);
-  const shortlist = preRanked.slice(0, 50);
-
-  // Stage 2 phrase + exact-term refinement ONLY on the top 50 candidates (<2ms)
-  const refined = shortlist.map(({ docIdx, score }) => {
-    const pg = idx.pages[docIdx]!;
-    let total = score;
-    if (phrases.length > 0 || rawLatin.length > 0) {
-      const hay = normalizeEtapText(`${pg.ct} ${pg.sec} ${pg.t}`);
-      for (const ph of phrases) {
-        if (hay.includes(ph)) total += 4.0;
-      }
-      for (const rt of rawLatin) {
-        if (hay.includes(rt)) total += 2.5;
-      }
-    }
-    return { docIdx, score: total };
-  });
-
-  refined.sort((a, b) => b.score - a.score || a.docIdx - b.docIdx);
-  // Guard against unrelated hits when the query uses an out-of-guide Latin term
-  // (e.g. "Quantum Flux AI Solver in ETAP"): if no Arabic/ETAP concept matched,
-  // at least one specific domain term is absent from the entire 7,632-page
-  // guide, and no high-confidence multi-term match exists, treat as NO MATCH.
-  if (
-    matchedConceptCount === 0 &&
-    unmatchedSpecificTerms.length > 0 &&
-    (refined[0]?.score ?? 0) < 35
-  ) {
+  if (matchedConceptCount === 0 && unmatchedSpecificTerms.length > 0 && (refined[0]?.score ?? 0) < 35) {
     return { hits: [], tocHits: [], expandedQuery: expanded, unmatchedSpecificTerms };
   }
-  const picked = refined.slice(0, k);
-  const hits: EtapGuideHit[] = picked.map((r) => {
+
+  const hits: EtapGuideHit[] = refined.slice(0, k).map((r) => {
     const pg = idx.pages[r.docIdx]!;
     return {
       pdfPage: pg.p,
@@ -843,13 +1076,38 @@ const ETAP_RULES_EN =
   "- If the requested detail is NOT present in the retrieved excerpts above, state honestly and clearly: \"This detail is not documented in the retrieved ETAP 21 User Guide excerpts\" and present only what IS verified in the excerpts/TOC without guessing.\n" +
   "- Copy the mandatory citation line below verbatim at the end of your reply.";
 
-const ETAP_NO_MATCH_AR = (terms: string[]) =>
-  `\n\n📚 ETAP-GUIDE-KB — لم يتم العثور على مقطع مطابق في دليل مستخدم ETAP 21 (7,632 صفحة)${terms.length > 0 ? ` للمصطلحات: ${terms.join(", ")}` : ""}.\n` +
-  "⛔ قاعدة صارمة خاصة ببرنامج ETAP فقط: لا تخترع ولا تخمّن أي ميزة أو زر أو مسار قائمة من ذاكرتك. أخبر المستخدم بصراحة أن هذا الأمر غير موثّق في دليل مستخدم ETAP 21.0.1، واطلب منه توضيح اسم الوحدة أو النافذة أو الشاشة التي يريدها في ETAP.";
+function buildEtapNoMatchAr(terms: string[]): string {
+  const termNote = terms.length > 0 ? ` للمصطلحات: ${terms.join(", ")}` : "";
+  return (
+    `\n\n📚 ETAP-GUIDE-KB — لم يتم العثور على مقطع مطابق في دليل مستخدم ETAP 21 (7,632 صفحة)${termNote}.\n` +
+    "⛔ قاعدة صارمة خاصة ببرنامج ETAP فقط: لا تخترع ولا تخمّن أي ميزة أو زر أو مسار قائمة من ذاكرتك. أخبر المستخدم بصراحة أن هذا الأمر غير موثّق في دليل مستخدم ETAP 21.0.1، واطلب منه توضيح اسم الوحدة أو النافذة أو الشاشة التي يريدها في ETAP."
+  );
+}
 
-const ETAP_NO_MATCH_EN = (terms: string[]) =>
-  `\n\n📚 ETAP-GUIDE-KB — No matching section found in the ETAP 21 User Guide (7,632 pages)${terms.length > 0 ? ` for: ${terms.join(", ")}` : ""}.\n` +
-  "⛔ STRICT ETAP-ONLY RULE: Do NOT invent or guess any ETAP feature, button, or menu path from memory. State honestly that this item is not documented in the ETAP 21.0.1 User Guide and ask the user to clarify the exact ETAP module, dialog, or window name.";
+function buildEtapNoMatchEn(terms: string[]): string {
+  const termNote = terms.length > 0 ? ` for: ${terms.join(", ")}` : "";
+  return (
+    `\n\n📚 ETAP-GUIDE-KB — No matching section found in the ETAP 21 User Guide (7,632 pages)${termNote}.\n` +
+    "⛔ STRICT ETAP-ONLY RULE: Do NOT invent or guess any ETAP feature, button, or menu path from memory. State honestly that this item is not documented in the ETAP 21.0.1 User Guide and ask the user to clarify the exact ETAP module, dialog, or window name."
+  );
+}
+
+function resolveEffectiveEtapQuery(
+  query: string,
+  messages?: Array<{ role: string; content: unknown }>,
+): string {
+  if (messages) return resolveEtapQueryFromMessages(messages);
+  return hasEtapGuideIntent(query) ? query : "";
+}
+
+function formatOptionalTocLine(tocHits: EtapTocHit[], lang: EtapLang): string {
+  if (tocHits.length === 0) return "";
+  const tocSummary = tocHits
+    .slice(0, 3)
+    .map((t) => `Ch.${t.chapter} (${t.chapterTitle}) → ${t.title} [p.${t.pdfPage}]`)
+    .join(" | ");
+  return lang === "ar" ? `\n🗂️ فهرس الدليل المطابق: ${tocSummary}` : `\n🗂️ Matching Guide TOC: ${tocSummary}`;
+}
 
 /**
  * Builds the ETAP 21 User Guide context block when the query targets ETAP.
@@ -861,7 +1119,7 @@ export function buildEtapContextBlock(
   mode: EtapMode = "thinking",
   opts: { messages?: Array<{ role: string; content: unknown }> } = {},
 ): string {
-  const effectiveQuery = opts.messages ? resolveEtapQueryFromMessages(opts.messages) : (hasEtapGuideIntent(query) ? query : "");
+  const effectiveQuery = resolveEffectiveEtapQuery(query, opts.messages);
   if (!effectiveQuery) return "";
 
   const instant = mode === "instant";
@@ -871,7 +1129,7 @@ export function buildEtapContextBlock(
 
   const { hits, tocHits, unmatchedSpecificTerms } = retrieveEtapGuide(effectiveQuery, k, maxExcerptLen);
   if (hits.length === 0) {
-    return lang === "ar" ? ETAP_NO_MATCH_AR(unmatchedSpecificTerms) : ETAP_NO_MATCH_EN(unmatchedSpecificTerms);
+    return lang === "ar" ? buildEtapNoMatchAr(unmatchedSpecificTerms) : buildEtapNoMatchEn(unmatchedSpecificTerms);
   }
 
   const header =
@@ -889,31 +1147,27 @@ export function buildEtapContextBlock(
   const parts: string[] = [header];
   let size = header.length + rules.length + citeLine.length + 24;
 
-  if (!instant && tocHits.length > 0) {
-    const tocSummary = tocHits
-      .slice(0, 3)
-      .map((t) => `Ch.${t.chapter} (${t.chapterTitle}) → ${t.title} [p.${t.pdfPage}]`)
-      .join(" | ");
-    const tocLine = lang === "ar" ? `\n🗂️ فهرس الدليل المطابق: ${tocSummary}` : `\n🗂️ Matching Guide TOC: ${tocSummary}`;
-    if (size + tocLine.length < budget) {
-      parts.push(tocLine);
-      size += tocLine.length;
-    }
+  const tocLine = instant ? "" : formatOptionalTocLine(tocHits, lang);
+  if (tocLine && size + tocLine.length < budget) {
+    parts.push(tocLine);
+    size += tocLine.length;
   }
 
-  hits.forEach((h, i) => {
+  for (let i = 0; i < hits.length; i++) {
+    const h = hits[i]!;
     const cite = lang === "ar" ? h.citation : h.citationEn;
     const block = `\n[${i + 1}] ${cite} · §${h.section}:\n«${h.excerpt}»`;
-    if (size + block.length > budget && parts.length > 1) return;
+    if (size + block.length > budget && parts.length > 1) break;
     parts.push(block);
     size += block.length;
-  });
+  }
 
   if (unmatchedSpecificTerms.length > 0) {
+    const joined = unmatchedSpecificTerms.join(", ");
     const warnLine =
       lang === "ar"
-        ? `\n⚠️ ملاحظة تحقق: المصطلح (${unmatchedSpecificTerms.join(", ")}) لم يطابق نص الدليل حرفياً — لا تفترض وجوده إذا لم يظهر في المقاطع أعلاه.`
-        : `\n⚠️ Verification note: (${unmatchedSpecificTerms.join(", ")}) did not match the User Guide text literally — do not assume it exists unless visible in the excerpts above.`;
+        ? `\n⚠️ ملاحظة تحقق: المصطلح (${joined}) لم يطابق نص الدليل حرفياً — لا تفترض وجوده إذا لم يظهر في المقاطع أعلاه.`
+        : `\n⚠️ Verification note: (${joined}) did not match the User Guide text literally — do not assume it exists unless visible in the excerpts above.`;
     parts.push(warnLine);
   }
 
@@ -925,12 +1179,19 @@ export function buildEtapContextBlock(
 
 const ETAP_CITE_LOOSE_RE = /\[(?:ETAP 21 User Guide|دليل مستخدم ETAP 21)[^\]]+\]/;
 const REFUSAL_PREFIX_RE = /^(?:❌|⚠️|🚫|🔔|📌|\s)+/;
-const REFUSAL_PHRASE_RE = /^(?:لا\s+(?:أستطيع|يمكنني)|أعتذر|عذراً?|نأسف|I(?:'m)?\s+sorry|I\s+cannot|I\s+can't|Sorry)/i;
+const REFUSAL_PREFIXES_AR = ["لا أستطيع", "لا يمكنني", "أعتذر", "عذرا", "عذرًا", "نأسف"] as const;
+const REFUSAL_PREFIXES_EN = ["i'm sorry", "i sorry", "i cannot", "i can't", "sorry"] as const;
 
 function isEtapRefusalReply(reply: string): boolean {
   const t = reply.trim();
   if (t.length < 60) return true;
-  return REFUSAL_PHRASE_RE.test(t.slice(0, 120).replace(REFUSAL_PREFIX_RE, ""));
+  const cleaned = t.slice(0, 120).replace(REFUSAL_PREFIX_RE, "").trim();
+  const normalizedAr = cleaned.replaceAll(/\s+/g, " ");
+  const lowerEn = normalizedAr.toLowerCase();
+  return (
+    REFUSAL_PREFIXES_AR.some((p) => normalizedAr.startsWith(p)) ||
+    REFUSAL_PREFIXES_EN.some((p) => lowerEn.startsWith(p))
+  );
 }
 
 export function resolveEtapCitations(
@@ -939,7 +1200,7 @@ export function resolveEtapCitations(
   mode: EtapMode = "thinking",
   opts: { messages?: Array<{ role: string; content: unknown }> } = {},
 ): string[] {
-  const effectiveQuery = opts.messages ? resolveEtapQueryFromMessages(opts.messages) : (hasEtapGuideIntent(query) ? query : "");
+  const effectiveQuery = resolveEffectiveEtapQuery(query, opts.messages);
   if (!effectiveQuery) return [];
   const instant = mode === "instant";
   const { hits } = retrieveEtapGuide(effectiveQuery, instant ? 1 : 2, instant ? 650 : 1250);
@@ -996,7 +1257,7 @@ export function verifyEtapGuideIntegrity(): {
   const samples = checks.map((c) => {
     const docIdx = idx.pageByNum.get(c.pdfPage);
     const pg = docIdx !== undefined ? idx.pages[docIdx] : undefined;
-    const matched = Boolean(pg && pg.ch === c.ch && pg.t.includes(c.needle));
+    const matched = pg?.ch === c.ch && pg.t.includes(c.needle);
     return { pdfPage: c.pdfPage, ch: c.ch, matched };
   });
   return {

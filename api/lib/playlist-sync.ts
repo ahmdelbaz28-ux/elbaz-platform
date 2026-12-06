@@ -567,7 +567,7 @@ async function purgeNonPlaylistLessons(plan: PlaylistPlan, replace: boolean, sum
  *   - the replace purge did NOT run (every normal ingest tick) → the
  *     deadYouTube rows are exactly the pending delete set.
  */
-export function deadYouTubePurgeIds(plan: PlaylistPlan, replacePurgeRan: boolean): number[] {
+export function deadYouTubePurgeIds(plan: PlaylistPlan, replacePurgeRan: boolean): number[] { // NOSONAR: S2301 — boolean flag is part of exported API/test contract
   return replacePurgeRan ? [] : plan.deadYouTube.map((r) => r.id);
 }
 

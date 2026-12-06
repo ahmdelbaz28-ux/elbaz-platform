@@ -43,12 +43,27 @@ import { extractRoutingSignal } from "./chatbot-skillnet.js";
 type ChatContextLang = "ar" | "en";
 
 /** Explicit non-ETAP triggers allowed to co-load alongside ETAP when requested. */
-const EXPLICIT_SAADAT_WITH_ETAP_RE = /saadat|سعدت|سعادت|solution\s?manual|دليل الحلول|مسال|تمرين|exercise|problem\s+\d|y-?bus|z-?bus|abcd|economic dispatch|lagrange|swing equation/;
+const EXPLICIT_SAADAT_KEYWORDS = [
+  "saadat",
+  "سعدت",
+  "سعادت",
+  "solution manual",
+  "solutionmanual",
+  "دليل الحلول",
+  "مسال",
+  "تمرين",
+  "exercise",
+  "economic dispatch",
+  "lagrange",
+  "swing equation",
+] as const;
+const EXPLICIT_SAADAT_PATTERN_RE = /\bproblem\s+\d|[yz]-?bus|\babcd\b/;
 const EXPLICIT_CABLES_WITH_ETAP_RE = /elsewedy|السويدي|سويدي|كود مصري|الكود المصري|egyptian code|الدليل الارشادي/;
 
 function allowSaadatWithEtap(signal: string, etapActive: boolean): boolean {
   if (!etapActive) return true;
-  return EXPLICIT_SAADAT_WITH_ETAP_RE.test(normalizeEtapText(signal));
+  const norm = normalizeEtapText(signal);
+  return EXPLICIT_SAADAT_KEYWORDS.some((kw) => norm.includes(kw)) || EXPLICIT_SAADAT_PATTERN_RE.test(norm);
 }
 
 function allowCablesWithEtap(signal: string, etapActive: boolean): boolean {
@@ -131,13 +146,18 @@ export function assembleChatContext(input: AssembleChatContextInput): AssembledC
   // non-cables queries → prompt unchanged). The deterministic CALC-SHEET
   // rides inside it.
   const cablesIntentActive = allowCablesWithEtap(routingSignal, etapActive) && hasCablesIntent(routingSignal);
-  const cablesContext = cablesIntentActive
-    ? (input.cablesCrossGate === true
-        ? buildCablesContextBlock(routingSignal, lang, mode, {
-            refsRouteActive: allowRefsWithEtap(routingSignal, etapActive) && hasRefsIntent(routingSignal) && routeRefsQuery(routingSignal, cablesIntentActive).docs.length > 0,
-          })
-        : buildCablesContextBlock(routingSignal, lang, mode))
-    : "";
+  let cablesContext = "";
+  if (cablesIntentActive) {
+    if (input.cablesCrossGate === true) {
+      const refsRouteActive =
+        allowRefsWithEtap(routingSignal, etapActive) &&
+        hasRefsIntent(routingSignal) &&
+        routeRefsQuery(routingSignal, cablesIntentActive).docs.length > 0;
+      cablesContext = buildCablesContextBlock(routingSignal, lang, mode, { refsRouteActive });
+    } else {
+      cablesContext = buildCablesContextBlock(routingSignal, lang, mode);
+    }
+  }
 
   // ✅ TECHNICAL REFERENCES EXPERT CORE (v1.0.0): references-intent-gated
   // block from the Saudi DPS-01 / ABB / Schneider knowledge bases + the full

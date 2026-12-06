@@ -1,6 +1,6 @@
 import { promoCodes } from "@db/schema";
 import { TRPCError } from "@trpc/server";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import { adminMutation, adminQuery, createRouter } from "./middleware";
 import { getDb } from "./queries/connection";
@@ -40,6 +40,7 @@ export const promoRouter = createRouter({
         maxUses: r.maxUses ?? 0,
         usedCount: r.usedCount ?? 0,
         status,
+        isActive: Boolean(r.isActive),
         validFrom: r.validFrom instanceof Date ? r.validFrom.toISOString() : String(r.validFrom ?? ""),
         validUntil: r.validUntil instanceof Date ? r.validUntil.toISOString() : validUntilStr,
         createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : String(r.createdAt),
@@ -59,6 +60,8 @@ export const promoRouter = createRouter({
         maxUses: z.number().int().positive(),
         expiresAt: z.string().optional(),
         validFrom: z.string().optional(),
+      }).refine((v) => v.type !== "percentage" || v.discount <= 100, {
+        message: "Percentage discount cannot exceed 100%",
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -67,12 +70,13 @@ export const promoRouter = createRouter({
       }
 
       const db = getDb();
+      const normalizedCode = input.code.trim().toUpperCase();
 
-      // Check for duplicate code
+      // Check for duplicate code (using canonical uppercase code)
       const existing = await db
         .select({ id: promoCodes.id })
         .from(promoCodes)
-        .where(eq(promoCodes.code, input.code))
+        .where(eq(promoCodes.code, normalizedCode))
         .limit(1);
 
       if (existing.length > 0) {
@@ -80,10 +84,16 @@ export const promoRouter = createRouter({
       }
 
       const validFrom = input.validFrom ? new Date(input.validFrom) : new Date();
+      if (Number.isNaN(validFrom.getTime())) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid validFrom date" });
+      }
       const validUntil = input.expiresAt ? new Date(input.expiresAt) : null;
+      if (validUntil !== null && Number.isNaN(validUntil.getTime())) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid expiration date" });
+      }
 
       await db.insert(promoCodes).values({
-        code: input.code.toUpperCase(),
+        code: normalizedCode,
         discountType: input.type,
         discountValue: String(input.discount),
         maxUses: input.maxUses,
@@ -110,22 +120,67 @@ export const promoRouter = createRouter({
         expiresAt: z.string().optional(),
         validFrom: z.string().optional(),
         isActive: z.boolean().optional(),
+      }).refine((v) => v.type !== "percentage" || v.discount === undefined || v.discount <= 100, {
+        message: "Percentage discount cannot exceed 100%",
       }),
     )
     .mutation(async ({ input }) => {
       const db = getDb();
+      const [current] = await db
+        .select({
+          id: promoCodes.id,
+          discountType: promoCodes.discountType,
+          discountValue: promoCodes.discountValue,
+        })
+        .from(promoCodes)
+        .where(eq(promoCodes.id, input.id))
+        .limit(1);
+      if (!current) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Promo code not found" });
+      }
+
+      const effectiveType = input.type ?? current.discountType;
+      const effectiveDiscount = input.discount ?? Number(current.discountValue);
+      if (effectiveType === "percentage" && effectiveDiscount > 100) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Percentage discount cannot exceed 100%" });
+      }
 
       // Build dynamic update object
       const updateData: Record<string, unknown> = {};
 
-      if (input.code !== undefined) updateData.code = input.code.toUpperCase();
+      if (input.code !== undefined) {
+        const normalizedCode = input.code.trim().toUpperCase();
+        const duplicate = await db
+          .select({ id: promoCodes.id })
+          .from(promoCodes)
+          .where(and(eq(promoCodes.code, normalizedCode), ne(promoCodes.id, input.id)))
+          .limit(1);
+        if (duplicate.length > 0) {
+          throw new TRPCError({ code: "CONFLICT", message: "Promo code already exists" });
+        }
+        updateData.code = normalizedCode;
+      }
       if (input.type !== undefined) updateData.discountType = input.type;
       if (input.discount !== undefined) updateData.discountValue = String(input.discount);
       if (input.maxUses !== undefined) updateData.maxUses = input.maxUses;
       if (input.isActive !== undefined) updateData.isActive = input.isActive;
-      if (input.validFrom !== undefined) updateData.validFrom = new Date(input.validFrom);
+      if (input.validFrom !== undefined) {
+        const parsedFrom = new Date(input.validFrom);
+        if (Number.isNaN(parsedFrom.getTime())) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid validFrom date" });
+        }
+        updateData.validFrom = parsedFrom;
+      }
       if (input.expiresAt !== undefined) {
-        updateData.validUntil = input.expiresAt ? new Date(input.expiresAt) : null;
+        if (input.expiresAt) {
+          const parsedUntil = new Date(input.expiresAt);
+          if (Number.isNaN(parsedUntil.getTime())) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid expiration date" });
+          }
+          updateData.validUntil = parsedUntil;
+        } else {
+          updateData.validUntil = null;
+        }
       }
 
       if (Object.keys(updateData).length === 0) {

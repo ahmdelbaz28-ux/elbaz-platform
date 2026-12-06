@@ -52,6 +52,11 @@ async function installRoutes(
   opts: { staleDocs: number; versionBuildId: string | null },
 ): Promise<{ docs: () => number }> {
   let docLoads = 0;
+  // Block Service Worker script fetches at BrowserContext level (page.route
+  // does not intercept SW registration / SW worker fetches in Chromium).
+  await page.context().route("**/sw.js**", async (route: Route) => {
+    await route.fulfill({ status: 404, body: "no sw in recovery tests" });
+  });
   await page.route("**/*", async (route: Route) => {
     const req = route.request();
     const url = new URL(req.url());

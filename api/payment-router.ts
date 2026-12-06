@@ -186,6 +186,58 @@ async function enrollInFreeCourse(
   };
 }
 
+async function recordPromoUsageTx(
+  tx: Parameters<Parameters<typeof withTransaction>[0]>[0],
+  promoCodeId: number | null,
+  userId: number,
+  paymentId: number | null,
+): Promise<void> {
+  if (promoCodeId === null) return;
+  await tx.insert(promoCodeUsage).values({
+    promoCodeId,
+    userId,
+    paymentId: paymentId && paymentId > 0 ? paymentId : null,
+  });
+  await tx
+    .update(promoCodes)
+    .set({ usedCount: sql`${promoCodes.usedCount} + 1` })
+    .where(eq(promoCodes.id, promoCodeId));
+}
+
+async function resolveCheckoutAmount(
+  tx: Parameters<Parameters<typeof withTransaction>[0]>[0],
+  userId: number,
+  courseId: number,
+  baseAmount: string,
+  promoCodeId?: number,
+): Promise<{ discountAmount: number; finalAmount: string; appliedPromoCodeId: number | null; effectiveIsFree: boolean }> {
+  const baseNumeric = Number.parseFloat(baseAmount);
+  if (!Number.isFinite(baseNumeric) || baseNumeric <= 0) {
+    return { discountAmount: 0, finalAmount: baseAmount, appliedPromoCodeId: null, effectiveIsFree: true };
+  }
+  if (!promoCodeId) {
+    return { discountAmount: 0, finalAmount: baseAmount, appliedPromoCodeId: null, effectiveIsFree: false };
+  }
+  const promoResult = await applyPromoCode(tx, promoCodeId, baseAmount, userId, courseId);
+  if (!promoResult) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "كود الخصم غير صالح أو منتهي الصلاحية" });
+  }
+  const effectiveNumeric = Number.parseFloat(promoResult.finalAmount);
+  return {
+    ...promoResult,
+    effectiveIsFree: !Number.isFinite(effectiveNumeric) || effectiveNumeric <= 0,
+  };
+}
+
+function isDuplicateEntryError(err: unknown): boolean {
+  let cursor: unknown = err;
+  for (let depth = 0; depth < 5 && cursor && typeof cursor === "object"; depth += 1) {
+    if ((cursor as { code?: string }).code === "ER_DUP_ENTRY") return true;
+    cursor = (cursor as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
 /**
  * Look up a payment by the client's idempotency key, scoped to the SAME user
  * (client keys are per-attempt UUIDs; user scoping also makes cross-user key
@@ -257,7 +309,7 @@ async function insertPaymentRecordingReplay(
     });
     return { kind: "inserted", insertId: payment.insertId };
   } catch (err) {
-    if ((err as { code?: string })?.code === "ER_DUP_ENTRY") {
+    if (isDuplicateEntryError(err)) {
       const [dup] = await findIdempotentPayment(tx, values.userId, values.idempotencyKey);
       return { kind: "replay", transactionId: dup?.transactionId };
     }
@@ -403,27 +455,9 @@ export const paymentRouter = createRouter({
           throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
         }
 
-        // ✅ Server-side price → FREE vs PAID classification FIRST, so a free
-        // course can never be routed into any gateway logic below.
+        // ✅ Server-side price + promo discount evaluation FIRST so inherently
+        // free courses and 100%-off promo enrollments stay free and invalid promos fail clearly.
         const amount = course.price;
-        const isFree = Number.parseFloat(amount) === 0;
-
-        // ✅ Paymob test-key guard — PAID electronic intents ONLY (2026-12-04
-        // root fix): free enrollments must succeed even while the gateway is
-        // misconfigured. The refusal is logged here (the pure helper stays
-        // log-free) and thrown as PRECONDITION_FAILED so the actionable
-        // message survives the production errorFormatter.
-        try {
-          assertLivePaymobKeyForPaidIntent({
-            isFree,
-            paymentMethod: input.paymentMethod,
-            isProduction: env.isProduction,
-            secretKey: env.PAYMOB_SECRET_KEY,
-          });
-        } catch (error) {
-          logger.error("[Payments] Refused Paymob intent: TEST secret key configured in production");
-          throw error;
-        }
 
         // ✅ Idempotency (audit run-1, payment-router.create
         // .idempotency-check-dead-prefix): the old guard looked for a
@@ -453,27 +487,37 @@ export const paymentRouter = createRouter({
           throw new TRPCError({ code: "CONFLICT", message: "Already enrolled in this course" });
         }
 
-        const transactionId = isFree
+        const {
+          discountAmount,
+          finalAmount,
+          appliedPromoCodeId,
+          effectiveIsFree,
+        } = await resolveCheckoutAmount(tx, ctx.user.id, input.courseId, amount, input.promoCodeId);
+
+        const transactionId = effectiveIsFree
           ? `FREE-${nanoid(12)}`
           : `TXN-${nanoid(16)}`;
 
-        // ✅ FIX: Server-side promo code discount calculation
-        let discountAmount = 0;
-        let finalAmount = amount;
-        let appliedPromoCodeId: number | null = null;
-
-        if (input.promoCodeId && !isFree) {
-          const promoResult = await applyPromoCode(tx, input.promoCodeId, amount, ctx.user.id, input.courseId);
-          if (promoResult) {
-            discountAmount = promoResult.discountAmount;
-            finalAmount = promoResult.finalAmount;
-            appliedPromoCodeId = promoResult.appliedPromoCodeId;
-          }
+        // ✅ Free courses (or 100%-off promos): enroll immediately, no Paymob needed
+        if (effectiveIsFree) {
+          const freeResult = await enrollInFreeCourse(tx, ctx, input, finalAmount, transactionId);
+          await recordPromoUsageTx(tx, appliedPromoCodeId, ctx.user.id, freeResult.paymentId);
+          return freeResult;
         }
 
-        // ✅ Free courses: enroll immediately, no Paymob needed
-        if (isFree) {
-          return await enrollInFreeCourse(tx, ctx, input, amount, transactionId);
+        // ✅ Paymob test-key guard — PAID electronic intents ONLY (2026-12-04
+        // root fix): free enrollments (and 100%-off promos) succeed even while
+        // the gateway is misconfigured.
+        try {
+          assertLivePaymobKeyForPaidIntent({
+            isFree: false,
+            paymentMethod: input.paymentMethod,
+            isProduction: env.isProduction,
+            secretKey: env.PAYMOB_SECRET_KEY,
+          });
+        } catch (error) {
+          logger.error("[Payments] Refused Paymob intent: TEST secret key configured in production");
+          throw error;
         }
 
         // ✅ PAID COURSES: create a Paymob intention and return the hosted-checkout URL
@@ -517,17 +561,7 @@ export const paymentRouter = createRouter({
         // global counter in the SAME transaction as the discounted payment.
         // Previously the purchase path never wrote promoCodeUsage nor bumped
         // usedCount, so both caps could never trip.
-        if (appliedPromoCodeId !== null) {
-          await tx.insert(promoCodeUsage).values({
-            promoCodeId: appliedPromoCodeId,
-            userId: ctx.user.id,
-            paymentId: Number(paymentInsertId),
-          });
-          await tx
-            .update(promoCodes)
-            .set({ usedCount: sql`${promoCodes.usedCount} + 1` })
-            .where(eq(promoCodes.id, appliedPromoCodeId));
-        }
+        await recordPromoUsageTx(tx, appliedPromoCodeId, ctx.user.id, Number(paymentInsertId));
 
         // Call Paymob: cards ride the official Intention API; mobile wallets ride
         // the classic Accept flow (this account's UIG wallet integration is
@@ -740,28 +774,24 @@ export const paymentRouter = createRouter({
         }
 
         const amount = course.price;
-        const isFree = Number.parseFloat(amount) === 0;
-        const transactionId = isFree
+
+        // ✅ Server-side promo calculation (identical to the Paymob path)
+        const {
+          discountAmount,
+          finalAmount,
+          appliedPromoCodeId,
+          effectiveIsFree,
+        } = await resolveCheckoutAmount(tx, ctx.user.id, input.courseId, amount, input.promoCodeId);
+
+        const transactionId = effectiveIsFree
           ? `FREE-${nanoid(12)}`
           : `MANUAL-${nanoid(16)}`;
 
-        // ✅ Server-side promo calculation (identical to the Paymob path)
-        let discountAmount = 0;
-        let finalAmount = amount;
-        let appliedPromoCodeId: number | null = null;
-
-        if (input.promoCodeId && !isFree) {
-          const promoResult = await applyPromoCode(tx, input.promoCodeId, amount, ctx.user.id, input.courseId);
-          if (promoResult) {
-            discountAmount = promoResult.discountAmount;
-            finalAmount = promoResult.finalAmount;
-            appliedPromoCodeId = promoResult.appliedPromoCodeId;
-          }
-        }
-
-        // ✅ Free courses: enroll immediately (no admin approval needed)
-        if (isFree) {
-          return await enrollInFreeCourse(tx, ctx, input, amount, transactionId);
+        // ✅ Free courses (or 100%-off promos): enroll immediately (no admin approval needed)
+        if (effectiveIsFree) {
+          const freeResult = await enrollInFreeCourse(tx, ctx, input, finalAmount, transactionId);
+          await recordPromoUsageTx(tx, appliedPromoCodeId, ctx.user.id, freeResult.paymentId);
+          return freeResult;
         }
 
         // ✅ Paid course → pending manual payment awaiting admin approval
@@ -785,17 +815,7 @@ export const paymentRouter = createRouter({
         }
         const paymentInsertId = paymentOutcome.insertId;
 
-        if (appliedPromoCodeId !== null) {
-          await tx.insert(promoCodeUsage).values({
-            promoCodeId: appliedPromoCodeId,
-            userId: ctx.user.id,
-            paymentId: Number(paymentInsertId),
-          });
-          await tx
-            .update(promoCodes)
-            .set({ usedCount: sql`${promoCodes.usedCount} + 1` })
-            .where(eq(promoCodes.id, appliedPromoCodeId));
-        }
+        await recordPromoUsageTx(tx, appliedPromoCodeId, ctx.user.id, Number(paymentInsertId));
 
         return {
           success: true,

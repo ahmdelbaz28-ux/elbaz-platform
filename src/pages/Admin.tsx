@@ -34,7 +34,7 @@ import { bilingual } from "@/lib/i18n";
 import { buildYouTubeThumbnailUrl, extractYouTubeId } from "@/lib/youtube-url";
 
 interface SettingItem { id?: string; key: string; value: string; section: string; type?: string; }
-interface ThemeItem { id: string; name: string; primaryColor: string; secondaryColor: string; accentColor: string; bgColor: string; textColor: string; cardBgColor: string; borderColor: string; isActive: boolean; createdAt: string; }
+interface ThemeItem { id: string; slug?: string; name: string; primaryColor: string; secondaryColor: string; accentColor: string; bgColor: string; textColor: string; cardBgColor: string; borderColor: string; isActive: boolean; createdAt: string; }
 
 /** Rows of the channel's YouTube playlist for the lesson-import dialog.
  *  OWNER RULE: this list mirrors YouTube exactly — only videos that really
@@ -110,13 +110,32 @@ function PlaylistImportList({ isRTL, onPick }: { readonly isRTL: boolean; readon
     </div>
   );
 }
-interface PromoItem { id: string; code: string; discount: number; type: "percentage" | "fixed"; maxUses: number; usedCount: number; status: "active" | "expired" | "used_up"; validFrom: string; validUntil: string; createdAt: string; }
-interface PromotionItem { id: string; titleEn: string; titleAr: string; subtitleEn: string; subtitleAr: string; discountText: string; ctaTextEn: string; ctaTextAr: string; ctaUrl: string; startDate: string; endDate: string; bgColor: string; textColor: string; buttonColor: string; position: "top" | "bottom"; showCountdown: boolean; isActive: boolean; createdAt: string; }
+interface PromoItem { id: string; code: string; discount: number; type: "percentage" | "fixed"; maxUses: number; usedCount: number; status: "scheduled" | "active" | "expired" | "used_up"; isActive?: boolean; validFrom: string; validUntil: string; createdAt: string; }
+interface PromotionItem { id: string; titleEn: string; titleAr: string; subtitleEn?: string | null; subtitleAr?: string | null; discountText?: string | null; ctaTextEn?: string | null; ctaTextAr?: string | null; ctaUrl?: string | null; startsAt: string | Date; endsAt: string | Date; bgGradientFrom?: string | null; bgGradientTo?: string | null; textColor?: string | null; position: "top" | "hero_above" | "hero_below" | "floating"; showCountdown: boolean; isActive: boolean; createdAt: string | Date; }
 interface CourseItem { id: number; slug: string; titleEn: string; titleAr: string; descriptionEn: string | null; descriptionAr: string | null; shortDescEn?: string | null; shortDescAr?: string | null; thumbnailUrl: string | null; price: number; currency: string; isFeatured: boolean; isPublished: boolean; level: string; category: number | null; studentCount: number; createdAt: Date; updatedAt: Date; }
 interface LessonItem { id: number; courseId: number; titleEn: string; titleAr: string; descriptionEn: string | null; descriptionAr: string | null; videoUrl: string | null; durationMinutes: number | null; sortOrder: number; isFree: boolean; isPublished: boolean; }
 interface CategoryItem { id: number; slug: string; nameEn: string; nameAr: string; icon?: string; sortOrder?: number; }
 interface ArticleRow { id: number; slug: string; titleAr: string; titleEn: string; excerptAr: string | null; excerptEn: string | null; contentAr: string; contentEn: string | null; coverImage: string | null; category: string; tags: string | null; authorName: string | null; isPublished: boolean; viewCount: number; readMinutes: number; sortOrder: number; publishedAt: Date | string | null; createdAt: Date; updatedAt: Date; }
-const emptyArticleForm = { id: 0, slug: "", titleAr: "", titleEn: "", excerptAr: "", excerptEn: "", contentAr: "", coverImage: "", category: "كهرباء القوى", tags: "", isPublished: false };
+const emptyArticleForm = { id: 0, slug: "", titleAr: "", titleEn: "", excerptAr: "", excerptEn: "", contentAr: "", contentEn: "", coverImage: "", category: "كهرباء القوى", tags: "", isPublished: false };
+
+function toDateInputValue(raw: string | Date | null | undefined): string {
+  if (!raw) return "";
+  const d = raw instanceof Date ? raw : new Date(raw);
+  if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  if (typeof raw === "string" && /^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+  return "";
+}
+
+function slugifyThemeName(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .trim()
+    .replaceAll(/[^a-z0-9]+/g, "-")
+    .split("-")
+    .filter(Boolean)
+    .join("-");
+  return slug || `theme-${Date.now().toString(36)}`;
+}
 
 const CMS_SECTIONS: Record<string, { labelEn: string; labelAr: string; keys: string[] }> = {
   hero: { labelEn: "Hero Section", labelAr: "قسم البطل", keys: ["titleEn", "titleAr", "subtitleEn", "subtitleAr", "ctaTextEn", "ctaTextAr", "backgroundImage"] },
@@ -357,10 +376,18 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   }, [isLoading, isAuthenticated, isAdmin, navigate]);
 
   const utils = trpc.useUtils();
+  const [usersPage, setUsersPage] = useState(1);
+  const [coursesPage, setCoursesPage] = useState(1);
+  const [ticketsPage, setTicketsPage] = useState(1);
+  const [paymentsPage, setPaymentsPage] = useState(1);
+  const [expandedTicketId, setExpandedTicketId] = useState<number | null>(null);
   const { data: stats } = trpc.admin.stats.useQuery(undefined, { enabled: !!isAdmin });
   const { data: analytics } = trpc.admin.analytics.useQuery(undefined, { enabled: !!isAdmin && activeTab === "dashboard" });
   // Also fetched on the dashboard tab — the overview's "Newest users" card reads it.
-  const { data: usersData, refetch: refetchUsers } = trpc.admin.users.useQuery(undefined, { enabled: !!isAdmin && (activeTab === "users" || activeTab === "dashboard") });
+  const { data: usersData, refetch: refetchUsers } = trpc.admin.users.useQuery(
+    { page: activeTab === "users" ? usersPage : 1, limit: 20 },
+    { enabled: !!isAdmin && (activeTab === "users" || activeTab === "dashboard") },
+  );
   // ✅ ADMIN APPROVAL GATE (owner directive, 2026-11-24): live join-request
   // queue — refreshed every 15s so the sidebar badge stays honest from any
   // tab, and the sidebar "users" badge lights up the moment someone
@@ -449,7 +476,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
       });
     }, 0);
     return () => window.clearTimeout(pruneTimer);
-  }, [pendingApprovals, pendingApprovalIds]);
+  }, [pendingApprovalIds]);
   const toggleApprovalSelection = useCallback((id: number) => {
     setSelectedApprovalIds((prev) => {
       const next = new Set(prev);
@@ -514,15 +541,22 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
     },
     onError: (err) => toast.error(err.message),
   });
-  const { data: coursesData } = trpc.admin.listCourses.useQuery(undefined, { enabled: !!isAdmin && activeTab === "courses" });
-  const { data: allTickets } = trpc.admin.tickets.useQuery(undefined, { enabled: !!isAdmin && activeTab === "tickets" });
+  const { data: coursesData } = trpc.admin.listCourses.useQuery({ page: coursesPage, limit: 20 }, { enabled: !!isAdmin && activeTab === "courses" });
+  const { data: allTickets } = trpc.admin.tickets.useQuery({ page: ticketsPage, limit: 20 }, { enabled: !!isAdmin && activeTab === "tickets" });
+  const { data: expandedTicketReplies } = trpc.admin.ticketReplies.useQuery(
+    { ticketId: expandedTicketId ?? 0 },
+    { enabled: !!isAdmin && activeTab === "tickets" && expandedTicketId !== null },
+  );
   const [feedbackRatingFilter, setFeedbackRatingFilter] = useState<"all" | "up" | "down">("all");
   const { data: chatbotFeedbackData, refetch: refetchChatbotFeedback } = trpc.admin.chatbotFeedback.useQuery(
     { limit: 100, rating: feedbackRatingFilter },
     { enabled: !!isAdmin && activeTab === "chatbot" }
   );
   // Also fetched on the dashboard tab — the overview's "Latest payments" card reads it.
-  const { data: paymentsData } = trpc.admin.payments.useQuery(undefined, { enabled: !!isAdmin && (activeTab === "payments" || activeTab === "dashboard") });
+  const { data: paymentsData } = trpc.admin.payments.useQuery(
+    { page: activeTab === "payments" ? paymentsPage : 1, limit: 20 },
+    { enabled: !!isAdmin && (activeTab === "payments" || activeTab === "dashboard") },
+  );
   const { data: manualPayDetails, refetch: refetchManualPayDetails } = trpc.payment.manualDetails.useQuery(undefined, { enabled: !!isAdmin && activeTab === "payments" });
   const { data: paymobStatusAdmin } = trpc.payment.isConfigured.useQuery(undefined, { enabled: !!isAdmin && activeTab === "payments" });
 
@@ -551,7 +585,16 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   const updateTicket = trpc.admin.updateTicketStatus.useMutation({ onSuccess: () => { utils.admin.tickets.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Ticket updated" : "تم تحديث التذكرة"); }, onError: (err) => toast.error(err.message) });
   const [replyText, setReplyText] = useState("");
   const [replyingTo, setReplyingTo] = useState<number | null>(null);
-  const replyMutation = trpc.admin.replyTicket.useMutation({ onSuccess: () => { setReplyText(""); setReplyingTo(null); utils.admin.tickets.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Reply sent" : "تم إرسال الرد"); }, onError: (err) => toast.error(err.message) });
+  const replyMutation = trpc.admin.replyTicket.useMutation({
+    onSuccess: (_data, variables) => {
+      setReplyText("");
+      setReplyingTo(null);
+      utils.admin.tickets.invalidate().catch(() => {});
+      utils.admin.ticketReplies.invalidate({ ticketId: variables.ticketId }).catch(() => {});
+      toast.success(lang === "en" ? "Reply sent" : "تم إرسال الرد");
+    },
+    onError: (err) => toast.error(err.message),
+  });
   const updateUserRole = trpc.admin.updateUserRole.useMutation({ onSuccess: () => { utils.admin.users.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Role updated" : "تم تحديث الدور"); }, onError: (err) => toast.error(err.message) });
   const updateCourse = trpc.admin.updateCourse.useMutation({ onSuccess: () => { utils.admin.listCourses.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Course updated" : "تم تحديث الكورس"); }, onError: (err) => toast.error(err.message) });
   const { data: adminCategories } = trpc.course.categories.useQuery(undefined, { enabled: !!isAdmin && activeTab === "courses" });
@@ -683,7 +726,10 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
     const optionsEn = quizForm.optionsEn.split("\n").map((s) => s.trim()).filter(Boolean);
     if (!quizForm.questionAr.trim() || !quizForm.questionEn.trim()) { toast.error(isRTL ? "نص السؤال مطلوب باللغتين" : "Both question texts are required"); return; }
     if (optionsAr.length < 2 || optionsEn.length < 2) { toast.error(isRTL ? "خياران على الأقل لكل لغة" : "At least 2 options per language"); return; }
-    if (quizForm.correctIndex >= optionsAr.length) { toast.error(isRTL ? "الإجابة الصحيحة خارج نطاق الخيارات" : "Correct answer is out of range"); return; }
+    if (quizForm.correctIndex < 0 || quizForm.correctIndex >= optionsAr.length || quizForm.correctIndex >= optionsEn.length) {
+      toast.error(isRTL ? "الإجابة الصحيحة خارج نطاق الخيارات" : "Correct answer is out of range");
+      return;
+    }
     const payload = { questionAr: quizForm.questionAr.trim(), questionEn: quizForm.questionEn.trim(), optionsAr, optionsEn, correctIndex: quizForm.correctIndex, points: quizForm.points };
     if (!quizLesson) return;
     if (quizForm.id) updateQuizQuestion.mutate({ id: quizForm.id, ...payload });
@@ -859,7 +905,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   const [themeDialogOpen, setThemeDialogOpen] = useState(false);
   const [editingTheme, setEditingTheme] = useState<Partial<ThemeItem> | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
-  const blankTheme: Partial<ThemeItem> = { name: "", primaryColor: "#06b6d4", secondaryColor: "#0e7490", accentColor: "#22d3ee", bgColor: "#0a0e17", textColor: "#f0f4f8", cardBgColor: "#111827", borderColor: "#1f2d44" };
+  const blankTheme: Partial<ThemeItem> = { name: "", slug: "", primaryColor: "#06b6d4", secondaryColor: "#0e7490", accentColor: "#22d3ee", bgColor: "#0a0e17", textColor: "#f0f4f8", cardBgColor: "#111827", borderColor: "#1f2d44" };
 
   /* Promos */
   const { data: promoCodes } = trpc.promo.list.useQuery(undefined, { enabled: !!isAdmin && activeTab === "promos" });
@@ -949,6 +995,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
     open: "bg-[rgba(16,185,129,0.15)] text-emerald-500",
     in_progress: "bg-accent-secondary/15 text-accent-secondary",
     resolved: "bg-[rgba(34,211,238,0.15)] text-[#22d3ee]",
+    closed: "bg-[#1a2233] text-text-muted",
   };
   const paymentStatusBadgeClass: Record<string, string> = {
     completed: "bg-[rgba(16,185,129,0.15)] text-emerald-500",
@@ -1117,7 +1164,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
           shrink to the real viewport; wide children (tables, long URLs) now
           scroll inside their own overflow-x-auto wrappers instead of
           breaking the page layout. */}
-      <main className="min-w-0 flex-1 transition-all" style={{ marginLeft: isDesktop ? collapsedSidebarWidth : 0 }}>
+      <div className="min-w-0 flex-1 transition-all" style={{ marginLeft: isDesktop ? collapsedSidebarWidth : 0 }}>
         {/* Mobile top bar with back arrow + hamburger to open the drawer */}
         <div className="sticky top-0 z-30 flex items-center gap-1 border-b border-border bg-[rgba(10,14,23,0.9)] backdrop-blur-xl px-3 py-3 lg:hidden">
           {/* ✅ BACK ARROW (owner report 2026-12-01): one-tap return to the
@@ -1354,7 +1401,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                   <div className="flex items-center justify-between">
                     <div>
                       <h1 className="text-2xl font-bold text-foreground">{t("totalUsers")}</h1>
-                      <p className="text-sm text-text-muted mt-1">{allUsers.length} {isRTL ? "مستخدم" : "users"}</p>
+                      <p className="text-sm text-text-muted mt-1">{usersData?.total ?? allUsers.length} {isRTL ? "مستخدم" : "users"}</p>
                     </div>
                   </div>
 
@@ -1385,8 +1432,8 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                             WHOLE visible queue (up to 200) for a one-shot
                             approve/reject (owner directive 2026-12-01). */}
                         {pendingApprovals.length > 0 && (
-                          <label
-                            className="ms-1 flex cursor-pointer items-center gap-1.5 text-xs font-medium text-text-secondary select-none"
+                          <div
+                            className="ms-1 flex items-center gap-1.5 text-xs font-medium text-text-secondary select-none"
                             data-testid="approval-select-all-label"
                           >
                             <Checkbox
@@ -1396,8 +1443,14 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                               aria-label={isRTL ? "تحديد كل الطلبات المعروضة" : "Select all displayed requests"}
                               className="size-4 rounded border-amber-400/60 bg-[rgba(245,158,11,0.05)] transition-all data-[state=checked]:border-amber-400 data-[state=checked]:bg-amber-400 data-[state=checked]:text-[#04121c] data-[state=checked]:shadow-[0_0_8px_rgba(245,158,11,0.55)]"
                             />
-                            {isRTL ? "تحديد الكل" : "Select all"}
-                          </label>
+                            <button
+                              type="button"
+                              onClick={() => toggleAllApprovalSelection()}
+                              className="cursor-pointer hover:text-foreground"
+                            >
+                              {isRTL ? "تحديد الكل" : "Select all"}
+                            </button>
+                          </div>
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
@@ -1761,6 +1814,17 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                     </table>
                     </div>
                   </div>
+                  {(usersData?.total ?? 0) > 20 && (
+                    <div className="flex items-center justify-center gap-2">
+                      <Button size="sm" variant="outline" disabled={usersPage <= 1} onClick={() => setUsersPage((p) => Math.max(1, p - 1))} className="h-8 border-border">
+                        <ChevronRight className="h-3.5 w-3.5" />{isRTL ? "السابق" : "Previous"}
+                      </Button>
+                      <span className="text-xs text-text-muted">{usersPage}</span>
+                      <Button size="sm" variant="outline" disabled={usersPage * 20 >= (usersData?.total ?? 0)} onClick={() => setUsersPage((p) => p + 1)} className="h-8 border-border">
+                        {isRTL ? "التالي" : "Next"}<ChevronLeft className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1770,7 +1834,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                   <div className="flex items-start justify-between gap-4 flex-wrap">
                     <div>
                       <h1 className="text-2xl font-bold text-foreground">{isRTL ? "إدارة الكورسات" : "Course Management"}</h1>
-                      <p className="text-sm text-text-muted mt-1">{allCourses.length} {isRTL ? "كورس" : "courses"}</p>
+                      <p className="text-sm text-text-muted mt-1">{(coursesData as { total?: number } | undefined)?.total ?? allCourses.length} {isRTL ? "كورس" : "courses"}</p>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       <Button variant="outline" onClick={() => setShowCats(true)} className="border-border text-accent-secondary hover:bg-[rgba(6,182,212,0.06)]" data-testid="manage-categories">
@@ -1956,6 +2020,17 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                       </motion.div>
                     ))}
                   </div>
+                  {((coursesData as { total?: number } | undefined)?.total ?? 0) > 20 && (
+                    <div className="flex items-center justify-center gap-2">
+                      <Button size="sm" variant="outline" disabled={coursesPage <= 1} onClick={() => setCoursesPage((p) => Math.max(1, p - 1))} className="h-8 border-border">
+                        <ChevronRight className="h-3.5 w-3.5" />{isRTL ? "السابق" : "Previous"}
+                      </Button>
+                      <span className="text-xs text-text-muted">{coursesPage}</span>
+                      <Button size="sm" variant="outline" disabled={coursesPage * 20 >= ((coursesData as { total?: number } | undefined)?.total ?? 0)} onClick={() => setCoursesPage((p) => p + 1)} className="h-8 border-border">
+                        {isRTL ? "التالي" : "Next"}<ChevronLeft className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2183,7 +2258,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                 <div className="space-y-6">
                   <div>
                     <h1 className="text-2xl font-bold text-foreground">{t("allTickets")}</h1>
-                    <p className="text-sm text-text-muted mt-1">{(allTickets || []).length} {isRTL ? "تذكرة" : "tickets"}</p>
+                    <p className="text-sm text-text-muted mt-1">{(allTickets || []).length} {isRTL ? "تذكرة" : "tickets"}{ticketsPage > 1 ? ` · ${isRTL ? "صفحة" : "Page"} ${ticketsPage}` : ""}</p>
                   </div>
                   <div className="space-y-4">
                     {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
@@ -2197,27 +2272,62 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                               <span className="text-xs text-text-faint">{ticket.createdAt ? formatDate(ticket.createdAt, lang) : ""}</span>
                             </div>
                             <h3 className="mt-2 font-medium text-foreground">{ticket.subject}</h3>
-                            <p className="mt-1 text-sm text-text-muted line-clamp-2">{ticket.message}</p>
+                            <p className="mt-1 text-sm text-text-muted line-clamp-3">{ticket.message}</p>
                           </div>
-                          <div className="flex shrink-0 gap-2">
+                          <div className="flex flex-wrap shrink-0 gap-2">
                             {ticket.status === "open" && <Button size="sm" variant="ghost" onClick={() => updateTicket.mutate({ id: ticket.id, status: "in_progress" })} className="text-accent-secondary hover:bg-[rgba(6,182,212,0.05)]"><CheckCircle className="mr-1 h-4 w-4" />{isRTL ? "بدء" : "Start"}</Button>}
-                            {ticket.status === "in_progress" && <Button size="sm" variant="ghost" onClick={() => updateTicket.mutate({ id: ticket.id, status: "resolved" })} className="text-emerald-500 hover:bg-[rgba(16,185,129,0.05)]"><CheckCircle className="mr-1 h-4 w-4" />{isRTL ? "حل" : "Resolve"}</Button>}
+                            {(ticket.status === "open" || ticket.status === "in_progress") && <Button size="sm" variant="ghost" onClick={() => updateTicket.mutate({ id: ticket.id, status: "resolved" })} className="text-emerald-500 hover:bg-[rgba(16,185,129,0.05)]"><CheckCircle className="mr-1 h-4 w-4" />{isRTL ? "حل" : "Resolve"}</Button>}
+                            {ticket.status !== "closed" && <Button size="sm" variant="ghost" onClick={() => updateTicket.mutate({ id: ticket.id, status: "closed" })} className="text-text-muted hover:bg-white/5">{isRTL ? "إغلاق" : "Close"}</Button>}
+                            {(ticket.status === "resolved" || ticket.status === "closed") && <Button size="sm" variant="ghost" onClick={() => updateTicket.mutate({ id: ticket.id, status: "open" })} className="text-amber-400 hover:bg-[rgba(245,158,11,0.08)]">{isRTL ? "إعادة فتح" : "Reopen"}</Button>}
                           </div>
                         </div>
-                        <div className="mt-3">
+                        {expandedTicketId === ticket.id && (
+                          <div className="mt-3 space-y-2 rounded-lg border border-border/70 bg-background/60 p-3">
+                            {(expandedTicketReplies ?? []).length === 0 ? (
+                              <p className="text-xs text-text-faint">{isRTL ? "لا توجد ردود بعد" : "No replies yet"}</p>
+                            ) : (
+                              (expandedTicketReplies ?? []).map((reply) => (
+                                <div key={reply.id} className="rounded-md border border-border/50 bg-primary/60 p-2.5 text-xs">
+                                  <div className="flex items-center justify-between gap-2 text-text-faint mb-1">
+                                    <span className={reply.isAdminReply ? "font-semibold text-accent-secondary" : "font-semibold text-foreground"}>
+                                      {reply.isAdminReply ? (isRTL ? "رد الإدارة" : "Admin") : (isRTL ? "المستخدم" : "User")}
+                                    </span>
+                                    <span>{reply.createdAt ? formatDate(reply.createdAt, lang) : ""}</span>
+                                  </div>
+                                  <p className="text-foreground whitespace-pre-wrap">{reply.message}</p>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        )}
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                          <Button size="sm" variant="ghost" onClick={() => setExpandedTicketId((cur) => (cur === ticket.id ? null : ticket.id))} className="text-xs text-text-muted hover:text-foreground">
+                            {expandedTicketId === ticket.id ? (isRTL ? "إخفاء الردود" : "Hide replies") : (isRTL ? "عرض الردود" : "View replies")}
+                          </Button>
                           {replyingTo === ticket.id ? (
-                            <div className="flex gap-2">
+                            <div className="flex flex-1 min-w-[220px] gap-2">
                               <Input value={replyText} onChange={(e) => setReplyText(e.target.value)} placeholder={isRTL ? "اكتب رداً..." : "Write a reply..."} className="flex-1 border-border bg-background text-foreground" />
                               <Button size="sm" onClick={() => replyMutation.mutate({ ticketId: ticket.id, message: replyText })} disabled={!replyText.trim()} className="bg-[#06b6d4] text-background">{t("send")}</Button>
                               <Button size="sm" variant="ghost" onClick={() => setReplyingTo(null)} className="text-text-muted">{t("cancel")}</Button>
                             </div>
                           ) : (
-                            <Button size="sm" variant="ghost" onClick={() => setReplyingTo(ticket.id)} className="text-xs text-accent-secondary hover:bg-[rgba(6,182,212,0.05)]">{isRTL ? "رد" : "Reply"}</Button>
+                            <Button size="sm" variant="ghost" onClick={() => { setReplyingTo(ticket.id); setExpandedTicketId(ticket.id); }} className="text-xs text-accent-secondary hover:bg-[rgba(6,182,212,0.05)]">{isRTL ? "رد" : "Reply"}</Button>
                           )}
                         </div>
                       </motion.div>
                     ))}
                   </div>
+                  {(ticketsPage > 1 || (allTickets || []).length >= 20) && (
+                    <div className="flex items-center justify-center gap-2">
+                      <Button size="sm" variant="outline" disabled={ticketsPage <= 1} onClick={() => setTicketsPage((p) => Math.max(1, p - 1))} className="h-8 border-border">
+                        <ChevronRight className="h-3.5 w-3.5" />{isRTL ? "السابق" : "Previous"}
+                      </Button>
+                      <span className="text-xs text-text-muted">{ticketsPage}</span>
+                      <Button size="sm" variant="outline" disabled={(allTickets || []).length < 20} onClick={() => setTicketsPage((p) => p + 1)} className="h-8 border-border">
+                        {isRTL ? "التالي" : "Next"}<ChevronLeft className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2226,7 +2336,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                 <div className="space-y-6">
                   <div>
                     <h1 className="text-2xl font-bold text-foreground">{isRTL ? "سجل المدفوعات" : "Payment History"}</h1>
-                    <p className="text-sm text-text-muted mt-1">{allPayments.length} {isRTL ? "معاملة" : "transactions"}</p>
+                    <p className="text-sm text-text-muted mt-1">{paymentsData?.total ?? allPayments.length} {isRTL ? "معاملة" : "transactions"}</p>
                   </div>
 
                   {/* ✅ Payment gateway status + manual transfer details editor */}
@@ -2375,7 +2485,11 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                                     size="sm"
                                     variant="outline"
                                     className="border-[rgba(244,63,94,0.4)] text-destructive hover:bg-[rgba(244,63,94,0.1)]"
-                                    onClick={() => rejectManualPayment.mutate({ paymentId: p.id })}
+                                    onClick={() => {
+                                      const reason = window.prompt(isRTL ? "سبب الرفض (اختياري):" : "Rejection reason (optional):", "");
+                                      if (reason === null) return;
+                                      rejectManualPayment.mutate({ paymentId: p.id, reason: reason.trim() || undefined });
+                                    }}
                                     disabled={rejectManualPayment.isPending}
                                   >
                                     {isRTL ? "رفض" : "Reject"}
@@ -2392,6 +2506,17 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                     </table>
                     </div>
                   </div>
+                  {(paymentsData?.total ?? 0) > 20 && (
+                    <div className="flex items-center justify-center gap-2">
+                      <Button size="sm" variant="outline" disabled={paymentsPage <= 1} onClick={() => setPaymentsPage((p) => Math.max(1, p - 1))} className="h-8 border-border">
+                        <ChevronRight className="h-3.5 w-3.5" />{isRTL ? "السابق" : "Previous"}
+                      </Button>
+                      <span className="text-xs text-text-muted">{paymentsPage}</span>
+                      <Button size="sm" variant="outline" disabled={paymentsPage * 20 >= (paymentsData?.total ?? 0)} onClick={() => setPaymentsPage((p) => p + 1)} className="h-8 border-border">
+                        {isRTL ? "التالي" : "Next"}<ChevronLeft className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2717,7 +2842,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                       <h1 className="text-2xl font-bold text-foreground">{isRTL ? "العروض الترويجية" : "Promotions"}</h1>
                       <p className="text-sm text-text-muted mt-1">{(promotions || []).length} {isRTL ? "عرض" : "promotions"}</p>
                     </div>
-                    <Button onClick={() => { setEditingPromotion({ titleEn: "", titleAr: "", subtitleEn: "", subtitleAr: "", discountText: "", ctaTextEn: "", ctaTextAr: "", ctaUrl: "", startDate: "", endDate: "", bgColor: "#06b6d4", textColor: "#ffffff", buttonColor: "#0a0e17", position: "top", showCountdown: true, isActive: true }); setShowPromotionForm(true); }} className="bg-[#06b6d4] text-background hover:bg-[#22d3ee]"><Plus className="mr-2 h-4 w-4" />{isRTL ? "إنشاء عرض" : "Create Promotion"}</Button>
+                    <Button onClick={() => { setEditingPromotion({ titleEn: "", titleAr: "", subtitleEn: "", subtitleAr: "", discountText: "", ctaTextEn: "", ctaTextAr: "", ctaUrl: "", startsAt: toDateInputValue(new Date()), endsAt: "", bgGradientFrom: "#06b6d4", bgGradientTo: "#8b5cf6", textColor: "#ffffff", position: "top", showCountdown: true, isActive: true }); setShowPromotionForm(true); }} className="bg-[#06b6d4] text-background hover:bg-[#22d3ee]"><Plus className="mr-2 h-4 w-4" />{isRTL ? "إنشاء عرض" : "Create Promotion"}</Button>
                   </div>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
@@ -2880,7 +3005,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
             </motion.div>
           </AnimatePresence>
         </div>
-      </main>
+      </div>
 
       {/* ═══════════════════ DIALOGS ═══════════════════ */}
 
@@ -2893,6 +3018,12 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
               <Label className="text-text-muted">{isRTL ? "اسم الثيم" : "Theme Name"}</Label>
               <Input value={editingTheme?.name || ""} onChange={(e) => setEditingTheme((prev) => (prev ? { ...prev, name: e.target.value } : prev))} className="border-border bg-background text-foreground" />
             </div>
+            {!editingTheme?.id && (
+              <div className="grid gap-1.5">
+                <Label className="text-text-muted">{isRTL ? "المعرّف (Slug — اختياري)" : "Slug (optional)"}</Label>
+                <Input value={editingTheme?.slug || ""} onChange={(e) => setEditingTheme((prev) => (prev ? { ...prev, slug: e.target.value } : prev))} placeholder={editingTheme?.name ? slugifyThemeName(editingTheme.name) : "custom-theme"} dir="ltr" className="border-border bg-background text-foreground" />
+              </div>
+            )}
             {(["primaryColor", "secondaryColor", "accentColor", "bgColor", "textColor", "cardBgColor", "borderColor"] as const).map((field) => (
               <div key={field} className="grid gap-1.5">
                 <Label className="text-text-muted">{field.replaceAll(/([A-Z])/g, " $1")}</Label>
@@ -2905,8 +3036,31 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setThemeDialogOpen(false)} className="border-border text-text-muted">{isRTL ? "إلغاء" : "Cancel"}</Button>
-            {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-            <Button onClick={() => { if (editingTheme?.id) updateTheme.mutate(editingTheme as any); else createTheme.mutate(editingTheme as any); }} className="bg-[#06b6d4] text-background">{isRTL ? "حفظ" : "Save"}</Button>
+            <Button
+              onClick={() => {
+                const name = editingTheme?.name?.trim() || "";
+                if (!name) { toast.error(isRTL ? "اسم الثيم مطلوب" : "Theme name is required"); return; }
+                const colorPayload = {
+                  name,
+                  primaryColor: editingTheme?.primaryColor || "#06b6d4",
+                  secondaryColor: editingTheme?.secondaryColor || "#0891b2",
+                  accentColor: editingTheme?.accentColor || "#f59e0b",
+                  bgColor: editingTheme?.bgColor || "#0a0e17",
+                  cardBgColor: editingTheme?.cardBgColor || "#111827",
+                  textColor: editingTheme?.textColor || "#f0f4f8",
+                  borderColor: editingTheme?.borderColor || "#1f2d44",
+                };
+                if (editingTheme?.id) {
+                  updateTheme.mutate({ id: Number(editingTheme.id), ...colorPayload });
+                } else {
+                  const slug = slugifyThemeName(editingTheme?.slug?.trim() || name);
+                  createTheme.mutate({ slug, ...colorPayload });
+                }
+              }}
+              className="bg-[#06b6d4] text-background"
+            >
+              {isRTL ? "حفظ" : "Save"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -2929,14 +3083,61 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
           <div className="space-y-4">
             <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "الكود" : "Code"}</Label><Input value={editingPromo?.code || ""} onChange={(e) => setEditingPromo((p) => (p ? { ...p, code: e.target.value } : p))} className="border-border bg-background text-foreground" dir="ltr" /></div>
             <div className="grid grid-cols-2 gap-4">
-              <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "الخصم" : "Discount"}</Label><Input type="number" value={editingPromo?.discount || 0} onChange={(e) => setEditingPromo((p) => (p ? { ...p, discount: Number(e.target.value) } : p))} className="border-border bg-background text-foreground" /></div>
+              <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "الخصم" : "Discount"}</Label><Input type="number" min={1} max={editingPromo?.type === "percentage" ? 100 : undefined} value={editingPromo?.discount || 0} onChange={(e) => setEditingPromo((p) => (p ? { ...p, discount: Number(e.target.value) } : p))} className="border-border bg-background text-foreground" /></div>
               <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "النوع" : "Type"}</Label><Select value={editingPromo?.type || "percentage"} onValueChange={(v) => setEditingPromo((p) => (p ? { ...p, type: v as "percentage" | "fixed" } : p))}><SelectTrigger className="border-border bg-background text-foreground"><SelectValue /></SelectTrigger><SelectContent className="border-border bg-primary"><SelectItem value="percentage" className="text-foreground">{isRTL ? "نسبة مئوية" : "Percentage"}</SelectItem><SelectItem value="fixed" className="text-foreground">{isRTL ? "مبلغ ثابت" : "Fixed"}</SelectItem></SelectContent></Select></div>
             </div>
-            <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "الحد الأقصى للاستخدامات" : "Max Uses"}</Label><Input type="number" value={editingPromo?.maxUses || 100} onChange={(e) => setEditingPromo((p) => (p ? { ...p, maxUses: Number(e.target.value) } : p))} className="border-border bg-background text-foreground" /></div>
+            <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "الحد الأقصى للاستخدامات" : "Max Uses"}</Label><Input type="number" min={1} value={editingPromo?.maxUses || 100} onChange={(e) => setEditingPromo((p) => (p ? { ...p, maxUses: Number(e.target.value) } : p))} className="border-border bg-background text-foreground" /></div>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "يبدأ من (اختياري)" : "Valid From (optional)"}</Label><Input type="date" value={toDateInputValue(editingPromo?.validFrom)} onChange={(e) => setEditingPromo((p) => (p ? { ...p, validFrom: e.target.value } : p))} className="border-border bg-background text-foreground" /></div>
+              <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "تاريخ الانتهاء (اختياري)" : "Expires At (optional)"}</Label><Input type="date" value={toDateInputValue(editingPromo?.validUntil)} onChange={(e) => setEditingPromo((p) => (p ? { ...p, validUntil: e.target.value } : p))} className="border-border bg-background text-foreground" /></div>
+            </div>
+            {editingPromo?.id && (
+              <div className="flex items-center gap-3">
+                <Switch checked={editingPromo.isActive ?? editingPromo.status === "active"} onCheckedChange={(v) => setEditingPromo((p) => (p ? { ...p, isActive: v } : p))} />
+                <Label className="text-text-muted">{isRTL ? "مفعّل" : "Active"}</Label>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowPromoForm(false)} className="border-border text-text-muted">{isRTL ? "إلغاء" : "Cancel"}</Button>
-            <Button onClick={() => { if (editingPromo?.id) updatePromo.mutate({ id: Number(editingPromo.id), code: editingPromo.code!, discount: editingPromo.discount!, type: editingPromo.type!, maxUses: editingPromo.maxUses!, expiresAt: editingPromo.validUntil || undefined, validFrom: editingPromo.validFrom || undefined, isActive: editingPromo.status === "active" }); else createPromo.mutate({ code: editingPromo!.code!, discount: editingPromo!.discount!, type: editingPromo!.type!, maxUses: editingPromo!.maxUses!, expiresAt: editingPromo!.validUntil || undefined, validFrom: editingPromo!.validFrom || undefined }); }} className="bg-[#06b6d4] text-background">{isRTL ? "حفظ" : "Save"}</Button>
+            <Button
+              onClick={() => {
+                const code = editingPromo?.code?.trim() || "";
+                const discount = Number(editingPromo?.discount ?? 0);
+                const promoType = editingPromo?.type || "percentage";
+                const maxUses = Number(editingPromo?.maxUses ?? 1);
+                if (code.length < 2) { toast.error(isRTL ? "الكود يجب أن يكون حرفين على الأقل" : "Code must be at least 2 characters"); return; }
+                if (!Number.isFinite(discount) || discount <= 0) { toast.error(isRTL ? "قيمة الخصم يجب أن تكون أكبر من صفر" : "Discount must be positive"); return; }
+                if (promoType === "percentage" && discount > 100) { toast.error(isRTL ? "النسبة لا يمكن أن تتجاوز 100%" : "Percentage cannot exceed 100%"); return; }
+                if (!Number.isFinite(maxUses) || maxUses < 1) { toast.error(isRTL ? "الحد الأقصى يجب أن يكون 1 على الأقل" : "Max uses must be at least 1"); return; }
+                const validFromVal = editingPromo?.validFrom ? toDateInputValue(editingPromo.validFrom) : undefined;
+                const expiresAtVal = editingPromo?.validUntil ? toDateInputValue(editingPromo.validUntil) : "";
+                if (editingPromo?.id) {
+                  updatePromo.mutate({
+                    id: Number(editingPromo.id),
+                    code,
+                    discount,
+                    type: promoType,
+                    maxUses: Math.floor(maxUses),
+                    expiresAt: expiresAtVal,
+                    validFrom: validFromVal || undefined,
+                    isActive: editingPromo.isActive ?? editingPromo.status === "active",
+                  });
+                } else {
+                  createPromo.mutate({
+                    code,
+                    discount,
+                    type: promoType,
+                    maxUses: Math.floor(maxUses),
+                    expiresAt: expiresAtVal || undefined,
+                    validFrom: validFromVal || undefined,
+                  });
+                }
+              }}
+              className="bg-[#06b6d4] text-background"
+            >
+              {isRTL ? "حفظ" : "Save"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -2948,19 +3149,70 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
           <div className="space-y-4">
             <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "العنوان (إنجليزي)" : "Title (English)"}</Label><Input value={editingPromotion?.titleEn || ""} onChange={(e) => setEditingPromotion((p) => (p ? { ...p, titleEn: e.target.value } : p))} className="border-border bg-background text-foreground" dir="ltr" /></div>
             <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "العنوان (عربي)" : "Title (Arabic)"}</Label><Input value={editingPromotion?.titleAr || ""} onChange={(e) => setEditingPromotion((p) => (p ? { ...p, titleAr: e.target.value } : p))} className="border-border bg-background text-foreground" dir="rtl" /></div>
-            <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "الوصف (إنجليزي)" : "Subtitle (English)"}</Label><Input value={editingPromotion?.subtitleEn || ""} onChange={(e) => setEditingPromotion((p) => (p ? { ...p, subtitleEn: e.target.value } : p))} className="border-border bg-background text-foreground" dir="ltr" /></div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "الوصف (عربي)" : "Subtitle (Arabic)"}</Label><Input value={editingPromotion?.subtitleAr || ""} onChange={(e) => setEditingPromotion((p) => (p ? { ...p, subtitleAr: e.target.value } : p))} className="border-border bg-background text-foreground" dir="rtl" /></div>
+              <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "الوصف (إنجليزي)" : "Subtitle (English)"}</Label><Input value={editingPromotion?.subtitleEn || ""} onChange={(e) => setEditingPromotion((p) => (p ? { ...p, subtitleEn: e.target.value } : p))} className="border-border bg-background text-foreground" dir="ltr" /></div>
+            </div>
             <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "نص الخصم" : "Discount Text"}</Label><Input value={editingPromotion?.discountText || ""} onChange={(e) => setEditingPromotion((p) => (p ? { ...p, discountText: e.target.value } : p))} className="border-border bg-background text-foreground" dir="ltr" /></div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "نص الزر (عربي)" : "CTA Text (Arabic)"}</Label><Input value={editingPromotion?.ctaTextAr || ""} onChange={(e) => setEditingPromotion((p) => (p ? { ...p, ctaTextAr: e.target.value } : p))} className="border-border bg-background text-foreground" dir="rtl" /></div>
+              <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "نص الزر (إنجليزي)" : "CTA Text (English)"}</Label><Input value={editingPromotion?.ctaTextEn || ""} onChange={(e) => setEditingPromotion((p) => (p ? { ...p, ctaTextEn: e.target.value } : p))} className="border-border bg-background text-foreground" dir="ltr" /></div>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "رابط الزر (CTA URL)" : "CTA URL"}</Label><Input value={editingPromotion?.ctaUrl || ""} onChange={(e) => setEditingPromotion((p) => (p ? { ...p, ctaUrl: e.target.value } : p))} placeholder="/courses" dir="ltr" className="border-border bg-background text-foreground" /></div>
+              <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "الموضع" : "Position"}</Label><Select value={editingPromotion?.position || "top"} onValueChange={(v) => setEditingPromotion((p) => (p ? { ...p, position: v as PromotionItem["position"] } : p))}><SelectTrigger className="border-border bg-background text-foreground"><SelectValue /></SelectTrigger><SelectContent className="border-border bg-primary"><SelectItem value="top" className="text-foreground">Top Banner</SelectItem><SelectItem value="hero_above" className="text-foreground">Hero Above</SelectItem><SelectItem value="hero_below" className="text-foreground">Hero Below</SelectItem><SelectItem value="floating" className="text-foreground">Floating</SelectItem></SelectContent></Select></div>
+            </div>
             <div className="grid grid-cols-2 gap-4">
-              <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "تاريخ البداية" : "Start Date"}</Label><Input type="date" value={editingPromotion?.startDate || ""} onChange={(e) => setEditingPromotion((p) => (p ? { ...p, startDate: e.target.value } : p))} className="border-border bg-background text-foreground" /></div>
-              <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "تاريخ النهاية" : "End Date"}</Label><Input type="date" value={editingPromotion?.endDate || ""} onChange={(e) => setEditingPromotion((p) => (p ? { ...p, endDate: e.target.value } : p))} className="border-border bg-background text-foreground" /></div>
+              <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "تاريخ البداية" : "Start Date"}</Label><Input type="date" value={toDateInputValue(editingPromotion?.startsAt)} onChange={(e) => setEditingPromotion((p) => (p ? { ...p, startsAt: e.target.value } : p))} className="border-border bg-background text-foreground" /></div>
+              <div className="grid gap-1.5"><Label className="text-text-muted">{isRTL ? "تاريخ النهاية" : "End Date"}</Label><Input type="date" value={toDateInputValue(editingPromotion?.endsAt)} onChange={(e) => setEditingPromotion((p) => (p ? { ...p, endsAt: e.target.value } : p))} className="border-border bg-background text-foreground" /></div>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div className="grid gap-1.5"><Label className="text-text-muted text-xs">{isRTL ? "لون البداية" : "Gradient From"}</Label><input type="color" value={editingPromotion?.bgGradientFrom || "#06b6d4"} onChange={(e) => setEditingPromotion((p) => (p ? { ...p, bgGradientFrom: e.target.value } : p))} className="h-9 w-full cursor-pointer rounded border border-border bg-background" /></div>
+              <div className="grid gap-1.5"><Label className="text-text-muted text-xs">{isRTL ? "لون النهاية" : "Gradient To"}</Label><input type="color" value={editingPromotion?.bgGradientTo || "#8b5cf6"} onChange={(e) => setEditingPromotion((p) => (p ? { ...p, bgGradientTo: e.target.value } : p))} className="h-9 w-full cursor-pointer rounded border border-border bg-background" /></div>
+              <div className="grid gap-1.5"><Label className="text-text-muted text-xs">{isRTL ? "لون النص" : "Text Color"}</Label><input type="color" value={editingPromotion?.textColor || "#ffffff"} onChange={(e) => setEditingPromotion((p) => (p ? { ...p, textColor: e.target.value } : p))} className="h-9 w-full cursor-pointer rounded border border-border bg-background" /></div>
             </div>
             <div className="flex items-center gap-3"><Switch checked={editingPromotion?.showCountdown ?? true} onCheckedChange={(v) => setEditingPromotion((p) => (p ? { ...p, showCountdown: v } : p))} /><Label className="text-text-muted">{isRTL ? "إظهار العد التنازلي" : "Show Countdown"}</Label></div>
             <div className="flex items-center gap-3"><Switch checked={editingPromotion?.isActive ?? true} onCheckedChange={(v) => setEditingPromotion((p) => (p ? { ...p, isActive: v } : p))} /><Label className="text-text-muted">{isRTL ? "نشط" : "Active"}</Label></div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowPromotionForm(false)} className="border-border text-text-muted">{isRTL ? "إلغاء" : "Cancel"}</Button>
-            {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-            <Button onClick={() => { if (editingPromotion?.id) updatePromotion.mutate(editingPromotion as any); else createPromotion.mutate({ ...editingPromotion!, startsAt: editingPromotion!.startDate, endsAt: editingPromotion!.endDate } as any); }} className="bg-[#06b6d4] text-background">{isRTL ? "حفظ" : "Save"}</Button>
+            <Button
+              onClick={() => {
+                const titleEn = editingPromotion?.titleEn?.trim() || "";
+                const titleAr = editingPromotion?.titleAr?.trim() || "";
+                const startsAt = toDateInputValue(editingPromotion?.startsAt);
+                const endsAt = toDateInputValue(editingPromotion?.endsAt);
+                if (!titleEn || !titleAr) { toast.error(isRTL ? "العنوان مطلوب بالعربي والإنجليزي" : "English and Arabic titles are required"); return; }
+                if (!startsAt || !endsAt) { toast.error(isRTL ? "تاريخ البداية والنهاية مطلوبان" : "Start and end dates are required"); return; }
+                if (new Date(endsAt) < new Date(startsAt)) { toast.error(isRTL ? "تاريخ النهاية يجب أن يكون بعد البداية" : "End date must be after start date"); return; }
+                const payload = {
+                  titleEn,
+                  titleAr,
+                  subtitleEn: editingPromotion?.subtitleEn?.trim() || undefined,
+                  subtitleAr: editingPromotion?.subtitleAr?.trim() || undefined,
+                  discountText: editingPromotion?.discountText?.trim() || undefined,
+                  ctaTextEn: editingPromotion?.ctaTextEn?.trim() || undefined,
+                  ctaTextAr: editingPromotion?.ctaTextAr?.trim() || undefined,
+                  ctaUrl: editingPromotion?.ctaUrl?.trim() || undefined,
+                  bgGradientFrom: editingPromotion?.bgGradientFrom || "#06b6d4",
+                  bgGradientTo: editingPromotion?.bgGradientTo || "#8b5cf6",
+                  textColor: editingPromotion?.textColor || "#ffffff",
+                  startsAt,
+                  endsAt,
+                  isActive: editingPromotion?.isActive ?? true,
+                  showCountdown: editingPromotion?.showCountdown ?? true,
+                  position: editingPromotion?.position || "top",
+                };
+                if (editingPromotion?.id) {
+                  updatePromotion.mutate({ id: Number(editingPromotion.id), ...payload });
+                } else {
+                  createPromotion.mutate(payload);
+                }
+              }}
+              className="bg-[#06b6d4] text-background"
+            >
+              {isRTL ? "حفظ" : "Save"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -3218,7 +3470,8 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
               <div className="space-y-1"><Label className="text-text-muted">{isRTL ? "الوسوم (فاصلة بينها)" : "Tags (comma-separated)"}</Label><Input value={articleForm.tags} onChange={(e) => setArticleForm((f) => ({ ...f, tags: e.target.value }))} placeholder="ETAP, تحليل أنظمة" className="border-border bg-background text-foreground" /></div>
               <div className="space-y-1"><Label className="text-text-muted">{isRTL ? "رابط صورة الغلاف" : "Cover image URL"}</Label><Input value={articleForm.coverImage} onChange={(e) => setArticleForm((f) => ({ ...f, coverImage: e.target.value }))} placeholder="/course-etap.jpg" dir="ltr" className="border-border bg-background text-foreground" /></div>
             </div>
-            <div className="space-y-1"><Label className="text-text-muted">{isRTL ? "المحتوى (عربي)" : "Content (AR)"}</Label><Textarea rows={12} value={articleForm.contentAr} onChange={(e) => setArticleForm((f) => ({ ...f, contentAr: e.target.value }))} dir="rtl" className="border-border bg-background text-foreground leading-relaxed" /></div>
+            <div className="space-y-1"><Label className="text-text-muted">{isRTL ? "المحتوى (عربي)" : "Content (AR)"}</Label><Textarea rows={10} value={articleForm.contentAr} onChange={(e) => setArticleForm((f) => ({ ...f, contentAr: e.target.value }))} dir="rtl" className="border-border bg-background text-foreground leading-relaxed" /></div>
+            <div className="space-y-1"><Label className="text-text-muted">{isRTL ? "المحتوى (إنجليزي — اختياري)" : "Content (EN — optional)"}</Label><Textarea rows={8} value={articleForm.contentEn} onChange={(e) => setArticleForm((f) => ({ ...f, contentEn: e.target.value }))} dir="ltr" className="border-border bg-background text-foreground leading-relaxed" /></div>
             <div className="flex items-center gap-6 pt-1">
               <div className="flex items-center gap-2"><Switch checked={articleForm.isPublished} onCheckedChange={(v) => setArticleForm((f) => ({ ...f, isPublished: v }))} /><Label className="text-text-muted">{isRTL ? "نشر" : "Published"}</Label></div>
             </div>
@@ -3304,7 +3557,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                 </div>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   {(isRTL ? (q.optionsAr ?? []) : (q.optionsEn ?? [])).map((opt, oi) => (
-                    <span key={opt} className={`rounded px-2 py-0.5 text-[11px] ${oi === q.correctIndex ? "bg-[rgba(16,185,129,0.15)] text-emerald-500 font-semibold" : "bg-[rgba(31,45,68,0.6)] text-text-muted"}`}>
+                    <span key={`${q.id}-opt-${oi}`} className={`rounded px-2 py-0.5 text-[11px] ${oi === q.correctIndex ? "bg-[rgba(16,185,129,0.15)] text-emerald-500 font-semibold" : "bg-[rgba(31,45,68,0.6)] text-text-muted"}`}>
                       {oi === q.correctIndex ? "✓ " : ""}{opt}
                     </span>
                   ))}
@@ -3431,7 +3684,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   );
 
   function openArticleForm(a?: ArticleRow) {
-    setArticleForm(a ? { id: a.id, slug: a.slug, titleAr: a.titleAr, titleEn: a.titleEn, excerptAr: a.excerptAr ?? "", excerptEn: a.excerptEn ?? "", contentAr: a.contentAr, coverImage: a.coverImage ?? "", category: a.category, tags: a.tags ?? "", isPublished: a.isPublished } : { ...emptyArticleForm });
+    setArticleForm(a ? { id: a.id, slug: a.slug, titleAr: a.titleAr, titleEn: a.titleEn, excerptAr: a.excerptAr ?? "", excerptEn: a.excerptEn ?? "", contentAr: a.contentAr, contentEn: a.contentEn ?? "", coverImage: a.coverImage ?? "", category: a.category, tags: a.tags ?? "", isPublished: a.isPublished } : { ...emptyArticleForm });
     setShowArticleForm(true);
   }
 
@@ -3440,7 +3693,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
       toast.error(isRTL ? "العنوانان والمحتوى العربي مطلوبة" : "Both titles and Arabic content are required");
       return;
     }
-    const payload = { titleAr: articleForm.titleAr.trim(), titleEn: articleForm.titleEn.trim(), excerptAr: articleForm.excerptAr || undefined, excerptEn: articleForm.excerptEn || undefined, contentAr: articleForm.contentAr, coverImage: articleForm.coverImage || undefined, category: articleForm.category.trim() || "general", tags: articleForm.tags || undefined, isPublished: articleForm.isPublished, sortOrder: 0 };
+    const payload = { titleAr: articleForm.titleAr.trim(), titleEn: articleForm.titleEn.trim(), excerptAr: articleForm.excerptAr || undefined, excerptEn: articleForm.excerptEn || undefined, contentAr: articleForm.contentAr, contentEn: articleForm.contentEn || undefined, coverImage: articleForm.coverImage || undefined, category: articleForm.category.trim() || "general", tags: articleForm.tags || undefined, isPublished: articleForm.isPublished, sortOrder: 0 };
     if (articleForm.id) updateArticle.mutate({ id: articleForm.id, ...payload });
     else createArticle.mutate({ slug: articleForm.slug || undefined, ...payload });
   }

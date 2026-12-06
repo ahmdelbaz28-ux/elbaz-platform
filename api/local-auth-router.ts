@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { certificates, enrollments, lessonProgress, payments, supportTickets, users } from "@db/schema";
 import { TRPCError } from "@trpc/server";
 import { parse as parseCookieHeader } from "cookie";
-import { and, eq, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
 // ✅ SECURITY FIX (pre-launch audit run-2): instant auth-cache eviction on
 // every revocation site (logout / password change) — closes the 30s window.
@@ -21,10 +21,10 @@ import { logger, maskEmail } from "./lib/logger";
 import { hashPassword, verifyPassword } from "./lib/password";
 // Growth features: referral rewards + educational email drip.
 import { applyReferral } from "./lib/referral";
-import { authedQuery, authRateLimit, checkRateLimit, clearRateLimit, createRouter, publicQuery } from "./middleware";
+import { adminMutation, authedQuery, authRateLimit, checkRateLimit, clearRateLimit, createRouter, publicQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 // ✅ SECURITY FIX (audit run-1): enforce the enrolled second factor at login.
-import { hashToken, verifyTotp } from "./twofa-router";
+import { consumeBackupCodeRecord, verifyTotp } from "./twofa-router";
 
 // ─── Dummy hash for constant-time login ───────────────────────────────────────
 // To prevent username enumeration via response timing, when a login attempt
@@ -139,18 +139,8 @@ setInterval(() => {
 // UPDATE — the JSON_CONTAINS predicate makes concurrent redemptions of the
 // same code mutually exclusive (the loser affects 0 rows and is rejected).
 async function consumeTotpBackupCode(userId: number, stored: unknown, code: string): Promise<boolean> {
-  if (!code) return false;
-  const codes = Array.isArray(stored) ? (stored as string[]) : [];
-  const tokenHash = hashToken(code);
-  if (!codes.includes(tokenHash)) return false;
-  const result = await getDb()
-    .update(users)
-    .set({
-      totpBackupCodes: sql`JSON_REMOVE(${users.totpBackupCodes}, JSON_UNQUOTE(JSON_SEARCH(${users.totpBackupCodes}, 'one', ${tokenHash})))`,
-    })
-    .where(and(eq(users.id, userId), sql`JSON_CONTAINS(${users.totpBackupCodes}, ${JSON.stringify(tokenHash)})`));
-  const affected = Array.isArray(result) ? (result[0]?.affectedRows ?? 0) : 0;
-  return affected > 0;
+  const res = await consumeBackupCodeRecord(userId, stored, code);
+  return res.matched;
 }
 
 // ─── Shared Response Types ─────────────────────────────────────────────────────
@@ -1040,10 +1030,7 @@ export const localAuthRouter = createRouter({
   // delivery verdict — key configured? from address? ok? exact reason?
   // Answers "why do emails never arrive" from the owner's own UI without
   // any server-log access.
-  sendEmailSelfTest: authedQuery.mutation(async ({ ctx }) => {
-    if (ctx.user.role !== "admin") {
-      throw new TRPCError({ code: "FORBIDDEN", message: "Admin only" });
-    }
+  sendEmailSelfTest: adminMutation.mutation(async ({ ctx }) => {
     const ip = getClientIpFromHeaders(ctx.req.headers);
     await checkRateLimit(ip, "sendVerification");
 
