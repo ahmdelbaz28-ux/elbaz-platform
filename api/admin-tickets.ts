@@ -61,6 +61,25 @@ export const adminTicketsProcedures = {
       return { success: true };
     }),
 
+  // Replies for a single support ticket (trpc.admin.ticketReplies.useQuery)
+  ticketReplies: adminQuery
+    .input(z.object({ ticketId: z.number().int().positive() }))
+    .query(async ({ input }) => {
+      const db = getDb();
+      return await db
+        .select({
+          id: ticketReplies.id,
+          ticketId: ticketReplies.ticketId,
+          userId: ticketReplies.userId,
+          message: ticketReplies.message,
+          isAdminReply: ticketReplies.isAdminReply,
+          createdAt: ticketReplies.createdAt,
+        })
+        .from(ticketReplies)
+        .where(eq(ticketReplies.ticketId, input.ticketId))
+        .orderBy(ticketReplies.createdAt);
+    }),
+
   // Admin reply to ticket (trpc.admin.replyTicket.useMutation)
   replyTicket: adminMutation
     .input(z.object({ ticketId: z.number(), message: z.string().min(1).max(5000) }))

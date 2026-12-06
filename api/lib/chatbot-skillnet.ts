@@ -174,13 +174,41 @@ const SOFTWARE_PATTERNS: Array<{ name: string; re: RegExp }> = [
  * (prevents "Load Flow in ETAP" or "Transformer in ETAP" from dragging Saadat /
  * ABB / Schneider / Elsewedy / Gilany instructions into an ETAP User Guide answer).
  */
-const EXPLICIT_EXTERNAL_SKILL_RE: Record<string, RegExp> = {
-  "saadat-academic-core": /saadat|سعدت|سعادت|solution\s?manual|دليل الحلول|مسال|تمرين|exercise|problem\s+\d|y-?bus|z-?bus|abcd|economic dispatch|lagrange|swing equation/,
-  "cables-expert-core": /elsewedy|السويدي|سويدي|كود مصري|الكود المصري|egyptian code|الدليل الارشادي/,
-  "saudi-load-core": /سعودي|saudi|dps/,
-  "abb-transformer-core": /\babb\b/,
-  "schneider-price-core": /شنايدر|schneider|masterpact|mtz|easypact|gopact|ic60|acti9|resi9|easy9/,
-  "gilany-pse-core": /جيلان|gilany/,
+const SAADAT_EXPLICIT_WORDS = [
+  "saadat",
+  "سعدت",
+  "سعادت",
+  "solution manual",
+  "دليل الحلول",
+  "مسال",
+  "تمرين",
+  "exercise",
+  "economic dispatch",
+  "lagrange",
+  "swing equation",
+] as const;
+const SAADAT_EXPLICIT_RE = /solution\s?manual|problem\s+\d|y-?bus|z-?bus|abcd/;
+const CABLES_EXPLICIT_RE = /elsewedy|السويدي|سويدي|كود مصري|الكود المصري|egyptian code|الدليل الارشادي/;
+const SCHNEIDER_EXPLICIT_WORDS = [
+  "شنايدر",
+  "schneider",
+  "masterpact",
+  "mtz",
+  "easypact",
+  "gopact",
+  "ic60",
+  "acti9",
+  "resi9",
+  "easy9",
+] as const;
+
+const EXPLICIT_EXTERNAL_SKILL_GATES: Record<string, (normalized: string) => boolean> = {
+  "saadat-academic-core": (n) => SAADAT_EXPLICIT_WORDS.some((w) => n.includes(w)) || SAADAT_EXPLICIT_RE.test(n),
+  "cables-expert-core": (n) => CABLES_EXPLICIT_RE.test(n),
+  "saudi-load-core": (n) => /سعودي|saudi|dps/.test(n),
+  "abb-transformer-core": (n) => /\babb\b/.test(n),
+  "schneider-price-core": (n) => SCHNEIDER_EXPLICIT_WORDS.some((w) => n.includes(w)),
+  "gilany-pse-core": (n) => /جيلان|gilany/.test(n),
 };
 
 // ─── NEW STUDY PACKS (v3.5.0 additions — did not exist before SkillNet) ─────
@@ -862,8 +890,8 @@ export function routeSkills(input: SkillRoutingInput): SkillRoutingDecision {
   const scored = routable.map((s) => {
     const reasons: string[] = [];
     let score = 0;
-    const explicitGate = etapOwned ? EXPLICIT_EXTERNAL_SKILL_RE[s.id] : undefined;
-    if (explicitGate && !explicitGate.test(normalized)) {
+    const explicitGate = etapOwned ? EXPLICIT_EXTERNAL_SKILL_GATES[s.id] : undefined;
+    if (explicitGate && !explicitGate(normalized)) {
       return { def: s, score: 0, reasons };
     }
     for (const phrase of s.phrases) {

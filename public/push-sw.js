@@ -82,9 +82,9 @@ function normalizeNotificationUrl(url) {
   const legacy = LEGACY_ADMIN_TAB_RE.exec(url);
   if (legacy) {
     const [, tab, rest, hash] = legacy;
-    // ✅ S4624 (Sonar): plain concatenation — no nested template literals.
-    let link = '/admin/' + tab;
-    if (rest) link += '?' + rest;
+    // ✅ Biome useTemplate + Sonar S4624: plain template strings without nesting.
+    let link = `/admin/${tab}`;
+    if (rest) link += `?${rest}`;
     if (hash) link += hash;
     return link;
   }

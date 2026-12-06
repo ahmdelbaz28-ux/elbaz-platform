@@ -3,7 +3,10 @@ import { users } from "@db/schema";
 import { TRPCError } from "@trpc/server";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { evictUserAuthCache } from "./context";
+import { getClientIpFromHeaders } from "./lib/client-ip";
 import { env } from "./lib/env";
+import { rateLimitPerWindow } from "./lib/rate-limiter";
 import { authMutation, authQuery, createRouter } from "./middleware";
 import { getDb } from "./queries/connection";
 
@@ -83,6 +86,87 @@ export function verifyTotp(secret: string, token: string, window: number = 1): b
  * conditional UPDATE (JSON_CONTAINS predicate), so two concurrent
  * redemptions cannot both succeed and a stolen session alone proves nothing.
  */
+/**
+ * Parse stored 2FA backup code hashes.
+ * Handles both proper JSON arrays written directly to Drizzle's `json()`
+ * column AND legacy rows that were previously double-encoded via JSON.stringify().
+ */
+export function parseBackupCodes(raw: unknown): string[] {
+  let value: unknown = raw;
+  for (let depth = 0; depth < 2 && typeof value === "string"; depth++) {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string" && item.length > 0);
+}
+
+/**
+ * Atomically verify & consume a single-use 2FA backup code.
+ * Uses conditional SQL JSON operations for native JSON arrays, and optimistic
+ * compare-and-swap (plus automatic upgrade to native JSON array) for legacy
+ * double-encoded rows so active users never lose access.
+ */
+export async function consumeBackupCodeRecord(
+  userId: number,
+  raw: unknown,
+  code: string,
+  extraSet?: { totpEnabled?: boolean },
+): Promise<{ matched: boolean; remaining: number }> {
+  if (!code) return { matched: false, remaining: 0 };
+  const codes = parseBackupCodes(raw);
+  const tokenHash = hashToken(code);
+  const idx = codes.indexOf(tokenHash);
+  if (idx === -1) return { matched: false, remaining: codes.length };
+
+  if (Array.isArray(raw)) {
+    const result = await getDb()
+      .update(users)
+      .set({
+        ...(extraSet ?? {}),
+        totpBackupCodes: sql`JSON_REMOVE(${users.totpBackupCodes}, JSON_UNQUOTE(JSON_SEARCH(${users.totpBackupCodes}, 'one', ${tokenHash})))`,
+      })
+      .where(and(eq(users.id, userId), sql`JSON_CONTAINS(${users.totpBackupCodes}, ${JSON.stringify(tokenHash)})`));
+    const affected = Array.isArray(result) ? (result[0]?.affectedRows ?? 0) : 0;
+    return affected > 0
+      ? { matched: true, remaining: Math.max(0, codes.length - 1) }
+      : { matched: false, remaining: Math.max(0, codes.length - 1) };
+  }
+
+  // Legacy scalar string row: atomically CAS against current raw string and upgrade to native JSON array
+  const nextCodes = codes.filter((_, i) => i !== idx);
+  const result = await getDb()
+    .update(users)
+    .set({
+      ...(extraSet ?? {}),
+      totpBackupCodes: nextCodes,
+    })
+    .where(and(eq(users.id, userId), sql`${users.totpBackupCodes} = CAST(${JSON.stringify(raw)} AS JSON)`));
+  const affected = Array.isArray(result) ? (result[0]?.affectedRows ?? 0) : 0;
+  return affected > 0
+    ? { matched: true, remaining: nextCodes.length }
+    : { matched: false, remaining: codes.length };
+}
+
+async function enforceTwoFaRateLimit(
+  headers: Headers | Record<string, string | string[] | undefined> | undefined,
+  userId: number,
+  scope: string,
+): Promise<void> {
+  const ip = headers ? getClientIpFromHeaders(headers as Headers) : "unknown";
+  try {
+    await rateLimitPerWindow(`twofa-${scope}`, `${userId}:${ip}`, 10, 900);
+  } catch {
+    throw new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message: "محاولات كثيرة للمصادقة الثنائية. يرجى الانتظار قليلاً ثم المحاولة مرة أخرى.",
+    });
+  }
+}
+
 async function assertCurrentFactorProof(
   userId: number,
   totpSecret: string,
@@ -91,19 +175,13 @@ async function assertCurrentFactorProof(
 ): Promise<void> {
   if (verifyTotp(totpSecret, code)) return;
 
-  const codes = Array.isArray(backupCodesRaw) ? (backupCodesRaw as string[]) : [];
+  const codes = parseBackupCodes(backupCodesRaw);
   const tokenHash = hashToken(code);
   if (!codes.includes(tokenHash)) {
     throw new TRPCError({ code: "FORBIDDEN", message: "رمز المصادقة الحالي غير صحيح" });
   }
-  // Atomic single-use removal: the JSON_CONTAINS predicate fails when a
-  // concurrent request already consumed this code.
-  const result = await getDb()
-    .update(users)
-    .set({ totpBackupCodes: sql`JSON_REMOVE(${users.totpBackupCodes}, JSON_UNQUOTE(JSON_SEARCH(${users.totpBackupCodes}, 'one', ${tokenHash})))` })
-    .where(and(eq(users.id, userId), sql`JSON_CONTAINS(${users.totpBackupCodes}, ${JSON.stringify(tokenHash)})`));
-  const affected = Array.isArray(result) ? (result[0]?.affectedRows ?? 0) : 0;
-  if (!affected) {
+  const { matched } = await consumeBackupCodeRecord(userId, backupCodesRaw, code);
+  if (!matched) {
     throw new TRPCError({ code: "FORBIDDEN", message: "رمز الاسترداد مستخدم بالفعل" });
   }
 }
@@ -132,6 +210,7 @@ export const twoFaRouter = createRouter({
   setup: authMutation
     .input(z.object({ currentCode: z.string().min(6).max(8).optional() }))
     .mutation(async ({ ctx, input }) => {
+    await enforceTwoFaRateLimit(ctx.req?.headers, ctx.user.id, "setup");
     const db = getDb();
     // ✅ AUDIT RUN-2 FIX (second-factor takeover): re-enrolling on an
     // ALREADY-ENABLED account now requires proof of the CURRENT factor — a
@@ -157,7 +236,8 @@ export const twoFaRouter = createRouter({
       .update(users)
       .set({
         totpSecret: secret,
-        totpBackupCodes: JSON.stringify(backupCodesHashed),
+        // Pass native array directly: Drizzle's MySqlJson column handles JSON.stringify once.
+        totpBackupCodes: backupCodesHashed,
       })
       .where(eq(users.id, ctx.user.id));
 
@@ -171,6 +251,7 @@ export const twoFaRouter = createRouter({
     // itself issues (previously z.string().length(6) made them unredeemable).
     .input(z.object({ token: z.string().min(6).max(8) }))
     .mutation(async ({ ctx, input }) => {
+      await enforceTwoFaRateLimit(ctx.req?.headers, ctx.user.id, "verify");
       const db = getDb();
       const [user] = await db
         .select({ totpSecret: users.totpSecret, totpBackupCodes: users.totpBackupCodes })
@@ -185,24 +266,11 @@ export const twoFaRouter = createRouter({
         return { success: true };
       }
 
-      const backupCodes = user.totpBackupCodes ? (user.totpBackupCodes as string[]) : [];
-      const tokenHash = hashToken(input.token);
-
-      // ✅ AUDIT RUN-2 FIX (backup-code race): the old read-splice-write let
-      // two concurrent redemptions of the same code both succeed. The
-      // conditional UPDATE removes the hash only if it is STILL present —
-      // the loser of the race affects 0 rows and is rejected.
-      const consumed = await db
-        .update(users)
-        .set({
-          totpEnabled: true,
-          totpBackupCodes: sql`JSON_REMOVE(${users.totpBackupCodes}, JSON_UNQUOTE(JSON_SEARCH(${users.totpBackupCodes}, 'one', ${tokenHash})))`,
-        })
-        .where(and(eq(users.id, ctx.user.id), sql`JSON_CONTAINS(${users.totpBackupCodes}, ${JSON.stringify(tokenHash)})`));
-      const affected = Array.isArray(consumed) ? (consumed[0]?.affectedRows ?? 0) : 0;
-      if (affected) {
-        const remaining = Math.max(0, backupCodes.length - 1);
-        return { success: true, usedBackup: true, remaining };
+      const consumed = await consumeBackupCodeRecord(ctx.user.id, user.totpBackupCodes, input.token, {
+        totpEnabled: true,
+      });
+      if (consumed.matched) {
+        return { success: true, usedBackup: true, remaining: consumed.remaining };
       }
 
       throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid 2FA code" });
@@ -211,6 +279,7 @@ export const twoFaRouter = createRouter({
   disable: authMutation
     .input(z.object({ token: z.string().min(6).max(8) }))
     .mutation(async ({ ctx, input }) => {
+      await enforceTwoFaRateLimit(ctx.req?.headers, ctx.user.id, "disable");
       const db = getDb();
       const [user] = await db
         .select({ totpSecret: users.totpSecret })
@@ -223,8 +292,14 @@ export const twoFaRouter = createRouter({
 
       await db
         .update(users)
-        .set({ totpSecret: null, totpEnabled: false, totpBackupCodes: null })
+        .set({
+          totpSecret: null,
+          totpEnabled: false,
+          totpBackupCodes: null,
+          tokenVersion: sql`${users.tokenVersion} + 1`,
+        })
         .where(eq(users.id, ctx.user.id));
+      evictUserAuthCache(ctx.user.id);
 
       return { success: true };
     }),
@@ -242,6 +317,7 @@ export const twoFaRouter = createRouter({
   regenerateBackupCodes: authMutation
     .input(z.object({ currentCode: z.string().min(6).max(8) }))
     .mutation(async ({ ctx, input }) => {
+    await enforceTwoFaRateLimit(ctx.req?.headers, ctx.user.id, "regen");
     const db = getDb();
     const [user] = await db
       .select({ totpSecret: users.totpSecret, totpBackupCodes: users.totpBackupCodes })
@@ -262,7 +338,7 @@ export const twoFaRouter = createRouter({
 
     await db
       .update(users)
-      .set({ totpBackupCodes: JSON.stringify(backupCodesHashed) })
+      .set({ totpBackupCodes: backupCodesHashed })
       .where(eq(users.id, ctx.user.id));
 
     return { backupCodes };

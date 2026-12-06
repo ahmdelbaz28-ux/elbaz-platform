@@ -1003,7 +1003,12 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
         // redirect target is checked against the Paymob hosted-checkout host
         // before navigating — a compromised/intercepted response can no longer
         // aim the buyer's browser at an arbitrary checkout look-alike.
-        if (!/^https:\/\/accept\.paymob\.com\//i.test(data.paymentUrl ?? "")) {
+        const targetUrl = data.paymentUrl ?? "";
+        const isLocalE2eStub =
+          typeof window !== "undefined" &&
+          (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") &&
+          targetUrl.startsWith("/api/__e2e/");
+        if (!/^https:\/\/accept\.paymob\.com\//i.test(targetUrl) && !isLocalE2eStub) {
           console.error("[Payment] unexpected paymentUrl host — redirect blocked");
           return;
         }

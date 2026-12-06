@@ -105,7 +105,7 @@ async function applyPromoCodeInternal(params: {
     await db
       .update(payments)
       .set({ promoCodeId: promo.id })
-      .where(eq(payments.id, params.paymentId));
+      .where(and(eq(payments.id, params.paymentId), eq(payments.userId, params.userId)));
   }
 
   // ✅ SECURITY FIX (audit run-1, payments.promo-quota-burn): usage is a shared
@@ -150,7 +150,12 @@ promoRouter.post("/apply", async (c) => {
     return c.json({ error: "طلبات كثيرة جداً، حاول لاحقاً" }, 429);
   }
 
-  const body = await c.req.json();
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: "بيانات غير صالحة" }, 400);
+  }
   const parsed = ApplyCodeSchema.safeParse(body);
   if (!parsed.success) {
     return c.json({ error: "بيانات غير صالحة" }, 400);

@@ -13,6 +13,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { referenceFiles } from "@db/schema";
+import { TRPCError } from "@trpc/server";
 import { and, desc, eq, like, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { logger } from "./lib/logger.js";
@@ -86,13 +87,16 @@ export const referencesRouter = createRouter({
     .mutation(async ({ input }) => {
       // Validate file type
       if (!REFERENCE_ALLOWED_CONTENT_TYPES.has(input.fileType)) {
-        throw new Error(`Unsupported file type: ${input.fileType}`);
+        throw new TRPCError({ code: "BAD_REQUEST", message: `Unsupported file type: ${input.fileType}` });
       }
 
       // Validate file size
       if (input.fileSize > REFERENCE_MAX_FILE_SIZE) {
         const maxMB = Math.round(REFERENCE_MAX_FILE_SIZE / 1024 / 1024);
-        throw new Error(`File too large: ${(input.fileSize / 1024 / 1024).toFixed(1)}MB exceeds ${maxMB}MB limit`);
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `File too large: ${(input.fileSize / 1024 / 1024).toFixed(1)}MB exceeds ${maxMB}MB limit`,
+        });
       }
 
       // Generate unique object key: references/<timestamp>-<random>.<ext>
@@ -171,7 +175,7 @@ export const referencesRouter = createRouter({
         .limit(1);
 
       if (!file) {
-        throw new Error("Reference file not found");
+        throw new TRPCError({ code: "NOT_FOUND", message: "Reference file not found" });
       }
 
       const downloadUrl = await generateR2DownloadUrl(
@@ -225,7 +229,7 @@ export const referencesRouter = createRouter({
         .limit(1);
 
       if (!file) {
-        throw new Error("Reference file not found");
+        throw new TRPCError({ code: "NOT_FOUND", message: "Reference file not found" });
       }
 
       // Delete from R2 first (best-effort — DB record still gets deleted even if R2 fails)

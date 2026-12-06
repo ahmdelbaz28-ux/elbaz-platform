@@ -36,7 +36,7 @@ const paymobWebhook = new Hono();
  */
 function computeNewPaymentStatus(isSuccess: boolean, isRefunded: boolean, isVoided: boolean): string {
   const successStatus = isSuccess ? "completed" : "failed";
-  const voidedStatus = isVoided ? "failed" : successStatus;
+  const voidedStatus = isVoided ? "voided" : successStatus;
   return isRefunded ? "refunded" : voidedStatus;
 }
 
@@ -205,12 +205,13 @@ async function resolveWebhookPreconditions(
   isRefunded: boolean,
   isVoided: boolean,
 ): Promise<{ earlyResponse: Response | null; paymentRecord: typeof payments.$inferSelect; isPending: boolean }> {
-  // ── Step 2: Find our payment record by transactionId ──
+  // ── Step 2: Find and lock our payment record by transactionId inside transaction ──
   const paymentRows = await tx
     .select()
     .from(payments)
     .where(eq(payments.transactionId, merchantOrderId))
-    .limit(1);
+    .limit(1)
+    .for("update");
 
   const paymentRecord = paymentRows[0];
 

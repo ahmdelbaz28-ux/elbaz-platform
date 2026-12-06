@@ -184,6 +184,7 @@ export const settingsRouter = createRouter({
         isActive: false,
       }
     ]);
+    await invalidateSettingsCache();
     return { success: true };
   }),
 
@@ -207,6 +208,7 @@ export const settingsRouter = createRouter({
     .mutation(async ({ input }) => {
       const db = getDb();
       const [theme] = await db.insert(themes).values(input);
+      await invalidateSettingsCache();
       return { success: true, id: Number(theme.insertId) };
     }),
 
@@ -311,7 +313,14 @@ export const settingsRouter = createRouter({
       discountText: z.string().max(100).optional(),
       ctaTextEn: z.string().max(100).optional(),
       ctaTextAr: z.string().max(100).optional(),
-      ctaUrl: z.string().max(500).optional(),
+      ctaUrl: z
+        .string()
+        .max(500)
+        .refine(
+          (val) => !val || (val.startsWith("/") && !val.startsWith("//")) || /^https?:\/\//i.test(val),
+          "CTA URL must be a relative path (starting with /) or an http(s) URL",
+        )
+        .optional(),
       promoCodeId: z.number().int().positive().optional(),
       bgGradientFrom: z.string().default("#06b6d4"),
       bgGradientTo: z.string().default("#8b5cf6"),
@@ -323,12 +332,22 @@ export const settingsRouter = createRouter({
       position: z.enum(["top", "hero_above", "hero_below", "floating"]).default("top"),
     }))
     .mutation(async ({ input }) => {
+      const startsAtDate = new Date(input.startsAt);
+      const endsAtDate = new Date(input.endsAt);
+      if (Number.isNaN(startsAtDate.getTime()) || Number.isNaN(endsAtDate.getTime())) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid promotion start or end date" });
+      }
+      if (endsAtDate < startsAtDate) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Promotion end date must be after start date" });
+      }
       const db = getDb();
       const [promo] = await db.insert(promotions).values({
         ...input,
-        startsAt: new Date(input.startsAt),
-        endsAt: new Date(input.endsAt),
+        ctaUrl: input.ctaUrl?.trim() || undefined,
+        startsAt: startsAtDate,
+        endsAt: endsAtDate,
       });
+      await invalidateSettingsCache();
       return { success: true, id: Number(promo.insertId) };
     }),
 
@@ -343,7 +362,14 @@ export const settingsRouter = createRouter({
       discountText: z.string().max(100).optional(),
       ctaTextEn: z.string().max(100).optional(),
       ctaTextAr: z.string().max(100).optional(),
-      ctaUrl: z.string().max(500).optional(),
+      ctaUrl: z
+        .string()
+        .max(500)
+        .refine(
+          (val) => !val || (val.startsWith("/") && !val.startsWith("//")) || /^https?:\/\//i.test(val),
+          "CTA URL must be a relative path (starting with /) or an http(s) URL",
+        )
+        .optional(),
       promoCodeId: z.number().int().positive().optional(),
       bgGradientFrom: z.string().optional(),
       bgGradientTo: z.string().optional(),
@@ -356,11 +382,27 @@ export const settingsRouter = createRouter({
     }))
     .mutation(async ({ input }) => {
       const db = getDb();
-      const { id, startsAt, endsAt, ...rest } = input;
+      const { id, startsAt, endsAt, ctaUrl, ...rest } = input;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const updates: any = { ...rest };
-      if (startsAt) updates.startsAt = new Date(startsAt);
-      if (endsAt) updates.endsAt = new Date(endsAt);
+      if (ctaUrl !== undefined) updates.ctaUrl = ctaUrl.trim();
+      if (startsAt) {
+        const parsedStart = new Date(startsAt);
+        if (Number.isNaN(parsedStart.getTime())) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid promotion start date" });
+        }
+        updates.startsAt = parsedStart;
+      }
+      if (endsAt) {
+        const parsedEnd = new Date(endsAt);
+        if (Number.isNaN(parsedEnd.getTime())) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid promotion end date" });
+        }
+        updates.endsAt = parsedEnd;
+      }
+      if (updates.startsAt instanceof Date && updates.endsAt instanceof Date && updates.endsAt < updates.startsAt) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Promotion end date must be after start date" });
+      }
       const cleanUpdates = Object.fromEntries(Object.entries(updates).filter(([, v]) => v !== undefined));
       if (Object.keys(cleanUpdates).length === 0) return { success: true };
       await db.update(promotions).set(cleanUpdates).where(eq(promotions.id, id));

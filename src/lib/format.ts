@@ -33,7 +33,9 @@ export function formatNumber(value: number): string {
   return NUMBER_FMT.format(value);
 }
 
-function toDate(value: string | number | Date): Date | null {
+export type FormatDateInput = string | number | Date;
+
+function toDate(value: FormatDateInput): Date | null {
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? null : d;
 }
@@ -41,7 +43,7 @@ function toDate(value: string | number | Date): Date | null {
 /**
  * Short date (e.g. "Dec 3, 2026") in the SITE language. Invalid input → "—".
  */
-export function formatDate(value: string | number | Date, lang: FormatLang): string {
+export function formatDate(value: FormatDateInput, lang: FormatLang): string {
   const d = toDate(value);
   if (!d) return "—";
   return new Intl.DateTimeFormat(lang === "ar" ? "ar-EG" : "en-US", {
@@ -55,7 +57,7 @@ export function formatDate(value: string | number | Date, lang: FormatLang): str
  * Date + time (e.g. "Dec 3, 2026, 4:25 PM") in the SITE language.
  * Invalid input → "—".
  */
-export function formatDateTime(value: string | number | Date, lang: FormatLang): string {
+export function formatDateTime(value: FormatDateInput, lang: FormatLang): string {
   const d = toDate(value);
   if (!d) return "—";
   return new Intl.DateTimeFormat(lang === "ar" ? "ar-EG" : "en-US", {

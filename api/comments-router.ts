@@ -127,9 +127,9 @@ export const commentsRouter = createRouter({
         .where(eq(lessonComments.id, input.id))
         .limit(1);
 
-      if (!comment) throw new Error("Comment not found");
+      if (!comment) throw new TRPCError({ code: "NOT_FOUND", message: "Comment not found" });
       if (comment.userId !== ctx.user.id && ctx.user.role !== "admin") {
-        throw new Error("Not authorized to delete this comment");
+        throw new TRPCError({ code: "FORBIDDEN", message: "Not authorized to delete this comment" });
       }
 
       await db.delete(lessonComments).where(eq(lessonComments.id, input.id));
@@ -175,6 +175,14 @@ export const commentsRouter = createRouter({
     .input(z.object({ id: z.number().int().positive(), isPinned: z.boolean() }))
     .mutation(async ({ input }) => {
       const db = getDb();
+      const [existing] = await db
+        .select({ id: lessonComments.id })
+        .from(lessonComments)
+        .where(eq(lessonComments.id, input.id))
+        .limit(1);
+      if (!existing) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Comment not found" });
+      }
       await db.update(lessonComments)
         .set({ isPinned: input.isPinned })
         .where(eq(lessonComments.id, input.id));

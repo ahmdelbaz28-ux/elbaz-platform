@@ -1,6 +1,6 @@
 import { courses, enrollments, reviews, users } from "@db/schema";
 import { TRPCError } from "@trpc/server";
-import { and, count, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { activeEnrollmentWhere } from "./lib/enrollment.js";
 import { adminMutation, adminQuery, authMutation, authQuery, createRouter, publicMutation } from "./middleware";
@@ -135,17 +135,17 @@ export const reviewRouter = createRouter({
     .input(z.object({ courseId: z.number() }))
     .query(async ({ input }) => {
       const db = getDb();
-      const result = await db
+      const [row] = await db
         .select({
-          avg: reviews.rating,
+          avg: sql<string | number>`COALESCE(AVG(${reviews.rating}), 0)`,
           total: count(),
         })
         .from(reviews)
         .where(and(eq(reviews.courseId, input.courseId), eq(reviews.isPublished, true)));
 
-      if (result.length === 0) return { average: 0, total: 0 };
-      const sum = result.reduce((acc, r) => acc + r.avg, 0);
-      return { average: sum / result.length, total: result.length };
+      const total = Number(row?.total ?? 0);
+      const average = total > 0 ? Number(row?.avg ?? 0) : 0;
+      return { average, total };
     }),
 
   // 🔒 SECURITY FIX (Task ID 6): Changed authQuery → adminQuery.

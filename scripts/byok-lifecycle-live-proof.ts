@@ -80,16 +80,16 @@ async function api(
   cookie: string,
   body?: unknown,
   timeoutMs = 45_000,
-): Promise<{ status: number; json: any }> {
+): Promise<{ status: number; json: Record<string, unknown> | null }> {
   const res = await fetch(`${BASE}${path}`, {
     method,
     headers: { ...H, Cookie: cookie },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  let json: any = null;
+  let json: Record<string, unknown> | null = null;
   try {
-    json = await res.json();
+    json = (await res.json()) as Record<string, unknown> | null;
   } catch {
     json = null;
   }

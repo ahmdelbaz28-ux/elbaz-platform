@@ -114,7 +114,7 @@ async function verifyGoogleToken(idToken: string, expectedNonce?: string): Promi
   if (payload.aud !== env.GOOGLE_CLIENT_ID) {
     throw new Error("Token audience mismatch");
   }
-  if (payload.exp && Date.now() / 1000 > (payload.exp as number)) {
+  if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp) || Date.now() / 1000 > payload.exp) {
     throw new Error("Token expired");
   }
 
@@ -385,7 +385,10 @@ googleAuthRouter.get("/callback", async (c) => { // NOSONAR — complex function
 
     // Verify state (CSRF protection)
     const stateError = verifyOAuthState(c, state);
-    if (stateError) return c.redirect(safeInternalRedirect(stateError));
+    if (stateError) {
+      c.header("Set-Cookie", "google_oauth_state=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0");
+      return c.redirect(safeInternalRedirect(stateError));
+    }
 
     // Clear the state cookie
     c.header("Set-Cookie", "google_oauth_state=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0");
@@ -417,7 +420,7 @@ googleAuthRouter.get("/callback", async (c) => { // NOSONAR — complex function
     }
 
     const googleId = googleUser.sub as string;
-    const googleEmail = (googleUser.email as string) || "";
+    const googleEmail = ((googleUser.email as string) || "").trim().toLowerCase();
     const googleName = (googleUser.name as string) || "";
     const googlePicture = (googleUser.picture as string) || "";
     // ✅ SECURITY FIX (audit run-1): Google only guarantees the email claim
@@ -488,7 +491,7 @@ googleAuthRouter.get("/callback", async (c) => { // NOSONAR — complex function
       } else if (existingByEmail.length > 0) {
         // ✅ SECURITY FIX (audit run-1): an unverified Google email matching an
         // existing local account must NOT link or sign in — fail closed.
-        logger.warn("[GoogleAuth/OAuth] Refused to link existing account: email_verified=false", { googleEmail });
+        logger.warn("[GoogleAuth/OAuth] Refused to link existing account: email_verified=false", { googleEmail: maskEmail(googleEmail) });
         return c.redirect("/?google_error=email_not_verified");
       } else {
         // Create new user
@@ -719,7 +722,7 @@ async function tryLinkByEmail(
   if (!emailVerified) {
     // ✅ SECURITY FIX (audit run-1): require email_verified before linking —
     // an unverified email claim is not proof of ownership of the account.
-    logger.warn("[GoogleAuth/GIS] Refused to link existing account: email_verified=false", { googleEmail });
+    logger.warn("[GoogleAuth/GIS] Refused to link existing account: email_verified=false", { googleEmail: maskEmail(googleEmail) });
     return errorResponse(c, 403, "EMAIL_NOT_VERIFIED", "Google email is not verified — cannot link this account.");
   }
   const existingByEmail = await db
@@ -864,7 +867,7 @@ googleAuthRouter.post("/", async (c) => {
     }
 
     const googleId = googleUser.sub as string;
-    const googleEmail = (googleUser.email as string) || "";
+    const googleEmail = ((googleUser.email as string) || "").trim().toLowerCase();
     const googleName = (googleUser.name as string) || "";
     const googlePicture = (googleUser.picture as string) || "";
     // ✅ SECURITY FIX (audit run-1): require Google to attest the email before

@@ -298,9 +298,25 @@ function PromoBanner({ promotion }: { readonly promotion: any }) {
             </div>
           )}
           {promotion.ctaUrl && ctaText && (
-            <Link to={promotion.ctaUrl} className="shrink-0 rounded-lg bg-white px-5 py-2.5 text-sm font-semibold shadow-lg transition-all hover:scale-105 hover:shadow-xl" style={{ color: bgFrom }}>
-              {ctaText}
-            </Link>
+            /^https?:\/\//i.test(promotion.ctaUrl) ? (
+              <a
+                href={promotion.ctaUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="shrink-0 rounded-lg bg-white px-5 py-2.5 text-sm font-semibold shadow-lg transition-all hover:scale-105 hover:shadow-xl"
+                style={{ color: bgFrom }}
+              >
+                {ctaText}
+              </a>
+            ) : (
+              <Link
+                to={promotion.ctaUrl.startsWith("/") ? promotion.ctaUrl : `/${promotion.ctaUrl}`}
+                className="shrink-0 rounded-lg bg-white px-5 py-2.5 text-sm font-semibold shadow-lg transition-all hover:scale-105 hover:shadow-xl"
+                style={{ color: bgFrom }}
+              >
+                {ctaText}
+              </Link>
+            )
           )}
         </div>
         <button type="button"

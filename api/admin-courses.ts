@@ -9,6 +9,7 @@ import { courses, enrollments, lessons, payments, reviews, siteSettings, wishlis
 import { TRPCError } from "@trpc/server";
 import { asc, count, desc, eq, max } from "drizzle-orm";
 import { z } from "zod";
+import { invalidateCourseCache, invalidateStatsCache } from "./lib/cache.js";
 import { pushNotification } from "./lib/notification-broadcast.js";
 import {
   applyPlaylistSync,
@@ -17,7 +18,7 @@ import {
   saveSyncSettings} from "./lib/playlist-sync.js";
 import { fetchOembedVerdict, fetchPlaylistVideosForImport, getPlaylistId } from "./lib/youtube-watcher.js";
 import { adminMutation, adminQuery } from "./middleware";
-import { getDb } from "./queries/connection";
+import { getDb, withTransaction } from "./queries/connection";
 
 export const adminCoursesProcedures = {
   listCourses: adminQuery
@@ -69,7 +70,7 @@ export const adminCoursesProcedures = {
       shortDescEn: z.string().max(500).optional(),
       shortDescAr: z.string().max(500).optional(),
       thumbnailUrl: z.string().max(1000).optional(),
-      price: z.number().optional(),
+      price: z.number().min(0).optional(),
       isFeatured: z.boolean().optional(),
       isPublished: z.boolean().optional(),
       isPremium: z.boolean().optional(),
@@ -84,6 +85,7 @@ export const adminCoursesProcedures = {
       if (price !== undefined) cleanUpdates.price = price.toFixed(2);
       if (Object.keys(cleanUpdates).length === 0) return { success: true };
       await db.update(courses).set({ ...cleanUpdates, updatedAt: new Date() }).where(eq(courses.id, id));
+      await Promise.all([invalidateCourseCache(), invalidateStatsCache()]);
       return { success: true };
     }),
 
@@ -134,39 +136,41 @@ export const adminCoursesProcedures = {
         sortOrder: input.sortOrder,
       }).$returningId();
 
+      await Promise.all([invalidateCourseCache(), invalidateStatsCache()]);
       return { success: true, id: created?.id };
     }),
 
   deleteCourse: adminMutation
     .input(z.object({ id: z.number().int().positive() }))
     .mutation(async ({ input }) => {
-      const db = getDb();
+      await withTransaction(async (tx) => {
+        const [course] = await tx.select({ id: courses.id }).from(courses).where(eq(courses.id, input.id)).limit(1);
+        if (!course) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
+        }
 
-      const [course] = await db.select({ id: courses.id }).from(courses).where(eq(courses.id, input.id)).limit(1);
-      if (!course) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
-      }
+        // Clean course-scoped rows explicitly (payments is RESTRICT on courses).
+        // lessonProgress / quizQuestions / userNotes cascade from lessons.
+        const lessonIds = await tx.select({ id: lessons.id }).from(lessons).where(eq(lessons.courseId, input.id));
 
-      // Clean course-scoped rows explicitly (payments is RESTRICT on courses).
-      // lessonProgress / quizQuestions / userNotes cascade from lessons.
-      const lessonIds = await db.select({ id: lessons.id }).from(lessons).where(eq(lessons.courseId, input.id));
+        if (lessonIds.length > 0) {
+          const ids = lessonIds.map((l) => l.id);
+          const { inArray } = await import("drizzle-orm");
+          const { lessonProgress, quizQuestions, userNotes } = await import("@db/schema");
+          await tx.delete(lessonProgress).where(inArray(lessonProgress.lessonId, ids));
+          await tx.delete(quizQuestions).where(inArray(quizQuestions.lessonId, ids));
+          await tx.delete(userNotes).where(inArray(userNotes.lessonId, ids));
+        }
 
-      if (lessonIds.length > 0) {
-        const ids = lessonIds.map((l) => l.id);
-        const { inArray } = await import("drizzle-orm");
-        const { lessonProgress, quizQuestions, userNotes } = await import("@db/schema");
-        await db.delete(lessonProgress).where(inArray(lessonProgress.lessonId, ids));
-        await db.delete(quizQuestions).where(inArray(quizQuestions.lessonId, ids));
-        await db.delete(userNotes).where(inArray(userNotes.lessonId, ids));
-      }
+        await tx.delete(payments).where(eq(payments.courseId, input.id));
+        await tx.delete(enrollments).where(eq(enrollments.courseId, input.id));
+        await tx.delete(wishlists).where(eq(wishlists.courseId, input.id));
+        await tx.delete(reviews).where(eq(reviews.courseId, input.id));
+        await tx.delete(lessons).where(eq(lessons.courseId, input.id));
+        await tx.delete(courses).where(eq(courses.id, input.id));
+      });
 
-      await db.delete(payments).where(eq(payments.courseId, input.id));
-      await db.delete(enrollments).where(eq(enrollments.courseId, input.id));
-      await db.delete(wishlists).where(eq(wishlists.courseId, input.id));
-      await db.delete(reviews).where(eq(reviews.courseId, input.id));
-      await db.delete(lessons).where(eq(lessons.courseId, input.id));
-      await db.delete(courses).where(eq(courses.id, input.id));
-
+      await Promise.all([invalidateCourseCache(), invalidateStatsCache()]);
       return { success: true };
     }),
 
@@ -233,6 +237,7 @@ export const adminCoursesProcedures = {
         });
       }
 
+      await Promise.all([invalidateCourseCache(), invalidateStatsCache()]);
       return { success: true, id: created?.id };
     }),
 
@@ -257,6 +262,7 @@ export const adminCoursesProcedures = {
       if (videoUrl !== undefined) cleanUpdates.videoUrl = videoUrl?.trim() ? videoUrl.trim() : null;
       if (Object.keys(cleanUpdates).length === 0) return { success: true };
       await db.update(lessons).set(cleanUpdates).where(eq(lessons.id, id));
+      await Promise.all([invalidateCourseCache(), invalidateStatsCache()]);
       return { success: true };
     }),
 
@@ -269,6 +275,7 @@ export const adminCoursesProcedures = {
       await db.delete(quizQuestions).where(eq(quizQuestions.lessonId, input.id));
       await db.delete(userNotes).where(eq(userNotes.lessonId, input.id));
       await db.delete(lessons).where(eq(lessons.id, input.id));
+      await Promise.all([invalidateCourseCache(), invalidateStatsCache()]);
       return { success: true };
     }),
 
@@ -318,6 +325,7 @@ export const adminCoursesProcedures = {
         return { id: row.id, target };
       }).filter((u) => u.target !== before.get(u.id));
       await Promise.all(pendingSwaps.map((u) => db.update(lessons).set({ sortOrder: u.target }).where(eq(lessons.id, u.id))));
+      await invalidateCourseCache();
       return { success: true, moved: true };
     }),
 
@@ -391,6 +399,7 @@ export const adminCoursesProcedures = {
         url: course.slug ? `/courses/${course.slug}` : "/courses",
       });
 
+      await Promise.all([invalidateCourseCache(), invalidateStatsCache()]);
       return {
         created: fresh.length,
         skipped: items.length - fresh.length,
