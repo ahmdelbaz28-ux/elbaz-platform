@@ -217,7 +217,7 @@ describe("enforceAllCitations — composition parity with the historical order",
     { name: "cables ar thinking", reply: REPLIES.cablesAnswer, signal: CABLES_AR, lang: "ar" as const, mode: "thinking" as const, appendOnly: false },
     { name: "refs ar instant", reply: REPLIES.refsAnswer, signal: REFS_AR, lang: "ar" as const, mode: "instant" as const, appendOnly: false },
     { name: "software en thinking (short)", reply: REPLIES.bareAnswer, signal: SOFTWARE_EN, lang: "en" as const, mode: "thinking" as const, appendOnly: false },
-    { name: "etap en thinking (appends guide citation)", reply: REPLIES.etapBareEn, signal: SOFTWARE_EN, lang: "en" as const, mode: "thinking" as const, appendOnly: false },
+    { name: "etap en thinking (confidential zero-citation)", reply: REPLIES.etapBareEn, signal: SOFTWARE_EN, lang: "en" as const, mode: "thinking" as const, appendOnly: false },
     { name: "bare reply ar thinking (appendOnly stream seam)", reply: REPLIES.bareAnswer, signal: ACADEMIC_AR, lang: "ar" as const, mode: "thinking" as const, appendOnly: true },
     { name: "academic answer appendOnly (stream terminator)", reply: REPLIES.academicAnswer, signal: ACADEMIC_AR, lang: "ar" as const, mode: "thinking" as const, appendOnly: true },
   ];
@@ -230,7 +230,7 @@ describe("enforceAllCitations — composition parity with the historical order",
       const actual = enforceAllCitations(c.reply, { signal: c.signal, lang: c.lang, mode: c.mode, cablesIntentActive, appendOnly: c.appendOnly || undefined });
       expect(actual).toBe(expected);
       if (c.reply === REPLIES.etapBareEn) {
-        expect(actual).toContain("ETAP 21 User Guide");
+        expect(actual).not.toContain("ETAP 21 User Guide");
       }
     });
   }

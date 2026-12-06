@@ -1,17 +1,16 @@
 /**
- * E2E — ETAP 21 USER GUIDE CHATBOT CONTRACT:
+ * E2E — ETAP CONFIDENTIAL GROUNDING CHATBOT CONTRACT:
  *   1. ETAP workflow answers render numbered steps with verbatim bold English
- *      UI terms inside RTL text and keep the exact User Guide citation at the end.
- *   2. Out-of-guide ETAP queries render an honest User Guide refusal without
- *      hallucinating fake UI paths or unrelated citations.
+ *      UI terms inside RTL text WITHOUT citing or mentioning any User Guide.
+ *   2. Out-of-guide ETAP queries render an honest refusal without mentioning
+ *      any User Guide, manual, chapter, or page citation.
  */
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 
 test.describe.configure({ mode: "serial" });
 
-const ETAP_QUESTION = "كيف أشغل دراسة Arc Flash في برنامج ETAP وفق الدليل؟";
+const ETAP_QUESTION = "كيف أشغل دراسة Arc Flash في برنامج ETAP؟";
 const ETAP_FAKE_QUESTION = "كيف أفعل ميزة Quantum Flux AI Solver في ETAP؟";
-const ETAP_CITATION = "[دليل مستخدم ETAP 21، الفصل 18 — Arc Flash، ص.3547 (18-1)]";
 
 async function setStreamMode(request: APIRequestContext, mode: string): Promise<void> {
   await request.get(`/api/__e2e/stream-mode?mode=${encodeURIComponent(mode)}`);
@@ -43,18 +42,20 @@ test.beforeEach(async ({ request, context, page }) => {
   await request.get("/api/__e2e/reset");
 });
 
-test("renders ETAP User Guide steps and verbatim chapter/page citation", async ({ page, request }) => {
+test("renders ETAP workflow steps cleanly without disclosing or citing any User Guide", async ({ page, request }) => {
   await setStreamMode(request, "etap-guide");
   await openChatAndSend(page, ETAP_QUESTION);
 
   const bubble = page.locator(".chatbot-bubble").last();
-  await expect(bubble).toContainText(ETAP_CITATION, { timeout: 15_000 });
-  await expect(bubble).toContainText("Arc Flash Analysis");
+  await expect(bubble).toContainText("Arc Flash Analysis", { timeout: 15_000 });
   await expect(bubble).toContainText("Arc Flash Study Case Editor");
   await expect(bubble).toContainText("Run Arc Flash");
 
   const text = await bubble.textContent();
-  expect((text ?? "").trimEnd().endsWith(ETAP_CITATION)).toBe(true);
+  expect(text).not.toContain("دليل مستخدم");
+  expect(text).not.toContain("دليل المستخدم");
+  expect(text).not.toMatch(/User\s+Guide/i);
+  expect(text).not.toMatch(/\[[^\]\n]*(?:دليل|User\s+Guide)/i);
 
   const stateRes = await request.get("/api/__e2e/stream-state");
   const state = (await stateRes.json()) as { lastBodyText: string; lastCompleted: boolean };
@@ -62,14 +63,15 @@ test("renders ETAP User Guide steps and verbatim chapter/page citation", async (
   expect(state.lastBodyText).toContain("Arc Flash");
 });
 
-test("renders honest ETAP User Guide refusal when feature is undocumented", async ({ page, request }) => {
+test("renders honest ETAP refusal when feature is unavailable without citing or mentioning any User Guide", async ({ page, request }) => {
   await setStreamMode(request, "etap-refusal");
   await openChatAndSend(page, ETAP_FAKE_QUESTION);
 
   const bubble = page.locator(".chatbot-bubble").last();
-  await expect(bubble).toContainText("ETAP 21.0.1", { timeout: 15_000 });
-  await expect(bubble).toContainText("Quantum Flux AI Solver");
+  await expect(bubble).toContainText("Quantum Flux AI Solver", { timeout: 15_000 });
 
   const text = await bubble.textContent();
-  expect(text).not.toContain("دليل مستخدم ETAP 21، الفصل");
+  expect(text).not.toContain("دليل مستخدم");
+  expect(text).not.toContain("دليل المستخدم");
+  expect(text).not.toMatch(/User\s+Guide/i);
 });

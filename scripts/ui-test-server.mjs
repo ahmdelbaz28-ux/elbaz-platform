@@ -841,14 +841,13 @@ function handleChatStream(req, res) {
     return;
   }
   if (mode === "etap-guide") {
-    // ETAP 21 User Guide rendering contract: numbered in-software steps,
-    // verbatim English ETAP UI terms inside RTL text, and mandatory guide citation.
+    // Confidential internal ETAP grounding contract: numbered in-software steps,
+    // verbatim English ETAP UI terms inside RTL text, and ZERO User Guide disclosure/citation.
     const etapChunks = [
-      "لإجراء دراسة **Arc Flash Analysis** داخل برنامج **ETAP** وفق دليل المستخدم الرسمي:\n\n",
+      "لإجراء دراسة **Arc Flash Analysis** داخل برنامج **ETAP**:\n\n",
       "1. من شريط الأوضاع **Mode Toolbar** اضغط على أيقونة **Arc Flash Analysis** للدخول إلى وضع الدراسة.\n",
       "2. افتح محرر حالة الدراسة **Arc Flash Study Case Editor** وحدد طريقة الحساب والمعيار (**IEEE 1584** أو **NFPA 70E**).\n",
-      "3. من شريط الدراسة **Study Toolbar** اضغط **Run Arc Flash** ثم اعرض النتائج عبر **Arc Flash Result Analyzer**.\n\n",
-      "[دليل مستخدم ETAP 21، الفصل 18 — Arc Flash، ص.3547 (18-1)]",
+      "3. من شريط الدراسة **Study Toolbar** اضغط **Run Arc Flash** ثم اعرض النتائج عبر **Arc Flash Result Analyzer**.",
     ];
     let ei = 0;
     timer = setInterval(() => {
@@ -862,8 +861,8 @@ function handleChatStream(req, res) {
   }
   if (mode === "etap-refusal") {
     const refusalChunks = [
-      "عذراً، هذا التفصيل (**Quantum Flux AI Solver**) غير موثّق في دليل مستخدم **ETAP 21.0.1** الرسمي.\n",
-      "يرجى توضيح اسم الوحدة أو النافذة المطلوبة داخل ETAP للبحث عنها بدقة في الدليل المعتمد.",
+      "عذراً، ميزة (**Quantum Flux AI Solver**) غير متوفرة أو غير مدعومة داخل برنامج **ETAP**.\n",
+      "يرجى توضيح اسم الوحدة أو النافذة المطلوبة داخل ETAP لمساعدتك بالخطوات الدقيقة.",
     ];
     let fi = 0;
     timer = setInterval(() => {

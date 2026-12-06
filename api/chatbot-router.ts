@@ -16,6 +16,7 @@ import { getUserByokConfig } from "./lib/chatbot-byok.js";
 import { hasCablesIntent } from "./lib/chatbot-cables.js";
 import { enforceAllCitations } from "./lib/chatbot-context.js";
 import { type ChatbotErrorCode, chatbotError, logSafeError, scrubCredentials } from "./lib/chatbot-errors.js";
+import { stripEtapUserGuideLeak } from "./lib/chatbot-etap.js";
 import { courseIntentFromMessages } from "./lib/chatbot-intent.js";
 // ✅ Extracted (2026-11): input normalization lives in api/lib/chatbot-normalize.js —
 // pure + unit-testable without the router's import graph (no Hono, no DB).
@@ -781,6 +782,9 @@ chatbotRouter.post("/stream", async (c) => {
       logger.warn("[Chatbot] prompt-leak tripwire fired on stream — reply replaced with refusal (no fragment had been emitted)");
       return `data: ${JSON.stringify({ text: refusal })}\n\n`;
     }
+    // Sanitize ETAP User Guide citations/mentions while held in the 160-char
+    // tail window so confidential source tags never stream to clients.
+    leakTail = stripEtapUserGuideLeak(leakTail, { preserveTrailing: true });
     // Emit only what has left the hold-back window.
     const emitLen = leakTail.length - LEAK_TAIL_CHARS;
     if (emitLen <= 0) return "";
@@ -825,9 +829,10 @@ chatbotRouter.post("/stream", async (c) => {
       logger.warn("[Chatbot] prompt-leak tripwire fired on tail flush — reply replaced with refusal");
       return forwardEncoder.encode(`data: ${JSON.stringify({ text: refusal })}\n\n`);
     }
-    const rest = leakTail;
+    const rest = stripEtapUserGuideLeak(leakTail);
     leakTail = "";
     accumulatedReply += rest;
+    if (!rest) return null;
     return forwardEncoder.encode(`data: ${JSON.stringify({ text: rest })}\n\n`);
   };
   // ✅ ROOT-CURE (2026-11-13, flushAccumulator persisted text the client never
@@ -856,8 +861,10 @@ chatbotRouter.post("/stream", async (c) => {
             }
             return null;
           }
-          accumulatedReply += parsed.text;
-          return forwardEncoder.encode(`data: ${JSON.stringify({ text: parsed.text })}\n\n`);
+          const cleanTailText = stripEtapUserGuideLeak(parsed.text);
+          if (!cleanTailText) return null;
+          accumulatedReply += cleanTailText;
+          return forwardEncoder.encode(`data: ${JSON.stringify({ text: cleanTailText })}\n\n`);
         }
       } catch { /* incomplete trailing event — drop */ }
     }
@@ -1002,7 +1009,7 @@ chatbotRouter.post("/stream", async (c) => {
             appendOnly: true,
           });
           if (enforced !== accumulatedReply) {
-            const extra = enforced.slice(accumulatedReply.length);
+            const extra = enforced.length > accumulatedReply.length ? enforced.slice(accumulatedReply.length) : "";
             accumulatedReply = enforced;
             if (extra) safeEnqueue(forwardEncoder.encode(`data: ${JSON.stringify({ text: extra })}\n\n`));
           }

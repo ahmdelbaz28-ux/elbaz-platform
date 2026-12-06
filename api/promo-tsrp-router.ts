@@ -5,6 +5,57 @@ import { z } from "zod";
 import { adminMutation, adminQuery, createRouter } from "./middleware";
 import { getDb } from "./queries/connection";
 
+function parsePromoDateOrThrow(raw: string, message: string): Date {
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new TRPCError({ code: "BAD_REQUEST", message });
+  }
+  return parsed;
+}
+
+interface PromoUpdateInput {
+  id: number;
+  code?: string;
+  discount?: number;
+  type?: "percentage" | "fixed";
+  maxUses?: number;
+  expiresAt?: string;
+  validFrom?: string;
+  isActive?: boolean;
+}
+
+async function buildPromoUpdateData(
+  db: ReturnType<typeof getDb>,
+  input: PromoUpdateInput,
+): Promise<Record<string, unknown>> {
+  const updateData: Record<string, unknown> = {};
+  if (input.code !== undefined) {
+    const normalizedCode = input.code.trim().toUpperCase();
+    const duplicate = await db
+      .select({ id: promoCodes.id })
+      .from(promoCodes)
+      .where(and(eq(promoCodes.code, normalizedCode), ne(promoCodes.id, input.id)))
+      .limit(1);
+    if (duplicate.length > 0) {
+      throw new TRPCError({ code: "CONFLICT", message: "Promo code already exists" });
+    }
+    updateData.code = normalizedCode;
+  }
+  if (input.type !== undefined) updateData.discountType = input.type;
+  if (input.discount !== undefined) updateData.discountValue = String(input.discount);
+  if (input.maxUses !== undefined) updateData.maxUses = input.maxUses;
+  if (input.isActive !== undefined) updateData.isActive = input.isActive;
+  if (input.validFrom !== undefined) {
+    updateData.validFrom = parsePromoDateOrThrow(input.validFrom, "Invalid validFrom date");
+  }
+  if (input.expiresAt !== undefined) {
+    updateData.validUntil = input.expiresAt
+      ? parsePromoDateOrThrow(input.expiresAt, "Invalid expiration date")
+      : null;
+  }
+  return updateData;
+}
+
 export const promoRouter = createRouter({
   // ═══════════════════════════════════════════════
   // ADMIN: List all promo codes with computed status
@@ -145,43 +196,8 @@ export const promoRouter = createRouter({
         throw new TRPCError({ code: "BAD_REQUEST", message: "Percentage discount cannot exceed 100%" });
       }
 
-      // Build dynamic update object
-      const updateData: Record<string, unknown> = {};
-
-      if (input.code !== undefined) {
-        const normalizedCode = input.code.trim().toUpperCase();
-        const duplicate = await db
-          .select({ id: promoCodes.id })
-          .from(promoCodes)
-          .where(and(eq(promoCodes.code, normalizedCode), ne(promoCodes.id, input.id)))
-          .limit(1);
-        if (duplicate.length > 0) {
-          throw new TRPCError({ code: "CONFLICT", message: "Promo code already exists" });
-        }
-        updateData.code = normalizedCode;
-      }
-      if (input.type !== undefined) updateData.discountType = input.type;
-      if (input.discount !== undefined) updateData.discountValue = String(input.discount);
-      if (input.maxUses !== undefined) updateData.maxUses = input.maxUses;
-      if (input.isActive !== undefined) updateData.isActive = input.isActive;
-      if (input.validFrom !== undefined) {
-        const parsedFrom = new Date(input.validFrom);
-        if (Number.isNaN(parsedFrom.getTime())) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid validFrom date" });
-        }
-        updateData.validFrom = parsedFrom;
-      }
-      if (input.expiresAt !== undefined) {
-        if (input.expiresAt) {
-          const parsedUntil = new Date(input.expiresAt);
-          if (Number.isNaN(parsedUntil.getTime())) {
-            throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid expiration date" });
-          }
-          updateData.validUntil = parsedUntil;
-        } else {
-          updateData.validUntil = null;
-        }
-      }
+      // Build dynamic update object cleanly (extracted helper for S3776)
+      const updateData = await buildPromoUpdateData(db, input);
 
       if (Object.keys(updateData).length === 0) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "No fields to update" });
