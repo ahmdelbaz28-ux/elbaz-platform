@@ -998,6 +998,7 @@ chatbotRouter.post("/stream", async (c) => {
             lang: language === "ar" ? "ar" : "en",
             mode,
             cablesIntentActive: seamCablesIntent,
+            messages,
             appendOnly: true,
           });
           if (enforced !== accumulatedReply) {

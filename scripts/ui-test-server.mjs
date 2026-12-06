@@ -840,6 +840,41 @@ function handleChatStream(req, res) {
     }, 150);
     return;
   }
+  if (mode === "etap-guide") {
+    // ETAP 21 User Guide rendering contract: numbered in-software steps,
+    // verbatim English ETAP UI terms inside RTL text, and mandatory guide citation.
+    const etapChunks = [
+      "لإجراء دراسة **Arc Flash Analysis** داخل برنامج **ETAP** وفق دليل المستخدم الرسمي:\n\n",
+      "1. من شريط الأوضاع **Mode Toolbar** اضغط على أيقونة **Arc Flash Analysis** للدخول إلى وضع الدراسة.\n",
+      "2. افتح محرر حالة الدراسة **Arc Flash Study Case Editor** وحدد طريقة الحساب والمعيار (**IEEE 1584** أو **NFPA 70E**).\n",
+      "3. من شريط الدراسة **Study Toolbar** اضغط **Run Arc Flash** ثم اعرض النتائج عبر **Arc Flash Result Analyzer**.\n\n",
+      "[دليل مستخدم ETAP 21، الفصل 18 — Arc Flash، ص.3547 (18-1)]",
+    ];
+    let ei = 0;
+    timer = setInterval(() => {
+      if (ei >= etapChunks.length) { finish(); return; }
+      chatStream.chunksSent += 1;
+      chatStream.lastText += etapChunks[ei];
+      try { res.write(`data: ${JSON.stringify({ text: etapChunks[ei] })}\n\n`); } catch { /* client gone */ }
+      ei += 1;
+    }, 100);
+    return;
+  }
+  if (mode === "etap-refusal") {
+    const refusalChunks = [
+      "عذراً، هذا التفصيل (**Quantum Flux AI Solver**) غير موثّق في دليل مستخدم **ETAP 21.0.1** الرسمي.\n",
+      "يرجى توضيح اسم الوحدة أو النافذة المطلوبة داخل ETAP للبحث عنها بدقة في الدليل المعتمد.",
+    ];
+    let fi = 0;
+    timer = setInterval(() => {
+      if (fi >= refusalChunks.length) { finish(); return; }
+      chatStream.chunksSent += 1;
+      chatStream.lastText += refusalChunks[fi];
+      try { res.write(`data: ${JSON.stringify({ text: refusalChunks[fi] })}\n\n`); } catch { /* client gone */ }
+      fi += 1;
+    }, 100);
+    return;
+  }
   if (mode === "silent-delay") {
     // Thinking phase: model event only, first text chunk after 10s —
     // lets the test press STOP before anything visible arrived.

@@ -12,22 +12,27 @@
  *   assembleChatContext(input) → { systemPrompt, routingSignal, cablesIntentActive }
  *   enforceAllCitations(reply, opts) → string
  *
- * Callers no longer know the layer order (routing signal → saadat → cables
- * → refs → getSystemPrompt) or the enforcement order (pinned → cables →
- * refs); adding a future knowledge layer edits THIS file once instead of
- * five assembly sites plus a new positional argument slot. A lane-parity
+ * Callers no longer know the layer order (routing signal → etap → saadat →
+ * cables → refs → getSystemPrompt) or the enforcement order (pinned → cables
+ * → refs → etap); adding a future knowledge layer edits THIS file once instead
+ * of five assembly sites plus a new positional argument slot. A lane-parity
  * test (chatbot-context.parity.test.ts) keeps every lane byte-identical to
- * the historical recipe — the drift-bug class that shipped production
- * regressions before (see pickWorkingModel's ARCH-AUDIT note) is now
- * structurally impossible.
+ * the historical recipe.
  *
- * No import cycles: this module imports skillnet/saadat/cables/refs/
+ * No import cycles: this module imports skillnet/etap/saadat/cables/refs/
  * prompts/screen; none of them import it back. The messages parameter uses
  * the same structural type as extractRoutingSignal (never ChatApiMessage,
  * which would drag chatbot.ts into the graph).
  */
 
 import { buildCablesContextBlock, enforceCablesCitations, hasCablesIntent } from "./chatbot-cables.js";
+import {
+  buildEtapContextBlock,
+  enforceEtapCitations,
+  hasExplicitExternalRef,
+  normalizeEtapText,
+  resolveEtapQueryFromMessages,
+} from "./chatbot-etap.js";
 import { type ChatbotMode, getSystemPrompt } from "./chatbot-prompts.js";
 import { buildRefsContextBlock, enforceRefsCitations, hasRefsIntent, routeRefsQuery } from "./chatbot-refs.js";
 import { buildSaadatContextBlock, enforcePinnedCitation } from "./chatbot-saadat.js";
@@ -36,6 +41,25 @@ import { extractRoutingSignal } from "./chatbot-skillnet.js";
 
 /** Resolved reply language — the KB builders' shared narrow type. */
 type ChatContextLang = "ar" | "en";
+
+/** Explicit non-ETAP triggers allowed to co-load alongside ETAP when requested. */
+const EXPLICIT_SAADAT_WITH_ETAP_RE = /saadat|سعدت|سعادت|solution\s?manual|دليل الحلول|مسال|تمرين|exercise|problem\s+\d|y-?bus|z-?bus|abcd|economic dispatch|lagrange|swing equation/;
+const EXPLICIT_CABLES_WITH_ETAP_RE = /elsewedy|السويدي|سويدي|كود مصري|الكود المصري|egyptian code|الدليل الارشادي/;
+
+function allowSaadatWithEtap(signal: string, etapActive: boolean): boolean {
+  if (!etapActive) return true;
+  return EXPLICIT_SAADAT_WITH_ETAP_RE.test(normalizeEtapText(signal));
+}
+
+function allowCablesWithEtap(signal: string, etapActive: boolean): boolean {
+  if (!etapActive) return true;
+  return EXPLICIT_CABLES_WITH_ETAP_RE.test(normalizeEtapText(signal));
+}
+
+function allowRefsWithEtap(signal: string, etapActive: boolean): boolean {
+  if (!etapActive) return true;
+  return hasExplicitExternalRef(signal);
+}
 
 export interface AssembleChatContextInput {
   /** Conversation so far — the LAST user message is the routing signal. */
@@ -77,8 +101,8 @@ export interface AssembledChatContext {
 
 /**
  * The ONE prompt-assembly recipe: routing signal → intent-gated knowledge
- * layer blocks (saadat / cables / refs) → getSystemPrompt. Pure: same input
- * always yields the same context (the KB builders are deterministic).
+ * layer blocks (etap / saadat / cables / refs) → getSystemPrompt. Pure: same
+ * input always yields the same context (the KB builders are deterministic).
  */
 export function assembleChatContext(input: AssembleChatContextInput): AssembledChatContext {
   // ✅ SKILLNET ROUTING (v3.5.0): the latest user message is the routing
@@ -86,26 +110,43 @@ export function assembleChatContext(input: AssembleChatContextInput): AssembledC
   const routingSignal = extractRoutingSignal(input.messages);
   const lang: ChatContextLang = input.language === "ar" ? "ar" : "en";
   const mode: ChatbotMode = input.mode === "instant" ? "instant" : "thinking";
+
+  // ✅ ETAP 21 USER GUIDE LAYER (v3.10.0): ETAP-only strict grounding.
+  // When active, suppresses unrelated non-ETAP KBs unless explicitly requested.
+  const etapQuery = resolveEtapQueryFromMessages(input.messages);
+  const etapActive = etapQuery.length > 0;
+  const etapContext = etapActive
+    ? buildEtapContextBlock(routingSignal, lang, mode, { messages: input.messages })
+    : "";
+
   // ✅ SAADAT ACADEMIC CORE (v1.1.0): academic-intent-gated RAG block from
   // the Solutions-Manual knowledge base ("" for non-academic queries →
   // prompt unchanged).
-  const saadatContext = buildSaadatContextBlock(routingSignal, lang, mode);
+  const saadatContext = allowSaadatWithEtap(routingSignal, etapActive)
+    ? buildSaadatContextBlock(routingSignal, lang, mode)
+    : "";
+
   // ✅ CABLES & EGYPTIAN-CODE EXPERT CORE (v1.0.0): cables-intent-gated block
   // from the Elsewedy-catalogue + Egyptian-Code knowledge bases ("" for
   // non-cables queries → prompt unchanged). The deterministic CALC-SHEET
   // rides inside it.
-  const cablesIntentActive = hasCablesIntent(routingSignal);
-  const cablesContext = input.cablesCrossGate === true
-    ? buildCablesContextBlock(routingSignal, lang, mode, {
-        refsRouteActive: hasRefsIntent(routingSignal) && routeRefsQuery(routingSignal, cablesIntentActive).docs.length > 0,
-      })
-    : buildCablesContextBlock(routingSignal, lang, mode);
+  const cablesIntentActive = allowCablesWithEtap(routingSignal, etapActive) && hasCablesIntent(routingSignal);
+  const cablesContext = cablesIntentActive
+    ? (input.cablesCrossGate === true
+        ? buildCablesContextBlock(routingSignal, lang, mode, {
+            refsRouteActive: allowRefsWithEtap(routingSignal, etapActive) && hasRefsIntent(routingSignal) && routeRefsQuery(routingSignal, cablesIntentActive).docs.length > 0,
+          })
+        : buildCablesContextBlock(routingSignal, lang, mode))
+    : "";
+
   // ✅ TECHNICAL REFERENCES EXPERT CORE (v1.0.0): references-intent-gated
   // block from the Saudi DPS-01 / ABB / Schneider knowledge bases + the full
   // page-level index of all reference documents ("" for non-reference
-  // queries → prompt unchanged). When the cables layer is already active its
-  // Elsewedy/EgyCode corpora are excluded here (no double token burn).
-  const refsContext = buildRefsContextBlock(routingSignal, lang, mode, { cablesIntentActive });
+  // queries → prompt unchanged).
+  const refsContext = allowRefsWithEtap(routingSignal, etapActive)
+    ? buildRefsContextBlock(routingSignal, lang, mode, { cablesIntentActive })
+    : "";
+
   const systemPrompt = getSystemPrompt(
     input.language,
     mode,
@@ -120,6 +161,7 @@ export function assembleChatContext(input: AssembleChatContextInput): AssembledC
     saadatContext,
     cablesContext,
     refsContext,
+    etapContext,
   );
   return { systemPrompt, routingSignal, cablesIntentActive };
 }
@@ -131,6 +173,8 @@ export interface CitationEnforcementOpts {
   readonly mode: ChatbotMode;
   /** Whether the cables layer was active for this request. */
   readonly cablesIntentActive: boolean;
+  /** Optional conversation history (preserves multi-turn ETAP follow-ups). */
+  readonly messages?: Array<{ role: string; content: unknown }>;
   /** Stream-seam mode: append the citation instead of mutating the body
    *  (the client-facing terminator must not rewrite already-streamed text). */
   readonly appendOnly?: boolean;
@@ -138,29 +182,40 @@ export interface CitationEnforcementOpts {
 
 /**
  * The ONE deterministic citation-compliance composition (✅ v1.1.2, live E2E
- * finding): pinned Saadat citation → cables citations → refs citations, in
- * the exact order both historical sites applied. Prompt-side prefill alone
- * is not deterministic — thinking-lane models omitted the [Saadat, ...] tag
- * in 3 of 4 pinned-problem live answers, so every reply passes through this
- * before it leaves the server.
+ * finding): pinned Saadat citation → cables citations → refs citations →
+ * ETAP 21 User Guide citations, in deterministic order. Every reply passes
+ * through this before leaving the server.
  */
 export function enforceAllCitations(reply: string, opts: CitationEnforcementOpts): string {
-  return enforceRefsCitations(
-    enforceCablesCitations(
-      enforcePinnedCitation(
-        reply,
-        opts.signal,
-        opts.lang,
-        opts.mode,
-        opts.appendOnly === true ? { appendOnly: true } : undefined,
-      ),
+  const etapActive = (opts.messages
+    ? resolveEtapQueryFromMessages(opts.messages)
+    : resolveEtapQueryFromMessages([{ role: "user", content: opts.signal }])
+  ).length > 0;
+
+  let out = reply;
+  if (allowSaadatWithEtap(opts.signal, etapActive)) {
+    out = enforcePinnedCitation(
+      out,
       opts.signal,
       opts.lang,
       opts.mode,
-    ),
-    opts.signal,
-    opts.lang,
-    opts.mode,
-    { cablesIntentActive: opts.cablesIntentActive },
-  );
+      opts.appendOnly === true ? { appendOnly: true } : undefined,
+    );
+  }
+  if (allowCablesWithEtap(opts.signal, etapActive)) {
+    out = enforceCablesCitations(out, opts.signal, opts.lang, opts.mode);
+  }
+  if (allowRefsWithEtap(opts.signal, etapActive)) {
+    out = enforceRefsCitations(
+      out,
+      opts.signal,
+      opts.lang,
+      opts.mode,
+      { cablesIntentActive: opts.cablesIntentActive },
+    );
+  }
+  if (etapActive) {
+    out = enforceEtapCitations(out, opts.signal, opts.lang, opts.mode, { messages: opts.messages });
+  }
+  return out;
 }

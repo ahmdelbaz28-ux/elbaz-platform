@@ -25,6 +25,13 @@
 import { describe, expect, it } from "vitest";
 import { buildCablesContextBlock, cablesBlockLoads, enforceCablesCitations, hasCablesIntent } from "./chatbot-cables.js";
 import { assembleChatContext, enforceAllCitations, type AssembleChatContextInput } from "./chatbot-context.js";
+import {
+  buildEtapContextBlock,
+  enforceEtapCitations,
+  hasExplicitExternalRef,
+  normalizeEtapText,
+  resolveEtapQueryFromMessages,
+} from "./chatbot-etap.js";
 import { type ChatbotMode, getSystemPrompt } from "./chatbot-prompts.js";
 import { buildRefsContextBlock, enforceRefsCitations, hasRefsIntent, routeRefsQuery } from "./chatbot-refs.js";
 import { buildSaadatContextBlock, enforcePinnedCitation } from "./chatbot-saadat.js";
@@ -32,6 +39,19 @@ import type { ParsedScreenContext } from "./chatbot-screen.js";
 import { extractRoutingSignal } from "./chatbot-skillnet.js";
 
 // ─── The historical recipe, verbatim (pre-refactor inline code) ──────────────
+const LEGACY_SAADAT_WITH_ETAP_RE = /saadat|سعدت|سعادت|solution\s?manual|دليل الحلول|مسال|تمرين|exercise|problem\s+\d|y-?bus|z-?bus|abcd|economic dispatch|lagrange|swing equation/;
+const LEGACY_CABLES_WITH_ETAP_RE = /elsewedy|السويدي|سويدي|كود مصري|الكود المصري|egyptian code|الدليل الارشادي/;
+
+function legacyAllowSaadat(signal: string, etapActive: boolean): boolean {
+  return !etapActive || LEGACY_SAADAT_WITH_ETAP_RE.test(normalizeEtapText(signal));
+}
+function legacyAllowCables(signal: string, etapActive: boolean): boolean {
+  return !etapActive || LEGACY_CABLES_WITH_ETAP_RE.test(normalizeEtapText(signal));
+}
+function legacyAllowRefs(signal: string, etapActive: boolean): boolean {
+  return !etapActive || hasExplicitExternalRef(signal);
+}
+
 interface LegacyArgs {
   messages: Array<{ role: string; content: unknown }>;
   language?: string;
@@ -50,13 +70,23 @@ function legacyAssemble(args: LegacyArgs): { systemPrompt: string; routingSignal
   const routingSignal = extractRoutingSignal(args.messages);
   const lang: "ar" | "en" = args.language === "ar" ? "ar" : "en";
   const mode: ChatbotMode = args.mode === "instant" ? "instant" : "thinking";
-  const saadatContext = buildSaadatContextBlock(routingSignal, lang, mode);
-  const cablesIntentActive = hasCablesIntent(routingSignal);
-  const cablesContext = args.cablesCrossGate === true
-    ? buildCablesContextBlock(routingSignal, lang, mode, { refsRouteActive: hasRefsIntent(routingSignal) && routeRefsQuery(routingSignal, cablesIntentActive).docs.length > 0 })
-    : buildCablesContextBlock(routingSignal, lang, mode);
-  const refsContext = buildRefsContextBlock(routingSignal, lang, mode, { cablesIntentActive });
-  const systemPrompt = getSystemPrompt(args.language, mode, args.catalog, args.vision === true, args.historySummary, args.screen, args.screenCapture, routingSignal, args.routingFloor === true, args.catalogMode, saadatContext, cablesContext, refsContext);
+  const etapActive = resolveEtapQueryFromMessages(args.messages).length > 0;
+  const etapContext = etapActive
+    ? buildEtapContextBlock(routingSignal, lang, mode, { messages: args.messages })
+    : "";
+  const saadatContext = legacyAllowSaadat(routingSignal, etapActive)
+    ? buildSaadatContextBlock(routingSignal, lang, mode)
+    : "";
+  const cablesIntentActive = legacyAllowCables(routingSignal, etapActive) && hasCablesIntent(routingSignal);
+  const cablesContext = cablesIntentActive
+    ? (args.cablesCrossGate === true
+        ? buildCablesContextBlock(routingSignal, lang, mode, { refsRouteActive: legacyAllowRefs(routingSignal, etapActive) && hasRefsIntent(routingSignal) && routeRefsQuery(routingSignal, cablesIntentActive).docs.length > 0 })
+        : buildCablesContextBlock(routingSignal, lang, mode))
+    : "";
+  const refsContext = legacyAllowRefs(routingSignal, etapActive)
+    ? buildRefsContextBlock(routingSignal, lang, mode, { cablesIntentActive })
+    : "";
+  const systemPrompt = getSystemPrompt(args.language, mode, args.catalog, args.vision === true, args.historySummary, args.screen, args.screenCapture, routingSignal, args.routingFloor === true, args.catalogMode, saadatContext, cablesContext, refsContext, etapContext);
   return { systemPrompt, routingSignal, cablesIntentActive };
 }
 
@@ -155,22 +185,30 @@ const REPLIES = {
   academicAnswer: "الحل: نطبق طريقة العقد الفرعي...\n[Saadat, الفصل الرابع — المسألة 3]",
   cablesAnswer: "التغذية تتم بكابل NYY 4×25 مم² وفق الجدول...\n[Elsewedy — Catalogue p.14] [EgyCode 4-2-3]",
   refsAnswer: "حسب المواصفة السعودية DPS-01 يجب...\n[DPS-01 §6.2] [ABB Tmax — Technical Catalogue p.32]",
+  etapBareEn: "To run an arc flash study in ETAP, switch to the Arc Flash mode from the Mode Toolbar, configure the Study Case, and click Run Arc Flash.",
   bareAnswer: "جواب بدون أي استشهادات إطلاقاً.",
 };
 
-function legacyEnforce(reply: string, opts: { signal: string; lang: "ar" | "en"; mode: ChatbotMode; cablesIntentActive: boolean; appendOnly?: boolean }): string {
-  return enforceRefsCitations(
-    enforceCablesCitations(
-      enforcePinnedCitation(reply, opts.signal, opts.lang, opts.mode, opts.appendOnly ? { appendOnly: true } : undefined),
-      opts.signal,
-      opts.lang,
-      opts.mode,
-    ),
-    opts.signal,
-    opts.lang,
-    opts.mode,
-    { cablesIntentActive: opts.cablesIntentActive },
-  );
+function legacyEnforce(reply: string, opts: { signal: string; lang: "ar" | "en"; mode: ChatbotMode; cablesIntentActive: boolean; messages?: Array<{ role: string; content: unknown }>; appendOnly?: boolean }): string {
+  const etapActive = (opts.messages
+    ? resolveEtapQueryFromMessages(opts.messages)
+    : resolveEtapQueryFromMessages([{ role: "user", content: opts.signal }])
+  ).length > 0;
+
+  let out = reply;
+  if (legacyAllowSaadat(opts.signal, etapActive)) {
+    out = enforcePinnedCitation(out, opts.signal, opts.lang, opts.mode, opts.appendOnly ? { appendOnly: true } : undefined);
+  }
+  if (legacyAllowCables(opts.signal, etapActive)) {
+    out = enforceCablesCitations(out, opts.signal, opts.lang, opts.mode);
+  }
+  if (legacyAllowRefs(opts.signal, etapActive)) {
+    out = enforceRefsCitations(out, opts.signal, opts.lang, opts.mode, { cablesIntentActive: opts.cablesIntentActive });
+  }
+  if (etapActive) {
+    out = enforceEtapCitations(out, opts.signal, opts.lang, opts.mode, { messages: opts.messages });
+  }
+  return out;
 }
 
 describe("enforceAllCitations — composition parity with the historical order", () => {
@@ -178,17 +216,22 @@ describe("enforceAllCitations — composition parity with the historical order",
     { name: "academic ar thinking (finishSaadatCitation shape)", reply: REPLIES.academicAnswer, signal: ACADEMIC_AR, lang: "ar" as const, mode: "thinking" as const, appendOnly: false },
     { name: "cables ar thinking", reply: REPLIES.cablesAnswer, signal: CABLES_AR, lang: "ar" as const, mode: "thinking" as const, appendOnly: false },
     { name: "refs ar instant", reply: REPLIES.refsAnswer, signal: REFS_AR, lang: "ar" as const, mode: "instant" as const, appendOnly: false },
-    { name: "software en thinking", reply: REPLIES.bareAnswer, signal: SOFTWARE_EN, lang: "en" as const, mode: "thinking" as const, appendOnly: false },
+    { name: "software en thinking (short)", reply: REPLIES.bareAnswer, signal: SOFTWARE_EN, lang: "en" as const, mode: "thinking" as const, appendOnly: false },
+    { name: "etap en thinking (appends guide citation)", reply: REPLIES.etapBareEn, signal: SOFTWARE_EN, lang: "en" as const, mode: "thinking" as const, appendOnly: false },
     { name: "bare reply ar thinking (appendOnly stream seam)", reply: REPLIES.bareAnswer, signal: ACADEMIC_AR, lang: "ar" as const, mode: "thinking" as const, appendOnly: true },
     { name: "academic answer appendOnly (stream terminator)", reply: REPLIES.academicAnswer, signal: ACADEMIC_AR, lang: "ar" as const, mode: "thinking" as const, appendOnly: true },
   ];
 
   for (const c of enforcementCases) {
     it(`${c.name} → identical enforced reply`, () => {
-      const cablesIntentActive = hasCablesIntent(c.signal);
+      const etapActive = resolveEtapQueryFromMessages([{ role: "user", content: c.signal }]).length > 0;
+      const cablesIntentActive = legacyAllowCables(c.signal, etapActive) && hasCablesIntent(c.signal);
       const expected = legacyEnforce(c.reply, { signal: c.signal, lang: c.lang, mode: c.mode, cablesIntentActive, appendOnly: c.appendOnly });
       const actual = enforceAllCitations(c.reply, { signal: c.signal, lang: c.lang, mode: c.mode, cablesIntentActive, appendOnly: c.appendOnly || undefined });
       expect(actual).toBe(expected);
+      if (c.reply === REPLIES.etapBareEn) {
+        expect(actual).toContain("ETAP 21 User Guide");
+      }
     });
   }
 });
