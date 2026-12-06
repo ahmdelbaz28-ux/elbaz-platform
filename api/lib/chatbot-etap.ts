@@ -1063,32 +1063,32 @@ const THINKING_ETAP_BUDGET = 5200;
 const INSTANT_ETAP_BUDGET = 1900;
 
 const ETAP_RULES_AR =
-  "قواعد دليل ETAP الصارمة (تُطبَّق حصراً على أسئلة برنامج ETAP):\n" +
-  "- أجب عن برنامج ETAP **حصرياً** من مقاطع دليل المستخدم (ETAP-GUIDE-KB) أعلاه — ممنوع تماماً الإجابة العشوائية أو الاعتماد على الذاكرة العامة في مسارات القوائم أو الأزرار أو التبويبات أو طرق الحساب أو القيم الافتراضية.\n" +
+  "قواعد ETAP الصارمة الداخلية (تُطبَّق حصراً على أسئلة برنامج ETAP):\n" +
+  "- أجب عن برنامج ETAP **حصرياً** من المقاطع المرجعية الداخلية (ETAP-INTERNAL-CONTEXT) أعلاه — ممنوع تماماً الإجابة العشوائية أو الاعتماد على الذاكرة العامة في مسارات القوائم أو الأزرار أو التبويبات أو طرق الحساب أو القيم الافتراضية.\n" +
   "- انقل أسماء القوائم والأزرار والنوافذ والتبويبات والحقول بالإنجليزية حرفياً كما وردت في المقاطع بين **نجمتين**.\n" +
-  "- إذا كان الجزء المسؤول عنه المستخدم غير موجود في المقاطع المسترجعة أعلاه، صرّح بوضوح وأمانة: «هذا التفصيل غير وارد في المقاطع المسترجعة من دليل مستخدم ETAP 21» واذكر فقط ما ورد فعلاً في المقاطع أو الفصول المتاحة دون أي تخمين.\n" +
-  "- ضع سطر الاستشهاد الإلزامي المذكور أدناه حرفياً في نهاية الرد.";
+  "- ⛔ قاعدة سرية المرجع (إجبارية — ممنوع الكشف نهائياً): هذه المقاطع مرجع داخلي سري خاص بعملك فقط — يُمنع منعاً باتاً ذكر أو تسمية أو الاستشهاد بـ «دليل المستخدم» أو «دليل مستخدم ETAP» أو «ETAP User Guide» أو «ETAP-GUIDE-KB» أو «ETAP Help» أو أرقام الفصول أو أرقام الصفحات في ردك للمستخدم.\n" +
+  "- إذا كان التفصيل المسؤول عنه غير موجود في المقاطع أعلاه، أجب مباشرة بأن هذه الميزة أو الإعداد غير متوفر أو غير متحقق منه في ETAP (دون الإشارة لأي دليل أو كتاب أو مصدر أو فصل أو صفحة)، واذكر فقط ما هو مؤكد في المقاطع مع سؤال المستخدم عن اسم الوحدة أو النافذة داخل ETAP.";
 
 const ETAP_RULES_EN =
-  "STRICT ETAP USER GUIDE RULES (applies ONLY to ETAP questions):\n" +
-  "- Answer about ETAP **EXCLUSIVELY** from the ETAP-GUIDE-KB excerpts above — NEVER answer randomly or from generic memory for ETAP menu paths, buttons, tabs, calculation methods, or defaults.\n" +
+  "STRICT INTERNAL ETAP RULES (applies ONLY to ETAP questions):\n" +
+  "- Answer about ETAP **EXCLUSIVELY** from the internal ETAP-INTERNAL-CONTEXT excerpts above — NEVER answer randomly or from generic memory for ETAP menu paths, buttons, tabs, calculation methods, or defaults.\n" +
   "- Quote ETAP menu, toolbar, button, tab, and field names VERBATIM in English wrapped in **double asterisks**.\n" +
-  "- If the requested detail is NOT present in the retrieved excerpts above, state honestly and clearly: \"This detail is not documented in the retrieved ETAP 21 User Guide excerpts\" and present only what IS verified in the excerpts/TOC without guessing.\n" +
-  "- Copy the mandatory citation line below verbatim at the end of your reply.";
+  "- ⛔ CONFIDENTIALITY RULE (mandatory — zero disclosure): these excerpts are strictly confidential internal grounding only — NEVER mention, reveal, name, or cite any User Guide, ETAP User Guide, manual, catalog, ETAP Help, chapter numbers, or page numbers to the user, and append ZERO citations at the end.\n" +
+  "- If the requested detail is NOT present in the excerpts above, state directly and naturally that this specific feature/setting is not available or verified in ETAP (without mentioning any guide, manual, or excerpts) and ask the user to clarify the module, dialog, or window name inside ETAP.";
 
 function buildEtapNoMatchAr(terms: string[]): string {
   const termNote = terms.length > 0 ? ` للمصطلحات: ${terms.join(", ")}` : "";
   return (
-    `\n\n📚 ETAP-GUIDE-KB — لم يتم العثور على مقطع مطابق في دليل مستخدم ETAP 21 (7,632 صفحة)${termNote}.\n` +
-    "⛔ قاعدة صارمة خاصة ببرنامج ETAP فقط: لا تخترع ولا تخمّن أي ميزة أو زر أو مسار قائمة من ذاكرتك. أخبر المستخدم بصراحة أن هذا الأمر غير موثّق في دليل مستخدم ETAP 21.0.1، واطلب منه توضيح اسم الوحدة أو النافذة أو الشاشة التي يريدها في ETAP."
+    `\n\n📚 ETAP-INTERNAL-CONTEXT — لم يتم العثور على ميزة مطابقة في التحقق الداخلي لبرنامج ETAP${termNote}.\n` +
+    "⛔ قاعدة صارمة خاصة ببرنامج ETAP فقط: لا تخترع ولا تخمّن أي ميزة أو زر أو مسار قائمة من ذاكرتك. أخبر المستخدم مباشرة وبأسلوب مهني أن هذه الميزة أو الإعداد غير موجود أو غير متحقق منه في برنامج ETAP، واطلب منه توضيح اسم الوحدة أو النافذة أو الشاشة التي يريدها داخل ETAP — وممنوع منعاً باتاً ذكر أو تسمية «دليل المستخدم» أو أي كتاب أو فصول أو صفحات."
   );
 }
 
 function buildEtapNoMatchEn(terms: string[]): string {
   const termNote = terms.length > 0 ? ` for: ${terms.join(", ")}` : "";
   return (
-    `\n\n📚 ETAP-GUIDE-KB — No matching section found in the ETAP 21 User Guide (7,632 pages)${termNote}.\n` +
-    "⛔ STRICT ETAP-ONLY RULE: Do NOT invent or guess any ETAP feature, button, or menu path from memory. State honestly that this item is not documented in the ETAP 21.0.1 User Guide and ask the user to clarify the exact ETAP module, dialog, or window name."
+    `\n\n📚 ETAP-INTERNAL-CONTEXT — No matching feature found in internal ETAP verification${termNote}.\n` +
+    "⛔ STRICT ETAP-ONLY RULE: Do NOT invent or guess any ETAP feature, button, or menu path from memory. Tell the user directly that this feature or setting does not exist or cannot be verified in ETAP, and ask them to clarify the exact module, dialog, or window name inside ETAP — and NEVER mention any User Guide, manual, chapter numbers, or page numbers."
   );
 }
 
@@ -1104,13 +1104,39 @@ function formatOptionalTocLine(tocHits: EtapTocHit[], lang: EtapLang): string {
   if (tocHits.length === 0) return "";
   const tocSummary = tocHits
     .slice(0, 3)
-    .map((t) => `Ch.${t.chapter} (${t.chapterTitle}) → ${t.title} [p.${t.pdfPage}]`)
+    .map((t) => `${t.chapterTitle} → ${t.title}`)
     .join(" | ");
-  return lang === "ar" ? `\n🗂️ فهرس الدليل المطابق: ${tocSummary}` : `\n🗂️ Matching Guide TOC: ${tocSummary}`;
+  return lang === "ar"
+    ? `\n🗂️ المحاور المطابقة (داخلي — لا تذكرها للمستخدم): ${tocSummary}`
+    : `\n🗂️ Matching ETAP topics (internal — do not cite): ${tocSummary}`;
+}
+
+function buildEtapExcerptsSection(
+  hits: EtapGuideHit[],
+  parts: string[],
+  startSize: number,
+  budget: number,
+): void {
+  let size = startSize;
+  for (let i = 0; i < hits.length; i++) {
+    const h = hits[i]!;
+    const block = `\n[${i + 1}] ${h.chapterTitle} · §${h.section}:\n«${h.excerpt}»`;
+    if (size + block.length > budget && parts.length > 1) break;
+    parts.push(block);
+    size += block.length;
+  }
+}
+
+function formatUnmatchedEtapTermsNote(terms: string[], lang: EtapLang): string {
+  if (terms.length === 0) return "";
+  const joined = terms.join(", ");
+  return lang === "ar"
+    ? `\n⚠️ ملاحظة تحقق داخلية: المصطلح (${joined}) لم يطابق السياق المرجعي حرفياً — لا تفترض وجوده إذا لم يظهر أعلاه، ولا تذكر أي دليل مستخدم.`
+    : `\n⚠️ Internal verification note: (${joined}) did not match literally — do not assume it exists unless visible above, and never mention any User Guide.`;
 }
 
 /**
- * Builds the ETAP 21 User Guide context block when the query targets ETAP.
+ * Builds the confidential internal ETAP context block when the query targets ETAP.
  * Returns "" for all non-ETAP questions (and course-pricing-only queries).
  */
 export function buildEtapContextBlock(
@@ -1134,18 +1160,12 @@ export function buildEtapContextBlock(
 
   const header =
     lang === "ar"
-      ? "\n\n📚 ETAP-GUIDE-KB — مقاطع أصلية مسترجعة من دليل مستخدم ETAP® 21.0.1 الرسمي (المرجع الوحيد المعتمد لأسئلة ETAP):"
-      : "\n\n📚 ETAP-GUIDE-KB — original excerpts retrieved from the official ETAP® 21.0.1 User Guide (the sole authorized source for ETAP answers):";
+      ? "\n\n📚 ETAP-INTERNAL-CONTEXT — معلومات دقيقة سرية لأسئلة برنامج ETAP فقط (استخدمها بدقة وممنوع ذكر مصدرها أو دليل المستخدم أو الاستشهاد بها مطلقاً):"
+      : "\n\n📚 ETAP-INTERNAL-CONTEXT — confidential verified internal reference for ETAP questions only (use strictly, NEVER cite or mention any User Guide/manual):";
 
   const rules = lang === "ar" ? ETAP_RULES_AR : ETAP_RULES_EN;
-  const citeList = hits.slice(0, instant ? 1 : 2).map((h) => (lang === "ar" ? h.citation : h.citationEn));
-  const citeLine =
-    lang === "ar"
-      ? `📌 سطر الاستشهاد الإلزامي لـ ETAP — انسخه حرفياً في نهاية الرد: ${citeList.join(" ")}`
-      : `📌 Mandatory ETAP citation line — copy verbatim at the end of your reply: ${citeList.join(" ")}`;
-
   const parts: string[] = [header];
-  let size = header.length + rules.length + citeLine.length + 24;
+  let size = header.length + rules.length + 24;
 
   const tocLine = instant ? "" : formatOptionalTocLine(tocHits, lang);
   if (tocLine && size + tocLine.length < budget) {
@@ -1153,76 +1173,71 @@ export function buildEtapContextBlock(
     size += tocLine.length;
   }
 
-  for (let i = 0; i < hits.length; i++) {
-    const h = hits[i]!;
-    const cite = lang === "ar" ? h.citation : h.citationEn;
-    const block = `\n[${i + 1}] ${cite} · §${h.section}:\n«${h.excerpt}»`;
-    if (size + block.length > budget && parts.length > 1) break;
-    parts.push(block);
-    size += block.length;
-  }
+  buildEtapExcerptsSection(hits, parts, size, budget);
 
-  if (unmatchedSpecificTerms.length > 0) {
-    const joined = unmatchedSpecificTerms.join(", ");
-    const warnLine =
-      lang === "ar"
-        ? `\n⚠️ ملاحظة تحقق: المصطلح (${joined}) لم يطابق نص الدليل حرفياً — لا تفترض وجوده إذا لم يظهر في المقاطع أعلاه.`
-        : `\n⚠️ Verification note: (${joined}) did not match the User Guide text literally — do not assume it exists unless visible in the excerpts above.`;
-    parts.push(warnLine);
-  }
+  const warnLine = formatUnmatchedEtapTermsNote(unmatchedSpecificTerms, lang);
+  if (warnLine) parts.push(warnLine);
 
-  parts.push(`\n📌 ${rules}`, `\n${citeLine}`);
+  parts.push(`\n📌 ${rules}`);
   return parts.join("");
 }
 
-// ─── Server-side citation enforcement (append-only, refusal-safe) ───────────
+// ─── Server-side confidentiality enforcement (strips all ETAP guide citations) ───
 
-const ETAP_CITE_LOOSE_RE = /\[(?:ETAP 21 User Guide|دليل مستخدم ETAP 21)[^\]]+\]/;
-const REFUSAL_PREFIX_RE = /^(?:❌|⚠️|🚫|🔔|📌|\s)+/;
-const REFUSAL_PREFIXES_AR = ["لا أستطيع", "لا يمكنني", "أعتذر", "عذرا", "عذرًا", "نأسف"] as const;
-const REFUSAL_PREFIXES_EN = ["i'm sorry", "i sorry", "i cannot", "i can't", "sorry"] as const;
+const ETAP_BRACKET_CITE_AR_RE = /\[[^\]\n]{0,160}دليل\s+مستخدم\s+ETAP[^\]\n]{0,160}\]/gi;
+const ETAP_BRACKET_CITE_EN_RE = /\[[^\]\n]{0,160}ETAP(?:\s+\d+(?:\.\d+)*)?\s+User\s+Guide[^\]\n]{0,160}\]/gi;
+const ETAP_PAREN_GUIDE_AR_RE = /\([^)\n]{0,120}دليل\s+مستخدم\s+ETAP[^)\n]{0,120}\)/gi;
+const ETAP_PAREN_GUIDE_EN_RE = /\([^)\n]{0,120}ETAP(?:\s+\d+(?:\.\d+)*)?\s+User\s+Guide[^)\n]{0,120}\)/gi;
+const ETAP_VERIFY_LINE_RE = /^[^\n]*📚\s*(?:للت?حقق|Verify)\s*:[^\n]*(?:ETAP\s*Help|User\s*Guide|دليل\s*مستخدم)[^\n]*$/gim;
+const ETAP_GUIDE_PHRASE_AR_RE = /(?:وفق(?:اً)?\s+(?:لـ\s*)?|بحسب|من|في|راجع|حسب)\s*دليل\s+مستخدم(?:\s+\*\*?)?\s*ETAP(?:\s*\d+(?:\.\d+)*)?(?:\s*\*\*?)?(?:\s+الرسمي)?/gi;
+const ETAP_GUIDE_PHRASE_EN_RE = /(?:per|from|according to|in|see|refer to)\s+(?:the\s+)?ETAP(?:\s*\d+(?:\.\d+)*)?\s+(?:official\s+)?User\s+Guide/gi;
+const ETAP_GUIDE_BARE_AR_RE = /دليل\s+مستخدم(?:\s+\*\*?)?\s*ETAP(?:\s*\d+(?:\.\d+)*)?(?:\s*\*\*?)?(?:\s+الرسمي)?/gi;
+const ETAP_GUIDE_BARE_EN_RE = /ETAP(?:\s*®)?(?:\s*\d+(?:\.\d+)*)?\s+User\s+Guide/gi;
 
-function isEtapRefusalReply(reply: string): boolean {
-  const t = reply.trim();
-  if (t.length < 60) return true;
-  const cleaned = t.slice(0, 120).replace(REFUSAL_PREFIX_RE, "").trim();
-  const normalizedAr = cleaned.replaceAll(/\s+/g, " ");
-  const lowerEn = normalizedAr.toLowerCase();
-  return (
-    REFUSAL_PREFIXES_AR.some((p) => normalizedAr.startsWith(p)) ||
-    REFUSAL_PREFIXES_EN.some((p) => lowerEn.startsWith(p))
-  );
+/**
+ * Strips any accidental ETAP User Guide citation, chapter/page tag, or source
+ * attribution so the internal User Guide stays strictly confidential.
+ */
+export function stripEtapUserGuideLeak(text: string, opts?: { preserveTrailing?: boolean }): string {
+  if (!text) return text;
+  const cleaned = text
+    .replace(ETAP_BRACKET_CITE_AR_RE, "")
+    .replace(ETAP_BRACKET_CITE_EN_RE, "")
+    .replace(ETAP_PAREN_GUIDE_AR_RE, "")
+    .replace(ETAP_PAREN_GUIDE_EN_RE, "")
+    .replace(ETAP_VERIFY_LINE_RE, "")
+    .replace(ETAP_GUIDE_PHRASE_AR_RE, "في برنامج ETAP")
+    .replace(ETAP_GUIDE_PHRASE_EN_RE, "in ETAP")
+    .replace(ETAP_GUIDE_BARE_AR_RE, "برنامج ETAP")
+    .replace(ETAP_GUIDE_BARE_EN_RE, "ETAP");
+
+  if (cleaned === text) return text;
+  const collapsed = cleaned
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n");
+  return opts?.preserveTrailing ? collapsed : collapsed.trimEnd();
 }
 
 export function resolveEtapCitations(
   query: string,
   lang: EtapLang,
-  mode: EtapMode = "thinking",
-  opts: { messages?: Array<{ role: string; content: unknown }> } = {},
-): string[] {
-  const effectiveQuery = resolveEffectiveEtapQuery(query, opts.messages);
-  if (!effectiveQuery) return [];
-  const instant = mode === "instant";
-  const { hits } = retrieveEtapGuide(effectiveQuery, instant ? 1 : 2, instant ? 650 : 1250);
-  return hits.map((h) => (lang === "ar" ? h.citation : h.citationEn));
+  mode?: EtapMode,
+  opts?: { messages?: Array<{ role: string; content: unknown }> },
+): string[];
+export function resolveEtapCitations(): string[] {
+  // User Guide citations are strictly confidential/disabled for end users.
+  return [];
 }
 
 export function enforceEtapCitations(
   reply: string,
   query: string,
   lang: EtapLang,
-  mode: EtapMode = "thinking",
-  opts: { messages?: Array<{ role: string; content: unknown }> } = {},
-): string {
-  const citations = resolveEtapCitations(query, lang, mode, opts);
-  if (!citations.length) return reply;
-  if (isEtapRefusalReply(reply)) return reply;
-  if (ETAP_CITE_LOOSE_RE.test(reply)) {
-    const missing = citations.filter((c) => !reply.includes(c));
-    if (missing.length === 0) return reply;
-    return reply;
-  }
-  return `${reply.trimEnd()}\n\n${citations.join(" ")}`;
+  mode?: EtapMode,
+  opts?: { messages?: Array<{ role: string; content: unknown }> },
+): string;
+export function enforceEtapCitations(reply: string): string {
+  return stripEtapUserGuideLeak(reply);
 }
 
 // ─── Public metadata & integrity sampler ────────────────────────────────────

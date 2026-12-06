@@ -14,6 +14,7 @@ import {
   resolveEtapCitations,
   resolveEtapQueryFromMessages,
   retrieveEtapGuide,
+  stripEtapUserGuideLeak,
   verifyEtapGuideIntegrity,
 } from "./chatbot-etap.js";
 import { getSystemPrompt } from "./chatbot-prompts.js";
@@ -27,13 +28,15 @@ describe("ETAP 21 User Guide KB integrity & corpus coverage", () => {
     expect(integrity.samples.every((s) => s.matched)).toBe(true);
   });
 
-  it("prompt contract strips unverified modules and enforces ETAP-only User Guide grounding", () => {
+  it("prompt contract enforces strict confidential internal ETAP grounding with zero User Guide citations", () => {
     const enPrompt = getSystemPrompt("en", "thinking", undefined, false, undefined, undefined, false, "How does ETAP Load Flow work?");
     const arPrompt = getSystemPrompt("ar", "thinking", undefined, false, undefined, undefined, false, "كيف أعمل Load Flow في ETAP؟");
 
-    expect(enPrompt).toContain("ETAP-ONLY USER GUIDE CONTRACT");
-    expect(enPrompt).toContain("ETAP® 21.0.1 User Guide");
-    expect(arPrompt).toContain("ETAP-ONLY USER GUIDE CONTRACT");
+    expect(enPrompt).toContain("ETAP STRICT GROUNDING & CONFIDENTIALITY");
+    expect(enPrompt).toContain("ZERO citations");
+    expect(arPrompt).toContain("ETAP STRICT GROUNDING & CONFIDENTIALITY");
+    expect(enPrompt).not.toContain("ETAP-ONLY USER GUIDE CONTRACT");
+    expect(enPrompt).not.toContain("Cite: `[ETAP 21 User Guide");
 
     for (const hallucinated of ["eSCADA", "ePPC", "ArcSafety", "PRAS —"]) {
       expect(enPrompt).not.toContain(hallucinated);
@@ -118,31 +121,35 @@ describe("ETAP User Guide BM25 + TOC retrieval accuracy", () => {
     }
   });
 
-  it("rejects fabricated ETAP modules/solvers with zero hits + strict no-match block", () => {
+  it("rejects fabricated ETAP modules/solvers with zero hits + strict confidential no-match block", () => {
     const fakeQ = "How to enable Quantum Flux AI Solver in ETAP?";
     const res = retrieveEtapGuide(fakeQ, 4, 900);
     expect(res.hits).toHaveLength(0);
     expect(res.unmatchedSpecificTerms.length).toBeGreaterThan(0);
 
     const blockEn = buildEtapContextBlock(fakeQ, "en", "thinking");
-    expect(blockEn).toContain("ETAP-GUIDE-KB");
-    expect(blockEn).toContain("No matching section found");
+    expect(blockEn).toContain("ETAP-INTERNAL-CONTEXT");
+    expect(blockEn).toContain("No matching feature found");
     expect(blockEn).toContain("STRICT ETAP-ONLY RULE");
+    expect(blockEn).not.toContain("not documented in the ETAP 21.0.1 User Guide");
 
     const blockAr = buildEtapContextBlock("كيف أفعل ميزة Quantum Flux AI Solver في ETAP؟", "ar", "thinking");
-    expect(blockAr).toContain("لم يتم العثور على مقطع مطابق");
+    expect(blockAr).toContain("ETAP-INTERNAL-CONTEXT");
+    expect(blockAr).toContain("لم يتم العثور على ميزة مطابقة");
+    expect(blockAr).not.toContain("غير موثّق في دليل مستخدم");
   });
 
-  it("builds instant and thinking context blocks with citations within budget", () => {
+  it("builds instant and thinking confidential context blocks without citations within budget", () => {
     const instant = buildEtapContextBlock("ETAP Load Flow Newton-Raphson", "en", "instant");
     const thinking = buildEtapContextBlock("ETAP Load Flow Newton-Raphson", "en", "thinking");
-    expect(instant).toContain("ETAP-GUIDE-KB");
-    expect(instant).toContain("[ETAP 21 User Guide, Ch.");
+    expect(instant).toContain("ETAP-INTERNAL-CONTEXT");
+    expect(instant).not.toContain("[ETAP 21 User Guide, Ch.");
+    expect(instant).not.toContain("Mandatory ETAP citation");
     expect(thinking.length).toBeGreaterThan(instant.length);
   });
 });
 
-describe("Cross-KB isolation & server-side citation enforcement", () => {
+describe("Cross-KB isolation & server-side no-citation confidentiality enforcement", () => {
   it("prevents ETAP queries (even with 'من الدليل') from leaking unrelated Saudi/ABB/Schneider/Saadat/Cables context", () => {
     const q = "كيف أعمل دراسة Arc Flash في برنامج ETAP من الدليل؟";
     const ctx = assembleChatContext({
@@ -152,8 +159,8 @@ describe("Cross-KB isolation & server-side citation enforcement", () => {
     });
 
     expect(ctx.cablesIntentActive).toBe(false);
-    expect(ctx.systemPrompt).toContain("ETAP-GUIDE-KB");
-    expect(ctx.systemPrompt).toContain("دليل مستخدم ETAP 21");
+    expect(ctx.systemPrompt).toContain("ETAP-INTERNAL-CONTEXT");
+    expect(ctx.systemPrompt).not.toContain("Mandatory ETAP citation");
     expect(ctx.systemPrompt).not.toContain("SAUDI-CALC");
     expect(ctx.systemPrompt).not.toContain("ABB-SELECT");
     expect(ctx.systemPrompt).not.toContain("BRK-SELECT");
@@ -168,43 +175,51 @@ describe("Cross-KB isolation & server-side citation enforcement", () => {
       language: "ar",
       mode: "thinking",
     });
-    expect(ctx.systemPrompt).toContain("ETAP-GUIDE-KB");
+    expect(ctx.systemPrompt).toContain("ETAP-INTERNAL-CONTEXT");
     expect(ctx.systemPrompt).toContain("SAADAT");
   });
 
-  it("keeps non-ETAP PowerFactory and PVSyst queries completely free of ETAP-GUIDE-KB", () => {
+  it("keeps non-ETAP PowerFactory and PVSyst queries completely free of ETAP-INTERNAL-CONTEXT", () => {
     const pfCtx = assembleChatContext({
       messages: [{ role: "user", content: "How to run Quasi-Dynamic Simulation in DIgSILENT PowerFactory?" }],
       language: "en",
       mode: "thinking",
     });
-    expect(pfCtx.systemPrompt).not.toContain("ETAP-GUIDE-KB —");
+    expect(pfCtx.systemPrompt).not.toContain("ETAP-INTERNAL-CONTEXT —");
     expect(pfCtx.systemPrompt).toContain("DIgSILENT PowerFactory");
   });
 
-  it("enforces ETAP citations append-only, stays idempotent, and skips refusals & missing terms", () => {
+  it("never appends ETAP User Guide citations and strips any accidental guide leaks", () => {
     const q = "Explain ETAP Short-Circuit IEC 60909";
     const bareReply =
       "In ETAP, switch to Short-Circuit Analysis mode, choose IEC 60909 in the Study Case Editor, and click Run Short-Circuit.";
 
-    const cited = enforceEtapCitations(bareReply, q, "en", "thinking");
-    expect(cited).toContain("[ETAP 21 User Guide, Ch.");
-    expect(enforceEtapCitations(cited, q, "en", "thinking")).toBe(cited);
+    expect(resolveEtapCitations(q, "en", "thinking")).toEqual([]);
+    const processed = enforceEtapCitations(bareReply, q, "en", "thinking");
+    expect(processed).toBe(bareReply);
+    expect(processed).not.toContain("[ETAP 21 User Guide");
+    expect(processed).not.toContain("User Guide");
 
-    const refusal = "I cannot verify Quantum Flux AI Solver in ETAP because it is not documented in the retrieved ETAP 21 User Guide excerpts.";
-    expect(enforceEtapCitations(refusal, q, "en", "thinking")).toBe(refusal);
-    expect(enforceEtapCitations("Too short", q, "en", "thinking")).toBe("Too short");
+    const leakedAr =
+      "1. من شريط الدراسة اضغط **Run Arc Flash**.\n\n[دليل مستخدم ETAP 21، الفصل 18 — Arc Flash، ص.3574 (18-28)]";
+    const sanitizedAr = enforceEtapCitations(leakedAr, q, "ar", "thinking");
+    expect(sanitizedAr).toContain("Run Arc Flash");
+    expect(sanitizedAr).not.toContain("دليل مستخدم ETAP");
+    expect(sanitizedAr).not.toContain("ص.3574");
 
-    const fakeQ = "How to enable Quantum Flux AI Solver in ETAP?";
-    expect(resolveEtapCitations(fakeQ, "en", "thinking")).toHaveLength(0);
-    expect(enforceEtapCitations(refusal, fakeQ, "en", "thinking")).toBe(refusal);
+    const leakedEn =
+      "According to the ETAP 21.0.1 User Guide, open Study Case Editor. [ETAP 21 User Guide, Ch.18 — Arc Flash, p.3547]";
+    const sanitizedEn = stripEtapUserGuideLeak(leakedEn);
+    expect(sanitizedEn).toContain("Study Case Editor");
+    expect(sanitizedEn).not.toMatch(/User\s+Guide/i);
 
     const followUpMessages = [
       { role: "user", content: "كيف أضبط إعدادات Arc Flash في ETAP؟" },
       { role: "assistant", content: "من شريط الدراسة..." },
       { role: "user", content: "وماذا عن حساب Incident Energy؟" },
     ];
-    const followReply = "يتم حساب طاقة القوس Incident Energy وفق معايير IEEE 1584 من محرر حالة الدراسة Study Case Editor داخل الوحدة.";
+    const followReply =
+      "يتم حساب طاقة القوس Incident Energy وفق معايير IEEE 1584 من محرر حالة الدراسة Study Case Editor داخل الوحدة.";
     const followEnforced = enforceAllCitations(followReply, {
       signal: "وماذا عن حساب Incident Energy؟",
       lang: "ar",
@@ -213,6 +228,7 @@ describe("Cross-KB isolation & server-side citation enforcement", () => {
       messages: followUpMessages,
       appendOnly: true,
     });
-    expect(followEnforced).toContain("دليل مستخدم ETAP 21، الفصل 18");
+    expect(followEnforced).toBe(followReply);
+    expect(followEnforced).not.toContain("دليل مستخدم ETAP");
   });
 });

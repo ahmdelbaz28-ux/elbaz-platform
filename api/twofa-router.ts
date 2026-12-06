@@ -123,12 +123,11 @@ export async function consumeBackupCodeRecord(
   if (idx === -1) return { matched: false, remaining: codes.length };
 
   if (Array.isArray(raw)) {
+    const nextBackupExpr = sql`JSON_REMOVE(${users.totpBackupCodes}, JSON_UNQUOTE(JSON_SEARCH(${users.totpBackupCodes}, 'one', ${tokenHash})))`;
+    const arraySet = extraSet ? { ...extraSet, totpBackupCodes: nextBackupExpr } : { totpBackupCodes: nextBackupExpr };
     const result = await getDb()
       .update(users)
-      .set({
-        ...(extraSet ?? {}),
-        totpBackupCodes: sql`JSON_REMOVE(${users.totpBackupCodes}, JSON_UNQUOTE(JSON_SEARCH(${users.totpBackupCodes}, 'one', ${tokenHash})))`,
-      })
+      .set(arraySet)
       .where(and(eq(users.id, userId), sql`JSON_CONTAINS(${users.totpBackupCodes}, ${JSON.stringify(tokenHash)})`));
     const affected = Array.isArray(result) ? (result[0]?.affectedRows ?? 0) : 0;
     return affected > 0
@@ -138,12 +137,10 @@ export async function consumeBackupCodeRecord(
 
   // Legacy scalar string row: atomically CAS against current raw string and upgrade to native JSON array
   const nextCodes = codes.filter((_, i) => i !== idx);
+  const legacySet = extraSet ? { ...extraSet, totpBackupCodes: nextCodes } : { totpBackupCodes: nextCodes };
   const result = await getDb()
     .update(users)
-    .set({
-      ...(extraSet ?? {}),
-      totpBackupCodes: nextCodes,
-    })
+    .set(legacySet)
     .where(and(eq(users.id, userId), sql`${users.totpBackupCodes} = CAST(${JSON.stringify(raw)} AS JSON)`));
   const affected = Array.isArray(result) ? (result[0]?.affectedRows ?? 0) : 0;
   return affected > 0

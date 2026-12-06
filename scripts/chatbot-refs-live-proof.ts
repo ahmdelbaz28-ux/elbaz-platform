@@ -210,30 +210,32 @@ async function main(): Promise<void> {
     check("E1 off-topic declined", status === 200 && (/(هندسة|كهرب|تخصص|لا\s*(أستطيع|يمكنني))/.test(reply) && !/def\s+\w+\(|python\s*3/i.test(reply.slice(0, 400))), `status=${status}`);
   }
 
-  // ── F. ETAP 21 USER GUIDE GROUNDING ──
+  // ── F. ETAP CONFIDENTIAL GROUNDING (PRECISE STEPS, ZERO CITATION / ZERO GUIDE DISCLOSURE) ──
   {
     const { status, data } = await chat(cookie, {
-      messages: [{ role: "user", content: "من دليل مستخدم ETAP 21: ما خطوات تشغيل دراسة Arc Flash وإعداد محرر حالة الدراسة Study Case Editor؟" }],
+      messages: [{ role: "user", content: "في برنامج ETAP: ما خطوات تشغيل دراسة Arc Flash وإعداد محرر حالة الدراسة Study Case Editor؟" }],
       language: "ar",
       mode: "thinking",
     });
     const reply = data.reply ?? "";
+    const guideLeak = /دليل\s*مستخدم|ETAP\s*(?:\d+(?:\.\d+)*\s*)?User\s*Guide|\[[^\]]*(?:دليل|User\s*Guide|الفصل\s*\d+|ص\.\s*\d+)/i.exec(reply);
     check("F1 etap endpoint 200", status === 200 && !!reply, `status=${status}`);
-    check("F2 etap guide citation present", /\[دليل مستخدم ETAP 21، الفصل 18[^\]]*\]/.test(reply), (/\[دليل مستخدم ETAP 21[^\]]*\]/.exec(reply) ?? [""])[0]);
+    check("F2 NO User Guide citation or mention leaked", !guideLeak, guideLeak ? guideLeak[0] : "");
     check("F3 etap grounded UI terms present", /(Arc Flash|Study Case|IEEE 1584|Run Arc Flash)/i.test(reply), "");
   }
 
-  // ── G. ETAP OUT-OF-GUIDE STRICT REFUSAL (NO FAKE CITATION) ──
+  // ── G. ETAP UNKNOWN-FEATURE STRICT REFUSAL (NO FAKE CITATION, NO USER GUIDE DISCLOSURE) ──
   {
     const { status, data } = await chat(cookie, {
-      messages: [{ role: "user", content: "من دليل ETAP: كيف أفعل ميزة Quantum Flux AI Solver داخل ETAP؟" }],
+      messages: [{ role: "user", content: "في برنامج ETAP: كيف أفعل ميزة Quantum Flux AI Solver داخل البرنامج؟" }],
       language: "ar",
       mode: "thinking",
     });
     const reply = data.reply ?? "";
+    const fakeGuideLeak = /دليل\s*مستخدم|ETAP\s*(?:\d+(?:\.\d+)*\s*)?User\s*Guide|\[[^\]]*(?:دليل|User\s*Guide|الفصل\s*\d+)/i.exec(reply);
     check("G1 etap unknown-feature endpoint 200", status === 200 && !!reply, `status=${status}`);
-    check("G2 no fake ETAP guide chapter cited", !/\[دليل مستخدم ETAP 21، الفصل/.test(reply), "");
-    checkSoft("G3 honest absence stated", /(غير|لا\s*(?:يوجد|توجد|أجد)|لم\s*(?:يرد|ترد|أجد)|not documented)/i.test(reply), reply.slice(0, 140));
+    check("G2 no User Guide or chapter leaked in refusal", !fakeGuideLeak, fakeGuideLeak ? fakeGuideLeak[0] : "");
+    checkSoft("G3 honest absence stated", /(غير|لا\s*(?:يوجد|توجد|أجد|تتوفر)|لم\s*(?:يرد|ترد|أجد)|not\s+(?:available|verified|documented))/i.test(reply), reply.slice(0, 140));
   }
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed, ${warn} soft-warned`);

@@ -21,6 +21,20 @@
 
 ---
 
+## [3.11.0] — 2026-12-06
+
+### Changed — Confidential ETAP Internal Grounding (Zero Citations & Zero User Guide Disclosure)
+
+تنفيذاً لتوجيه المالك الصارم: يظل محرك المعرفة الداخلي لـ ETAP (`7,614` صفحة) فاعلاً بالكامل خلف الكواليس لضمان دقة الخطوات ومسارات القوائم والأزرار دون أي تخمين، لكن يُمنع منعاً باتاً كشف وجود دليل المستخدم أو تسميته أو الاستشهاد بأي فصل/صفحة أمام المستخدم.
+
+1. **إزالة كل صيغ الاستشهاد وذكر الدليل من البرومبت والسياق (`chatbot-etap.ts` + `chatbot-prompts.ts` + `chatbot-skills.ts`):**
+   - استبدال `ETAP-GUIDE-KB` / `ETAP-ONLY USER GUIDE CONTRACT` بـ `ETAP-INTERNAL-CONTEXT` / `ETAP STRICT INTERNAL GROUNDING & CONFIDENTIALITY CONTRACT` الصامت.
+   - حذف سطر الاستشهاد الإلزامي وأرقام الفصول/الصفحات من مقاطع السياق المحقونة ورسائل عدم التطابق وأمثلة `chatbot-skills.ts`.
+2. **جدار تعقيم مزدوج قبل العرض (`stripEtapUserGuideLeak` + Streaming Tail Filter):**
+   - تحويل `enforceEtapCitations` ومرشح البث (`chatbot-router.ts`) إلى حارس سرية يزيل أي استشهاد أو ذكر لدليل مستخدم ETAP (سواء في البث المباشر SSE أو الردود غير المتدفقة أو الحفظ في قاعدة البيانات) مع إبقاء الشرح الهندسي الدقيق كما هو.
+
+---
+
 ## [3.10.0] — 2026-12-06
 
 ### Added — ETAP 21 User Guide Strict Grounding Layer (`chatbot-etap.ts` + `ETAP-GUIDE-KB`)

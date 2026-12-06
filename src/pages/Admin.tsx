@@ -2258,63 +2258,29 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                 <div className="space-y-6">
                   <div>
                     <h1 className="text-2xl font-bold text-foreground">{t("allTickets")}</h1>
-                    <p className="text-sm text-text-muted mt-1">{(allTickets || []).length} {isRTL ? "تذكرة" : "tickets"}{ticketsPage > 1 ? ` · ${isRTL ? "صفحة" : "Page"} ${ticketsPage}` : ""}</p>
+                    <p className="text-sm text-text-muted mt-1">{ticketCountSummaryText((allTickets || []).length, ticketsPage, isRTL)}</p>
                   </div>
                   <div className="space-y-4">
-                    {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-                    {(allTickets || []).map((ticket: any) => (
-                      <motion.div key={ticket.id} whileHover={{ y: -2 }} className="rounded-xl border border-border bg-primary p-5">
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <Badge className={`text-xs ${ticketStatusBadgeClass[ticket.status] ?? "bg-[#1a2233] text-text-faint"}`}>{ticket.status}</Badge>
-                              <Badge variant="outline" className="border-border text-[10px] text-text-muted">{ticket.category}</Badge>
-                              <span className="text-xs text-text-faint">{ticket.createdAt ? formatDate(ticket.createdAt, lang) : ""}</span>
-                            </div>
-                            <h3 className="mt-2 font-medium text-foreground">{ticket.subject}</h3>
-                            <p className="mt-1 text-sm text-text-muted line-clamp-3">{ticket.message}</p>
-                          </div>
-                          <div className="flex flex-wrap shrink-0 gap-2">
-                            {ticket.status === "open" && <Button size="sm" variant="ghost" onClick={() => updateTicket.mutate({ id: ticket.id, status: "in_progress" })} className="text-accent-secondary hover:bg-[rgba(6,182,212,0.05)]"><CheckCircle className="mr-1 h-4 w-4" />{isRTL ? "بدء" : "Start"}</Button>}
-                            {(ticket.status === "open" || ticket.status === "in_progress") && <Button size="sm" variant="ghost" onClick={() => updateTicket.mutate({ id: ticket.id, status: "resolved" })} className="text-emerald-500 hover:bg-[rgba(16,185,129,0.05)]"><CheckCircle className="mr-1 h-4 w-4" />{isRTL ? "حل" : "Resolve"}</Button>}
-                            {ticket.status !== "closed" && <Button size="sm" variant="ghost" onClick={() => updateTicket.mutate({ id: ticket.id, status: "closed" })} className="text-text-muted hover:bg-white/5">{isRTL ? "إغلاق" : "Close"}</Button>}
-                            {(ticket.status === "resolved" || ticket.status === "closed") && <Button size="sm" variant="ghost" onClick={() => updateTicket.mutate({ id: ticket.id, status: "open" })} className="text-amber-400 hover:bg-[rgba(245,158,11,0.08)]">{isRTL ? "إعادة فتح" : "Reopen"}</Button>}
-                          </div>
-                        </div>
-                        {expandedTicketId === ticket.id && (
-                          <div className="mt-3 space-y-2 rounded-lg border border-border/70 bg-background/60 p-3">
-                            {(expandedTicketReplies ?? []).length === 0 ? (
-                              <p className="text-xs text-text-faint">{isRTL ? "لا توجد ردود بعد" : "No replies yet"}</p>
-                            ) : (
-                              (expandedTicketReplies ?? []).map((reply) => (
-                                <div key={reply.id} className="rounded-md border border-border/50 bg-primary/60 p-2.5 text-xs">
-                                  <div className="flex items-center justify-between gap-2 text-text-faint mb-1">
-                                    <span className={reply.isAdminReply ? "font-semibold text-accent-secondary" : "font-semibold text-foreground"}>
-                                      {reply.isAdminReply ? (isRTL ? "رد الإدارة" : "Admin") : (isRTL ? "المستخدم" : "User")}
-                                    </span>
-                                    <span>{reply.createdAt ? formatDate(reply.createdAt, lang) : ""}</span>
-                                  </div>
-                                  <p className="text-foreground whitespace-pre-wrap">{reply.message}</p>
-                                </div>
-                              ))
-                            )}
-                          </div>
-                        )}
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
-                          <Button size="sm" variant="ghost" onClick={() => setExpandedTicketId((cur) => (cur === ticket.id ? null : ticket.id))} className="text-xs text-text-muted hover:text-foreground">
-                            {expandedTicketId === ticket.id ? (isRTL ? "إخفاء الردود" : "Hide replies") : (isRTL ? "عرض الردود" : "View replies")}
-                          </Button>
-                          {replyingTo === ticket.id ? (
-                            <div className="flex flex-1 min-w-[220px] gap-2">
-                              <Input value={replyText} onChange={(e) => setReplyText(e.target.value)} placeholder={isRTL ? "اكتب رداً..." : "Write a reply..."} className="flex-1 border-border bg-background text-foreground" />
-                              <Button size="sm" onClick={() => replyMutation.mutate({ ticketId: ticket.id, message: replyText })} disabled={!replyText.trim()} className="bg-[#06b6d4] text-background">{t("send")}</Button>
-                              <Button size="sm" variant="ghost" onClick={() => setReplyingTo(null)} className="text-text-muted">{t("cancel")}</Button>
-                            </div>
-                          ) : (
-                            <Button size="sm" variant="ghost" onClick={() => { setReplyingTo(ticket.id); setExpandedTicketId(ticket.id); }} className="text-xs text-accent-secondary hover:bg-[rgba(6,182,212,0.05)]">{isRTL ? "رد" : "Reply"}</Button>
-                          )}
-                        </div>
-                      </motion.div>
+                    {(allTickets || []).map((ticket) => (
+                      <AdminTicketCard
+                        key={ticket.id}
+                        ticket={ticket}
+                        lang={lang}
+                        isRTL={isRTL}
+                        badgeClass={ticketStatusBadgeClass[ticket.status] ?? "bg-[#1a2233] text-text-faint"}
+                        isExpanded={expandedTicketId === ticket.id}
+                        isReplying={replyingTo === ticket.id}
+                        replies={expandedTicketId === ticket.id ? (expandedTicketReplies ?? []) : []}
+                        replyText={replyText}
+                        onReplyTextChange={setReplyText}
+                        onToggleExpand={() => setExpandedTicketId((cur) => (cur === ticket.id ? null : ticket.id))}
+                        onStartReply={() => { setReplyingTo(ticket.id); setExpandedTicketId(ticket.id); }}
+                        onCancelReply={() => setReplyingTo(null)}
+                        onSendReply={() => replyMutation.mutate({ ticketId: ticket.id, message: replyText })}
+                        onUpdateStatus={(status) => updateTicket.mutate({ id: ticket.id, status })}
+                        sendLabel={t("send")}
+                        cancelLabel={t("cancel")}
+                      />
                     ))}
                   </div>
                   {(ticketsPage > 1 || (allTickets || []).length >= 20) && (
@@ -3100,42 +3066,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowPromoForm(false)} className="border-border text-text-muted">{isRTL ? "إلغاء" : "Cancel"}</Button>
-            <Button
-              onClick={() => {
-                const code = editingPromo?.code?.trim() || "";
-                const discount = Number(editingPromo?.discount ?? 0);
-                const promoType = editingPromo?.type || "percentage";
-                const maxUses = Number(editingPromo?.maxUses ?? 1);
-                if (code.length < 2) { toast.error(isRTL ? "الكود يجب أن يكون حرفين على الأقل" : "Code must be at least 2 characters"); return; }
-                if (!Number.isFinite(discount) || discount <= 0) { toast.error(isRTL ? "قيمة الخصم يجب أن تكون أكبر من صفر" : "Discount must be positive"); return; }
-                if (promoType === "percentage" && discount > 100) { toast.error(isRTL ? "النسبة لا يمكن أن تتجاوز 100%" : "Percentage cannot exceed 100%"); return; }
-                if (!Number.isFinite(maxUses) || maxUses < 1) { toast.error(isRTL ? "الحد الأقصى يجب أن يكون 1 على الأقل" : "Max uses must be at least 1"); return; }
-                const validFromVal = editingPromo?.validFrom ? toDateInputValue(editingPromo.validFrom) : undefined;
-                const expiresAtVal = editingPromo?.validUntil ? toDateInputValue(editingPromo.validUntil) : "";
-                if (editingPromo?.id) {
-                  updatePromo.mutate({
-                    id: Number(editingPromo.id),
-                    code,
-                    discount,
-                    type: promoType,
-                    maxUses: Math.floor(maxUses),
-                    expiresAt: expiresAtVal,
-                    validFrom: validFromVal || undefined,
-                    isActive: editingPromo.isActive ?? editingPromo.status === "active",
-                  });
-                } else {
-                  createPromo.mutate({
-                    code,
-                    discount,
-                    type: promoType,
-                    maxUses: Math.floor(maxUses),
-                    expiresAt: expiresAtVal || undefined,
-                    validFrom: validFromVal || undefined,
-                  });
-                }
-              }}
-              className="bg-[#06b6d4] text-background"
-            >
+            <Button onClick={submitPromoForm} className="bg-[#06b6d4] text-background">
               {isRTL ? "حفظ" : "Save"}
             </Button>
           </DialogFooter>
@@ -3699,6 +3630,178 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   }
 
   function openEditTheme(theme: ThemeItem) { setEditingTheme({ ...theme }); setThemeDialogOpen(true); }
+
+  function submitPromoForm() {
+    const code = editingPromo?.code?.trim() || "";
+    const discount = Number(editingPromo?.discount ?? 0);
+    const promoType = editingPromo?.type || "percentage";
+    const maxUses = Number(editingPromo?.maxUses ?? 1);
+    if (code.length < 2) { toast.error(isRTL ? "الكود يجب أن يكون حرفين على الأقل" : "Code must be at least 2 characters"); return; }
+    if (!Number.isFinite(discount) || discount <= 0) { toast.error(isRTL ? "قيمة الخصم يجب أن تكون أكبر من صفر" : "Discount must be positive"); return; }
+    if (promoType === "percentage" && discount > 100) { toast.error(isRTL ? "النسبة لا يمكن أن تتجاوز 100%" : "Percentage cannot exceed 100%"); return; }
+    if (!Number.isFinite(maxUses) || maxUses < 1) { toast.error(isRTL ? "الحد الأقصى يجب أن يكون 1 على الأقل" : "Max uses must be at least 1"); return; }
+    const validFromVal = editingPromo?.validFrom ? toDateInputValue(editingPromo.validFrom) : undefined;
+    const expiresAtVal = editingPromo?.validUntil ? toDateInputValue(editingPromo.validUntil) : "";
+    if (editingPromo?.id) {
+      updatePromo.mutate({
+        id: Number(editingPromo.id),
+        code,
+        discount,
+        type: promoType,
+        maxUses: Math.floor(maxUses),
+        expiresAt: expiresAtVal,
+        validFrom: validFromVal || undefined,
+        isActive: editingPromo.isActive ?? editingPromo.status === "active",
+      });
+    } else {
+      createPromo.mutate({
+        code,
+        discount,
+        type: promoType,
+        maxUses: Math.floor(maxUses),
+        expiresAt: expiresAtVal || undefined,
+        validFrom: validFromVal || undefined,
+      });
+    }
+  }
+}
+
+interface TicketRow {
+  id: number;
+  status: string;
+  category: string;
+  subject: string;
+  message: string;
+  createdAt?: string | Date | null;
+}
+
+interface TicketReplyItem {
+  id: number;
+  message: string;
+  isAdminReply: boolean;
+  createdAt?: string | Date | null;
+}
+
+function ticketCountSummaryText(count: number, page: number, isRTL: boolean): string {
+  const noun = isRTL ? "تذكرة" : "tickets";
+  if (page <= 1) return `${count} ${noun}`;
+  const pageWord = isRTL ? "صفحة" : "Page";
+  return `${count} ${noun} · ${pageWord} ${page}`;
+}
+
+function replyAuthorBadgeText(isAdminReply: boolean, isRTL: boolean): string {
+  if (isAdminReply) return isRTL ? "رد الإدارة" : "Admin";
+  return isRTL ? "المستخدم" : "User";
+}
+
+function AdminTicketCard({
+  ticket,
+  lang,
+  isRTL,
+  badgeClass,
+  isExpanded,
+  isReplying,
+  replies,
+  replyText,
+  onReplyTextChange,
+  onToggleExpand,
+  onStartReply,
+  onCancelReply,
+  onSendReply,
+  onUpdateStatus,
+  sendLabel,
+  cancelLabel,
+}: {
+  readonly ticket: TicketRow;
+  readonly lang: "ar" | "en";
+  readonly isRTL: boolean;
+  readonly badgeClass: string;
+  readonly isExpanded: boolean;
+  readonly isReplying: boolean;
+  readonly replies: ReadonlyArray<TicketReplyItem>;
+  readonly replyText: string;
+  readonly onReplyTextChange: (val: string) => void;
+  readonly onToggleExpand: () => void;
+  readonly onStartReply: () => void;
+  readonly onCancelReply: () => void;
+  readonly onSendReply: () => void;
+  readonly onUpdateStatus: (status: "open" | "in_progress" | "resolved" | "closed") => void;
+  readonly sendLabel: string;
+  readonly cancelLabel: string;
+}) {
+  const expandLabel = isExpanded
+    ? bilingual("إخفاء الردود", "Hide replies", isRTL)
+    : bilingual("عرض الردود", "View replies", isRTL);
+  return (
+    <motion.div whileHover={{ y: -2 }} className="rounded-xl border border-border bg-primary p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Badge className={`text-xs ${badgeClass}`}>{ticket.status}</Badge>
+            <Badge variant="outline" className="border-border text-[10px] text-text-muted">{ticket.category}</Badge>
+            <span className="text-xs text-text-faint">{ticket.createdAt ? formatDate(ticket.createdAt, lang) : ""}</span>
+          </div>
+          <h3 className="mt-2 font-medium text-foreground">{ticket.subject}</h3>
+          <p className="mt-1 text-sm text-text-muted line-clamp-3">{ticket.message}</p>
+        </div>
+        <div className="flex flex-wrap shrink-0 gap-2">
+          {ticket.status === "open" && (
+            <Button size="sm" variant="ghost" onClick={() => onUpdateStatus("in_progress")} className="text-accent-secondary hover:bg-[rgba(6,182,212,0.05)]">
+              <CheckCircle className="mr-1 h-4 w-4" />{isRTL ? "بدء" : "Start"}
+            </Button>
+          )}
+          {(ticket.status === "open" || ticket.status === "in_progress") && (
+            <Button size="sm" variant="ghost" onClick={() => onUpdateStatus("resolved")} className="text-emerald-500 hover:bg-[rgba(16,185,129,0.05)]">
+              <CheckCircle className="mr-1 h-4 w-4" />{isRTL ? "حل" : "Resolve"}
+            </Button>
+          )}
+          {ticket.status !== "closed" && (
+            <Button size="sm" variant="ghost" onClick={() => onUpdateStatus("closed")} className="text-text-muted hover:bg-white/5">
+              {isRTL ? "إغلاق" : "Close"}
+            </Button>
+          )}
+          {(ticket.status === "resolved" || ticket.status === "closed") && (
+            <Button size="sm" variant="ghost" onClick={() => onUpdateStatus("open")} className="text-amber-400 hover:bg-[rgba(245,158,11,0.08)]">
+              {isRTL ? "إعادة فتح" : "Reopen"}
+            </Button>
+          )}
+        </div>
+      </div>
+      {isExpanded && (
+        <div className="mt-3 space-y-2 rounded-lg border border-border/70 bg-background/60 p-3">
+          {replies.length === 0 ? (
+            <p className="text-xs text-text-faint">{isRTL ? "لا توجد ردود بعد" : "No replies yet"}</p>
+          ) : (
+            replies.map((reply) => (
+              <div key={reply.id} className="rounded-md border border-border/50 bg-primary/60 p-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2 text-text-faint mb-1">
+                  <span className={reply.isAdminReply ? "font-semibold text-accent-secondary" : "font-semibold text-foreground"}>
+                    {replyAuthorBadgeText(reply.isAdminReply, isRTL)}
+                  </span>
+                  <span>{reply.createdAt ? formatDate(reply.createdAt, lang) : ""}</span>
+                </div>
+                <p className="text-foreground whitespace-pre-wrap">{reply.message}</p>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="ghost" onClick={onToggleExpand} className="text-xs text-text-muted hover:text-foreground">
+          {expandLabel}
+        </Button>
+        {isReplying ? (
+          <div className="flex flex-1 min-w-[220px] gap-2">
+            <Input value={replyText} onChange={(e) => onReplyTextChange(e.target.value)} placeholder={isRTL ? "اكتب رداً..." : "Write a reply..."} className="flex-1 border-border bg-background text-foreground" />
+            <Button size="sm" onClick={onSendReply} disabled={!replyText.trim()} className="bg-[#06b6d4] text-background">{sendLabel}</Button>
+            <Button size="sm" variant="ghost" onClick={onCancelReply} className="text-text-muted">{cancelLabel}</Button>
+          </div>
+        ) : (
+          <Button size="sm" variant="ghost" onClick={onStartReply} className="text-xs text-accent-secondary hover:bg-[rgba(6,182,212,0.05)]">{isRTL ? "رد" : "Reply"}</Button>
+        )}
+      </div>
+    </motion.div>
+  );
 }
 
 function hexToRgb(hex: string): string {
