@@ -210,6 +210,32 @@ async function main(): Promise<void> {
     check("E1 off-topic declined", status === 200 && (/(هندسة|كهرب|تخصص|لا\s*(أستطيع|يمكنني))/.test(reply) && !/def\s+\w+\(|python\s*3/i.test(reply.slice(0, 400))), `status=${status}`);
   }
 
+  // ── F. ETAP 21 USER GUIDE GROUNDING ──
+  {
+    const { status, data } = await chat(cookie, {
+      messages: [{ role: "user", content: "من دليل مستخدم ETAP 21: ما خطوات تشغيل دراسة Arc Flash وإعداد محرر حالة الدراسة Study Case Editor؟" }],
+      language: "ar",
+      mode: "thinking",
+    });
+    const reply = data.reply ?? "";
+    check("F1 etap endpoint 200", status === 200 && !!reply, `status=${status}`);
+    check("F2 etap guide citation present", /\[دليل مستخدم ETAP 21، الفصل 18[^\]]*\]/.test(reply), (/\[دليل مستخدم ETAP 21[^\]]*\]/.exec(reply) ?? [""])[0]);
+    check("F3 etap grounded UI terms present", /(Arc Flash|Study Case|IEEE 1584|Run Arc Flash)/i.test(reply), "");
+  }
+
+  // ── G. ETAP OUT-OF-GUIDE STRICT REFUSAL (NO FAKE CITATION) ──
+  {
+    const { status, data } = await chat(cookie, {
+      messages: [{ role: "user", content: "من دليل ETAP: كيف أفعل ميزة Quantum Flux AI Solver داخل ETAP؟" }],
+      language: "ar",
+      mode: "thinking",
+    });
+    const reply = data.reply ?? "";
+    check("G1 etap unknown-feature endpoint 200", status === 200 && !!reply, `status=${status}`);
+    check("G2 no fake ETAP guide chapter cited", !/\[دليل مستخدم ETAP 21، الفصل/.test(reply), "");
+    checkSoft("G3 honest absence stated", /(غير|لا\s*(?:يوجد|توجد|أجد)|لم\s*(?:يرد|ترد|أجد)|not documented)/i.test(reply), reply.slice(0, 140));
+  }
+
   console.log(`\nRESULT: ${pass} passed, ${fail} failed, ${warn} soft-warned`);
   process.exit(fail === 0 ? 0 : 1);
 }
