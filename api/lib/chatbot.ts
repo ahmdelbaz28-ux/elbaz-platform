@@ -1169,11 +1169,12 @@ function finishSaadatCitation(
   lang: "ar" | "en",
   mode: ChatbotMode,
   cablesIntentActive: boolean,
+  messages: ChatApiMessage[],
 ): { success: boolean; reply: string; model: string } {
   return buildSuccessResult({
-    // ✅ DEEPENED: the pinned → cables → refs enforcement order lives in the
-    // deep module chatbot-context.ts (one composition for both sites).
-    reply: enforceAllCitations(reply, { signal: routingSignal, lang, mode, cablesIntentActive }),
+    // ✅ DEEPENED: the pinned → cables → refs → etap enforcement order lives in
+    // the deep module chatbot-context.ts (one composition for both sites).
+    reply: enforceAllCitations(reply, { signal: routingSignal, lang, mode, cablesIntentActive, messages }),
     model,
   });
 }
@@ -1300,7 +1301,7 @@ async function runTextCascade(request: TextCascadeRequest): Promise<{ success: b
   // this wrapper: the pinned problem's canonical citation is verified on the
   // reply itself before it leaves this module (the streaming path has its own
   // appendOnly guard at the router's terminator seam).
-  const finish = (reply: string, model: string) => finishSaadatCitation(reply, model, routingSignal, lang, mode, cablesIntentActive);
+  const finish = (reply: string, model: string) => finishSaadatCitation(reply, model, routingSignal, lang, mode, cablesIntentActive, request.messages);
   // WEB GROUNDING policy: thinking mode (the accuracy lane) gets live web
   // search on OpenRouter so answers stay documented; instant stays plugin-
   // free for latency. Every failure degrades gracefully (breaker in ai-router

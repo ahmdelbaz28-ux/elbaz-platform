@@ -162,11 +162,26 @@ function keywordMatcher(keyword: string): (s: string) => boolean {
 // ─── Software-intent detection (SkillNet "analysis") ───────────────────────
 
 const SOFTWARE_PATTERNS: Array<{ name: string; re: RegExp }> = [
-  { name: "ETAP", re: /etap|\u0627\u064a\u062a\u0627\u0628|\u0627\u064a \u062a\u0627\u0628/ },
+  { name: "ETAP", re: /\betap\b|ايتاب|اي ?تاب|starz|etrax|arcfault|datahub|etappy/ },
   { name: "PowerFactory", re: /power\s?factory|digsilent|\u0628\u0627\u0648\u0631 ?\u0641\u0627\u0643\u062a\u0648\u0631\u064a|\u062f\u064a ?\u062c\u064a ?\u0633\u0627\u064a\u0644\u0646\u062a/ },
   { name: "SKM", re: /\bskm\b|power\s?\*?\s?tools|\u0627\u0633 ?\u0643\u064a ?\u0627\u0645/ },
   { name: "PVSyst", re: /pvsyst|pv\s?syst|\u0628\u064a ?\u0641\u064a ?\u0633\u064a\u0633\u062a|\u0628\u064a ?\u0641\u064a ?\u0643\u064a\u0633\u062a/ },
 ];
+
+/**
+ * When the query targets ETAP software, non-ETAP reference-book cores are
+ * suppressed unless the user explicitly mentions that external reference/brand
+ * (prevents "Load Flow in ETAP" or "Transformer in ETAP" from dragging Saadat /
+ * ABB / Schneider / Elsewedy / Gilany instructions into an ETAP User Guide answer).
+ */
+const EXPLICIT_EXTERNAL_SKILL_RE: Record<string, RegExp> = {
+  "saadat-academic-core": /saadat|سعدت|سعادت|solution\s?manual|دليل الحلول|مسال|تمرين|exercise|problem\s+\d|y-?bus|z-?bus|abcd|economic dispatch|lagrange|swing equation/,
+  "cables-expert-core": /elsewedy|السويدي|سويدي|كود مصري|الكود المصري|egyptian code|الدليل الارشادي/,
+  "saudi-load-core": /سعودي|saudi|dps/,
+  "abb-transformer-core": /\babb\b/,
+  "schneider-price-core": /شنايدر|schneider|masterpact|mtz|easypact|gopact|ic60|acti9|resi9|easy9/,
+  "gilany-pse-core": /جيلان|gilany/,
+};
 
 // ─── NEW STUDY PACKS (v3.5.0 additions — did not exist before SkillNet) ─────
 // Full variants compose in THINKING mode; token-light anchors in INSTANT.
@@ -843,9 +858,14 @@ export function routeSkills(input: SkillRoutingInput): SkillRoutingDecision {
   }));
   const routable = eligible.filter((s) => !s.alwaysOn);
 
+  const etapOwned = matchedSoftware.includes("ETAP");
   const scored = routable.map((s) => {
     const reasons: string[] = [];
     let score = 0;
+    const explicitGate = etapOwned ? EXPLICIT_EXTERNAL_SKILL_RE[s.id] : undefined;
+    if (explicitGate && !explicitGate.test(normalized)) {
+      return { def: s, score: 0, reasons };
+    }
     for (const phrase of s.phrases) {
       if (normalized.includes(normalizeSignalText(phrase))) {
         score += 2;

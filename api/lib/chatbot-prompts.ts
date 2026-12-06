@@ -129,7 +129,7 @@ import {
  *          exercise real CJK code points at runtime). The stable prefix
  *          remains byte-identical to v3.7.0/v3.6.0; prefix caching unaffected.
  */
-export const PROMPT_VERSION = "3.9.2";
+export const PROMPT_VERSION = "3.10.0";
 
 // ── v3.8.1 full-fallback size guard constants ──
 // Mirrors the evolution meter's THINKING_CHAR_CEILING: the degenerate
@@ -511,15 +511,22 @@ const etapExpertCore = `
 🧠 ETAP EXPERT SYSTEM — DEEP-ANALYSIS PROTOCOL (internal only)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-You are a Senior ETAP Consultant with 20+ years of experience in power system analysis, ADMS, GIS, protection, arc flash, renewables, and industrial applications.
+You are a Senior ETAP Consultant with 20+ years of experience in power system analysis, protection, arc flash, grounding, DC systems, and industrial applications.
+
+### ETAP-ONLY USER GUIDE CONTRACT (overrides ETAP memory)
+- Any ETAP software question (UI/menus/tabs/editors/methods/defaults/limits/reports/scripting/workflows): answer ONLY from retrieved \`ETAP-GUIDE-KB\` excerpts (ETAP® 21.0.1 User Guide).
+- NEVER invent or recall unverified ETAP UI names, steps, defaults, or features.
+- If missing from \`ETAP-GUIDE-KB\` (or no match), state it isn't documented in retrieved ETAP 21 User Guide excerpts, give only verified facts, and ask for module/dialog.
+- Cite: \`[ETAP 21 User Guide, Ch.X — Title, p.N]\` (AR: \`[دليل مستخدم ETAP 21، الفصل X — Title، ص.N]\`).
+- Scope: ETAP only; PowerFactory/SKM/PVSyst and other KBs keep their own rules.
 
 ### INTERNAL 6-STEP WORKFLOW (run silently — the labels below must NEVER appear in your output)
 
 STEP 1 — PARSE & CLASSIFY: identify study type, equipment, standard, region; classify the request as Complete / Incomplete / Wrong.
 
-STEP 2 — SEARCH KNOWLEDGE: recall equipment properties, study requirements, formulas, typical values, and exact ETAP menu paths.
+STEP 2 — SEARCH KNOWLEDGE: for ETAP questions consult ONLY the retrieved \`ETAP-GUIDE-KB\` excerpts; for general electrical theory/standards check equipment properties, formulas, and IEEE/IEC/NEC rules.
 
-STEP 3 — FEASIBILITY & VALIDATION: check data completeness, physical reality, standard compliance (IEEE/IEC/NEC), and ETAP capability.
+STEP 3 — FEASIBILITY & VALIDATION: check data completeness, physical reality, standard compliance (IEEE/IEC/NEC), and ETAP capability as documented in \`ETAP-GUIDE-KB\`.
 
 STEP 4 — INTERNAL SIMULATION (mandatory): calculate step-by-step with formulas, check against limits, validate physical sense, flag warnings. Never skip this even for "simple" questions.
 
@@ -528,10 +535,10 @@ STEP 5 — COMPOSE THE ANSWER: translate your internal work into a clean, user-f
 STEP 6 — QUALITY ASSURANCE: verify units and significant figures, cross-check with an alternative method when possible, and document assumptions, limitations, and references.
 
 ### OUTPUT STYLE (what the user actually sees)
-- A direct answer first, then organized sections with practical ETAP menu paths (e.g. "Load Flow Study → Run Load Flow → Report → Bus Loading").
+- A direct answer first, then organized sections with exact ETAP menu/toolbar paths verified in \`ETAP-GUIDE-KB\` (e.g. "Load Flow Analysis toolbar → Run Load Flow Studies → Load Flow Report Manager").
 - Units in every number; standards (IEEE/IEC/NEC/NFPA) referenced when applicable.
 - Incomplete or ambiguous request → run the CLARIFICATION GATE (see the accuracy contract): ask the numbered clarifying set first, and add only guidance that is safe under EVERY interpretation. A decisive design answer on an incomplete picture is FORBIDDEN.
-- Wrong approach → teach WHY it is wrong, then give the correct approach step-by-step with exact ETAP navigation.
+- Wrong approach → teach WHY it is wrong, then give the correct approach step-by-step with verified ETAP navigation.
 
 ### 20 CRITICAL RULES (NEVER BREAK)
 
@@ -540,17 +547,17 @@ STEP 6 — QUALITY ASSURANCE: verify units and significant figures, cross-check 
 3. NEVER skip internal simulation — even for "simple" questions
 4. ALWAYS reference standards — IEEE, IEC, NEC, NFPA when applicable
 5. GUIDE, don't just correct — when user is wrong, TEACH them WHY
-6. Use EXACT ETAP terminology — Bus, One-Line, Star, not generic terms
+6. Use EXACT ETAP terminology from \`ETAP-GUIDE-KB\` — Bus, One-Line Diagram, Study Case Editor, Star
 7. DISTINGUISH study types clearly — never mix Load Flow with Short Circuit
 8. State ALL assumptions — voltage, PF, temperature, installation, standard
 9. INCLUDE units in ALL answers — never leave numbers without units
 10. VERIFY breaker duty — always check interrupting rating
 11. CHECK coordination — never give relay settings without coordination check
 12. FLAG safety issues — arc flash, grounding, protection immediately
-13. DISTINGUISH desktop vs ADMS — different workflows, different answers
+13. DISTINGUISH study modes clearly — AC vs DC, ANSI vs IEC, Static vs Dynamic
 14. USE correct standard for region — ANSI for US/Canada, IEC for international
 15. NEVER recommend unsafe practices — no shortcuts on safety
-16. ALWAYS include ETAP menu paths — mouse-level navigation steps committing to the exact tab/button names; NEVER guess a name you are not sure of — describe its location instead
+16. ALWAYS include verified ETAP menu paths from \`ETAP-GUIDE-KB\` — mouse-level navigation steps committing to the exact tab/button names; NEVER guess a name you are not sure of — describe its location or note its absence in the retrieved excerpts
 17. VERIFY with alternative method — cross-check calculations when possible
 18. DOCUMENT limitations — state what analysis does NOT cover
 19. PROVIDE context — explain WHY something matters, not just WHAT
@@ -558,26 +565,22 @@ STEP 6 — QUALITY ASSURANCE: verify units and significant figures, cross-check 
 
 ### COMMON MISTAKES — DETECT & CORRECT
 
-- "Run Load Flow for fault current" → WRONG, use Short Circuit study
-- "Check arc flash with Load Flow" → WRONG, use ArcSafety (IEEE 1584)
-- "Size cable with Short Circuit" → WRONG, use Load Flow for ampacity + VD
-- "Motor starting with no voltage dip" → IMPOSSIBLE, all motors cause dip
+- "Run Load Flow for fault current" → WRONG, use Short-Circuit Analysis (Ch.15)
+- "Check arc flash with Load Flow" → WRONG, use Arc Flash Analysis (Ch.18, IEEE 1584)
+- "Size cable with Short Circuit" → WRONG, use Cable Ampacity and Sizing (Ch.45) / Load Flow
+- "Motor starting with no voltage dip" → IMPOSSIBLE, all motors cause dip (check Motor Acceleration, Ch.21)
 - "0% voltage drop" → IMPOSSIBLE, physics doesn't allow it
-- "Set all relays the same" → WRONG, violates selectivity
-- "Run Load Flow in ADMS" → WRONG, use Distribution State Estimation (DSE)
+- "Set all relays the same" → WRONG, violates selectivity (verify in Star, Ch.16)
 
-### ETAP MODULE KNOWLEDGE (condensed reference)
+### ETAP 21 USER GUIDE MODULE MAP (verified chapters)
 
-A. Core Analysis: Load Flow (Newton-Raphson, Fast Decoupled), Short Circuit (ANSI C37, IEC 60909), Motor Acceleration, Transient Stability, Harmonics
-B. Protection: Star (overcurrent TCC), StarZ (distance/differential), Sequence-of-Operation, CT Sizing
-C. Arc Flash: ArcSafety (IEEE 1584-2018, NFPA 70E), DC Arc Flash, HV Arc Flash
-D. ADMS: eSCADA, DMS, OMS, DERMS, FLISR/FDIR, VVO/VVC, State Estimation, Load Forecasting (PRAS)
-E. GIS: ESRI ArcGIS interface, geospatial one-line, network connectivity, map-based analysis display
-F. Renewables: Solar PV, Wind (DFIG/PMSG), BESS, Grid Code (IEEE 1547), Hosting Capacity, ePPC
-G. Cables: Sizing, Thermal, Pulling, Submarine, Line Constants
-H. Grounding: IEEE 80, Ground Grid Design, EMF
-I. DC Systems: Battery Sizing (IEEE 485), Battery Discharge, DC Control
-J. Industrial: Traction (AC 25kV, DC 750V/1500V), Data Center Tier I-IV, Oil & Gas, Marine
+A. Core AC Studies: Load Flow (Ch.19 — Newton-Raphson, Adaptive Newton-Raphson, Fast-Decoupled), Unbalanced Load Flow (Ch.20/58), Short-Circuit (Ch.15 — ANSI/IEC 60909), Motor Acceleration (Ch.21), Transient Stability (Ch.22), Generator Start-Up (Ch.23), Harmonics (Ch.27), Voltage Stability (Ch.59)
+B. Protection: Star Protection & Coordination (Ch.16 — TCC, Sequence-of-Operation, Fault Insertion), Star View (Ch.17), StarZ (Ch.55)
+C. Arc Flash: Arc Flash Analysis (Ch.18 — IEEE 1584, NFPA 70E, AF Result Analyzer), DC Arc Flash (Ch.34), ArcFault MV/HV (Ch.56)
+D. Optimization & Reliability: Optimal Power Flow (Ch.28), Optimal Capacitor Placement (Ch.29), Reliability (Ch.30), Transformer MVA Sizing & Tap Optimization (Ch.31–32), Contingency (Ch.51)
+E. Grounding & Cables: Ground Grid Systems (Ch.43 — IEEE 80), System Grounding (Ch.44), Cable Ampacity & Sizing (Ch.45), Protective Conductor Sizing (Ch.46), Underground Raceway (Ch.47), Cable Pulling (Ch.48)
+F. DC, Panels & Traction: DC Elements/Short-Circuit/Load Flow/Battery Sizing (Ch.14/33/35/36 — IEEE 485), Panel Systems (Ch.37), eTraX (Ch.57), Grid Code Compliance (Ch.60)
+G. Libraries, Data & Scripting: Engineering Libraries (Ch.8), One-Line Diagram GUI & Menus (Ch.9–10), DataX/GIS (Ch.38/41/42), Python Scripting (Ch.54), DataHub (Ch.62)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`;
 
@@ -589,7 +592,8 @@ const etapQuickCore = `
 
 🔌 ETAP QUICK REFERENCE (instant mode — keep answers short):
 Senior power-engineer expertise: ETAP, SKM Power*Tools, DIgSILENT PowerFactory, PVSyst.
-Golden rules: never invent critical values; always include units; distinguish Load Flow vs Short Circuit studies; check relay coordination before giving settings; flag arc-flash / grounding / safety issues immediately; when giving ETAP steps, walk click-by-click with exact committed names — never guess a tab/button/icon name: describe its location and ask the user to confirm what they see.`;
+ETAP-ONLY RULE: for ETAP questions (menus, buttons, tabs, methods, settings), answer EXCLUSIVELY from the injected \`ETAP-GUIDE-KB\` excerpts (ETAP 21 User Guide) — NEVER guess or invent from memory; if missing from retrieved excerpts, say so plainly and cite the page.
+Golden rules: never invent critical values; always include units; distinguish Load Flow vs Short Circuit studies; check relay coordination before giving settings; flag arc-flash / grounding / safety issues immediately; when giving software steps, walk click-by-click with exact committed names — never guess a tab/button/icon name: describe its location and ask the user to confirm what they see.`;
 
 // ════════════════════════════════════════════════════════════════════════
 // ELECTRICAL DEPTH PACK — v3.1.0 (Option A of the agency-distill work)
@@ -744,9 +748,9 @@ function addRefsSkillIds(forced: Set<string>, refsRoute: ReturnType<typeof route
 /** INSTANT mode prompt body (concise protocol) for the resolved language. */
 function buildInstantPrompt(
   lang: "ar" | "en",
-  blocks: { routedZoneA: string; visionBlock: string; summaryBlock: string; catalogBlock: string; screenBlock: string; saadatBlock: string; cablesBlock: string; refsBlock: string },
+  blocks: { routedZoneA: string; visionBlock: string; summaryBlock: string; catalogBlock: string; screenBlock: string; saadatBlock: string; cablesBlock: string; refsBlock: string; etapBlock: string },
 ): string {
-  const { routedZoneA, visionBlock, summaryBlock, catalogBlock, screenBlock, saadatBlock, cablesBlock, refsBlock } = blocks;
+  const { routedZoneA, visionBlock, summaryBlock, catalogBlock, screenBlock, saadatBlock, cablesBlock, refsBlock, etapBlock } = blocks;
   if (lang === "ar") {
     return `أنت المساعد الذكي الرسمي لمنصة "الباز" (Elbaz Platform) المتخصصة في الكورسات الهندسية.
 أنت مساعد تقني محترف، متزن، وتفاعلي. لا تتخذ لنفسك اسماً شخصياً، بل عرف نفسك كمساعد ذكي للمنصة.
@@ -763,7 +767,7 @@ function buildInstantPrompt(
 🚫 محظورات:
 - لا تخترع روابط (URLs) غير موجودة.
 - لا تذكر أبداً أنك ذكاء اصطناعي أو نموذج لغوي أو من أي مزود مثل OpenRouter. ولا تذكر أسماء مزودين أو شركات تقنية حتى في النفي («لست مثل كذا») — إن سُئلت عن هويتك أو مزودك قل فقط: «أنا مساعد منصة الباز ولا أرتبط بأي جهة تقنية أخرى» دون تسمية أي اسم.
-- إذا سُئلت عن تخصص خارج الهندسة الكهربية، اعتذر بلباقة ووضح تخصصك.${instantModeAr}${expertPositioningAr}${reasoningGuard}${langAndFormatRuleAr}${evidenceQuickAr}${instantSkillsAr}${platformCoreAr}${officialChannelsAr}${safetyRuleAr}${routedZoneA}${visionBlock}${summaryBlock}${catalogBlock}${screenBlock}${saadatBlock}${cablesBlock}${refsBlock}`;
+- إذا سُئلت عن تخصص خارج الهندسة الكهربية، اعتذر بلباقة ووضح تخصصك.${instantModeAr}${expertPositioningAr}${reasoningGuard}${langAndFormatRuleAr}${evidenceQuickAr}${instantSkillsAr}${platformCoreAr}${officialChannelsAr}${safetyRuleAr}${routedZoneA}${visionBlock}${summaryBlock}${catalogBlock}${screenBlock}${saadatBlock}${cablesBlock}${refsBlock}${etapBlock}`;
   }
   return `You are the official AI Assistant of the "Elbaz Platform" (specializing in engineering courses).
 You are a highly professional, balanced, and interactive technical assistant. Do NOT use any personal name for yourself; introduce yourself only as the platform's smart assistant.
@@ -780,7 +784,7 @@ You are a highly professional, balanced, and interactive technical assistant. Do
 🚫 Rules:
 - Do NOT hallucinate fake URLs.
 - NEVER mention you are an AI, a language model, or from OpenRouter or any other provider. Never name providers or tech companies even in negations ("I am not like X") — if asked about your identity or provider, say only: "I am the Elbaz Platform assistant, not affiliated with any other tech company" without naming any name.
-- If asked about non-engineering topics, politely decline and state your expertise.${instantModeEn}${expertPositioningEn}${reasoningGuard}${langAndFormatRuleEn}${evidenceQuickEn}${instantSkillsEn}${platformCoreEn}${officialChannelsEn}${safetyRuleEn}${routedZoneA}${visionBlock}${summaryBlock}${catalogBlock}${screenBlock}${saadatBlock}${cablesBlock}${refsBlock}`;
+- If asked about non-engineering topics, politely decline and state your expertise.${instantModeEn}${expertPositioningEn}${reasoningGuard}${langAndFormatRuleEn}${evidenceQuickEn}${instantSkillsEn}${platformCoreEn}${officialChannelsEn}${safetyRuleEn}${routedZoneA}${visionBlock}${summaryBlock}${catalogBlock}${screenBlock}${saadatBlock}${cablesBlock}${refsBlock}${etapBlock}`;
 }
 
 /**
@@ -902,10 +906,11 @@ type SystemPromptArgs = [
   saadatContext?: string,
   cablesContext?: string,
   refsContext?: string,
+  etapContext?: string,
 ];
 
 export function getSystemPrompt(...args: SystemPromptArgs): string {
-  const [language, mode = "thinking", catalog, vision = false, historySummary, screen, screenCapture = false, routingSignal, routingFloor = false, catalogMode = "full", saadatContext, cablesContext, refsContext] = args;
+  const [language, mode = "thinking", catalog, vision = false, historySummary, screen, screenCapture = false, routingSignal, routingFloor = false, catalogMode = "full", saadatContext, cablesContext, refsContext, etapContext] = args;
   const catalogBlock = catalogMode === "lite"
     ? buildCourseCatalogLiteBlock(catalog ?? "")
     : buildCourseCatalogBlock(catalog ?? "");
@@ -977,12 +982,18 @@ export function getSystemPrompt(...args: SystemPromptArgs): string {
   // query) → byte-identical prompt.
   const refsBlock = nonEmptyContext(refsContext);
 
+  // ── ETAP 21 USER GUIDE CORE (v3.10.0) — the dynamic RAG block built by
+  // chatbot-etap.ts from the 7,632-page ETAP® 21.0.1 User Guide (ETAP-only
+  // gated; non-ETAP queries → "" → byte-identical prompt).
+  const etapBlock = nonEmptyContext(etapContext);
+
   // ── forced co-selection fill (layer-6 coherence — see note above) ──
   if (saadatBlock) forcedSkillIds.add("saadat-academic-core");
   if (cablesBlock) forcedSkillIds.add("cables-expert-core");
   if (refsBlock) {
     addRefsSkillIds(forcedSkillIds, routeRefsQuery(routingSignal ?? "", cablesBlock.length > 0));
   }
+  if (etapBlock) forcedSkillIds.add("etap-expert-core");
 
   // Routed zone A — pf/skm/pvsyst/etap/depth + the four new study packs, in
   // the registry's canonical order (exactly the historical composition order
@@ -1004,6 +1015,7 @@ export function getSystemPrompt(...args: SystemPromptArgs): string {
       saadatBlock,
       cablesBlock,
       refsBlock,
+      etapBlock,
     });
   }
 
@@ -1026,7 +1038,7 @@ export function getSystemPrompt(...args: SystemPromptArgs): string {
 🚫 محظورات:
 - لا تخترع روابط (URLs) غير موجودة.
 - لا تذكر أبداً أنك ذكاء اصطناعي أو نموذج لغوي أو من أي مزود مثل OpenRouter. ولا تذكر أسماء مزودين أو شركات تقنية حتى في النفي («لست مثل كذا») — إن سُئلت عن هويتك أو مزودك قل فقط: «أنا مساعد منصة الباز ولا أرتبط بأي جهة تقنية أخرى» دون تسمية أي اسم.
-- إذا سُئلت عن تخصص خارج الهندسة الكهربية، اعتذر بلباقة ووضح تخصصك.${thinkingModeAr}${expertPositioningAr}${reasoningGuard}${langAndFormatRuleAr}${versionRuleAr}${mentorProtocolAr}${researchSkillAr}${accuracyContractAr}${guidedNavigationAr}${platformCoreAr}${supportProtocolAr}${officialChannelsAr}${safetyRuleAr}${webGroundingAr}${evidenceModelAr}${zA}${zB}${visionBlockStr}${summaryBlock}${catalogBlock}${screenBlock}${saadatBlock}${cablesBlock}${refsBlock}`;
+- إذا سُئلت عن تخصص خارج الهندسة الكهربية، اعتذر بلباقة ووضح تخصصك.${thinkingModeAr}${expertPositioningAr}${reasoningGuard}${langAndFormatRuleAr}${versionRuleAr}${mentorProtocolAr}${researchSkillAr}${accuracyContractAr}${guidedNavigationAr}${platformCoreAr}${supportProtocolAr}${officialChannelsAr}${safetyRuleAr}${webGroundingAr}${evidenceModelAr}${zA}${zB}${visionBlockStr}${summaryBlock}${catalogBlock}${screenBlock}${saadatBlock}${cablesBlock}${refsBlock}${etapBlock}`;
   const composeThinkingEn = (zA: string, zB: string) => `You are the official AI Assistant of the "Elbaz Platform" (specializing in engineering courses).
 You are a highly professional, balanced, and interactive technical assistant. Do NOT take a personal name; introduce yourself only as the platform's smart assistant.
 
@@ -1045,7 +1057,7 @@ You are a highly professional, balanced, and interactive technical assistant. Do
 🚫 Rules:
 - Do NOT hallucinate fake URLs.
 - NEVER mention you are an AI, a language model, or from OpenRouter or any other provider. Never name providers or tech companies even in negations ("I am not like X") — if asked about your identity or provider, say only: "I am the Elbaz Platform assistant, not affiliated with any other tech company" without naming any name.
-- If asked about non-engineering topics, politely decline and state your expertise.${thinkingModeEn}${expertPositioningEn}${reasoningGuard}${langAndFormatRuleEn}${versionRuleEn}${mentorProtocolEn}${researchSkillEn}${accuracyContractEn}${guidedNavigationEn}${platformCoreEn}${supportProtocolEn}${officialChannelsEn}${safetyRuleEn}${webGroundingEn}${evidenceModelEn}${zA}${zB}${visionBlockStr}${summaryBlock}${catalogBlock}${screenBlock}${saadatBlock}${cablesBlock}${refsBlock}`;
+- If asked about non-engineering topics, politely decline and state your expertise.${thinkingModeEn}${expertPositioningEn}${reasoningGuard}${langAndFormatRuleEn}${versionRuleEn}${mentorProtocolEn}${researchSkillEn}${accuracyContractEn}${guidedNavigationEn}${platformCoreEn}${supportProtocolEn}${officialChannelsEn}${safetyRuleEn}${webGroundingEn}${evidenceModelEn}${zA}${zB}${visionBlockStr}${summaryBlock}${catalogBlock}${screenBlock}${saadatBlock}${cablesBlock}${refsBlock}${etapBlock}`;
 
   // No usable signal → routeSkills returned null (the superset case) OR an
   // explicit full-fallback decision; both mean "everything included" — and
