@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { courses, licenses, users } from "@db/schema";
 import { and, count, desc, eq } from "drizzle-orm";
 import { z } from "zod";
-import { adminMutation, authQuery, createRouter, publicMutation } from "./middleware";
+import { adminMutation, adminQuery, authQuery, createRouter, publicMutation } from "./middleware";
 import { getDb } from "./queries/connection";
 
 function generateLicenseKey(): string {
@@ -80,7 +80,12 @@ export const licenseRouter = createRouter({
       };
     }),
 
-  adminList: adminMutation
+  // ✅ SECURITY FIX (audit run-4, hardening U1-H1): adminList is a READ — it
+  // was built on the adminMutation middleware chain, so the audit trail
+  // recorded kind="mutation" for reads and polluted audit analytics. The
+  // chain (requireAuth → requireRole("admin") → auditAdmin) is identical in
+  // both builders; only the recorded kind changes.
+  adminList: adminQuery
     .input(z.object({
       page: z.number().int().min(1).default(1),
       limit: z.number().int().min(1).max(100).default(20),

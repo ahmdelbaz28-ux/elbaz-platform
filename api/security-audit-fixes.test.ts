@@ -293,7 +293,17 @@ describe("audit run-1 fixes: source pins (revert guards)", () => {
     // refunds into refundIfHeld - the every-path-refunds invariant is unchanged).
     expect(src.match(/await refundImageQuota\(|await refundIfHeld\(\)/g)?.length).toBeGreaterThanOrEqual(5);
     expect(src).not.toContain("incrementImageQuota(");
-    expect(src).not.toContain("getImageQuotaUsed(");
+    // ✅ audit run-4 update: the run-4 stream fix guards the abort/catch refunds
+    // with the `served` flag — a served reply must never be refunded.
+    expect(src).toContain("if (served) {");
+    // ✅ audit run-4 update: the old pin forbade getImageQuotaUsed entirely
+    // (run-1 killed the non-atomic read-then-act admission). Admission is STILL
+    // exclusively the atomic tryConsumeImageQuota reservation; getImageQuotaUsed
+    // is now allowed ONLY as the read-only, server-observed input of the BYOK
+    // screen-share gate (fp ai.screen-session.byok-gate-client-optin-bypass) —
+    // never in the admission path.
+    expect(src).toContain("const screenFramesUsed = await getImageQuotaUsed(");
+    expect(src).not.toContain("getImageQuotaUsed(quotaLane.key");
   });
 
   it("/__webhook/status gate prefers the shared status token over IP trust", () => {

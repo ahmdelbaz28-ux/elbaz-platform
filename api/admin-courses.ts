@@ -439,7 +439,12 @@ export const adminCoursesProcedures = {
   // lesson titles for YouTube videos are NEVER hand-invented; this returns
   // the live oEmbed title (exact, as written on YouTube) or null when the
   // link isn't YouTube / the video is gone — the UI surfaces that honestly.
-  youtubeVideoTitle: adminQuery
+  // ✅ SECURITY FIX (audit run-4, hardening U1-H1): this is a state-affecting
+  // outbound probe (cache writes, relay cadence) built with a .mutation
+  // handler on the adminQuery chain — the audit trail recorded it as
+  // kind="query". Swapped to adminMutation so the recorded kind matches the
+  // operation (same auth+role+audit chain).
+  youtubeVideoTitle: adminMutation
     .input(z.object({ url: z.string().min(1).max(1000) }))
     .mutation(async ({ input }) => {
       try {
