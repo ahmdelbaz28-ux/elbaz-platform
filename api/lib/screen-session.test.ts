@@ -98,7 +98,7 @@ describe("electrical-gate.extractLastFrameUrl", () => {
       { role: "user", content: [{ type: "image_url", image_url: { url: frame } }] },
       { role: "user", content: "text only follow-up" },
     ];
-    expect(extractLastFrameUrl(msgs)).toBe(null);
+    expect(extractLastFrameUrl(msgs)).toBeNull();
   });
 
   it("scans past trailing assistant messages to the last user message", () => {
@@ -110,7 +110,7 @@ describe("electrical-gate.extractLastFrameUrl", () => {
   });
 
   it("returns null for an empty message list", () => {
-    expect(extractLastFrameUrl([])).toBe(null);
+    expect(extractLastFrameUrl([])).toBeNull();
   });
 });
 

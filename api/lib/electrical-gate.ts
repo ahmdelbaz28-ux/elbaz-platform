@@ -23,6 +23,16 @@ export const ELECTRICAL_PROGRAMS = [
 /** Electrical program discriminator (ENUM-compatible with screenShareSessions). */
 export type ElectricalProgram = (typeof ELECTRICAL_PROGRAMS)[number];
 
+/** ✅ Review fix (2026-12-09): moved here from chatbot-vision.ts so the
+ * classification-cache module can share the contract without a circular
+ * import. */
+export interface ElectricalClassification {
+  isElectrical: boolean;
+  program: ElectricalProgram;
+  confidence: number;
+  evidence: string[];
+}
+
 /** Narrow an arbitrary string into an ElectricalProgram (unknown → "Other"). */
 export function coerceElectricalProgram(value: unknown): ElectricalProgram {
   return typeof value === "string" && (ELECTRICAL_PROGRAMS as readonly string[]).includes(value)
