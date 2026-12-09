@@ -116,6 +116,38 @@ describe("congratsEmailBody", () => {
     expect(body.html).toContain("/courses/etap-complete-course");
     expect(body.html).toContain("https://x/dashboard");
   });
+
+  // ✅ SECURITY FIX (audit run-4, fp email-drip.congrats-email.course-title-html-injection):
+  // courseTitle comes from admin-writeable free-form DB strings and used to be
+  // interpolated RAW into the html/subject fields. Every DB-derived
+  // interpolation must be HTML-escaped at the template boundary in BOTH
+  // languages — stored markup must render as literal text, never as markup.
+  it("escapes HTML markup in the course title (ar)", () => {
+    const evil = "</b><img src=x onerror=alert(1)><b>ETAP";
+    const body = congratsEmailBody("سارة", evil, "etap-course", "https://x/dashboard", "ar");
+    // no RAW tag from the payload may survive into the html — the injected
+    // markup renders as literal text inside the (legitimate) <b>…</b> wrapper
+    expect(body.html).not.toContain("<img");
+    expect(body.html).not.toContain("<b>ETAP");
+    expect(body.html).toContain("&lt;img src=x");
+    expect(body.html).toContain("&lt;b&gt;ETAP");
+    expect(body.subject).not.toContain(evil);
+    // plain-text part keeps the raw string (mail clients render text as text)
+    expect(body.text).toContain(evil);
+  });
+
+  it("escapes HTML markup in the course title, slug and certificate URL (en)", () => {
+    const evil = `<script>alert("x")</script> ETAP`;
+    const body = congratsEmailBody("Sarah", evil, `slug" onclick="x`, `https://x/dash" onmouseover="y`, "en");
+    expect(body.html).not.toContain("<script>");
+    // the injected quotes are entity-escaped INSIDE the attribute value —
+    // no new attribute can break out of the href
+    expect(body.html).not.toContain(`onclick="x"`);
+    expect(body.html).not.toContain(`onmouseover="y"`);
+    expect(body.html).toContain("&lt;script&gt;");
+    expect(body.html).toContain("&quot;");
+    expect(body.subject).not.toContain("<script>");
+  });
 });
 
 describe("formatVideoPosition", () => {

@@ -167,6 +167,24 @@ describe("shield host gate (EDGE_HOST_ENFORCE=1) — v1.1.3 hardening", () => {
     expect(res.status).toBe(200);
   });
 
+  // ✅ SECURITY FIX (audit run-4, hardening hp-u2-shield-hostgate-localhost-prefix-exempt):
+  // the container-healthcheck exemption used startsWith("localhost"), which
+  // exempted ANY host with that prefix (e.g. "localhost.attacker.tld") from the
+  // host gate. Only the exact container healthcheck hosts are exempt now.
+  it("audit run-4: exact localhost healthcheck hosts stay exempt", async () => {
+    for (const host of ["localhost:7860", "localhost", "127.0.0.1", "127.0.0.1:7860", "0.0.0.0:7860"]) {
+      const res = await buildApp().request("/api/health", { headers: { host } });
+      expect(res.status, `host ${host}`).toBe(200);
+    }
+  });
+
+  it("audit run-4: a prefixed localhost-lookalike host is NOT exempt any more", async () => {
+    const res = await buildApp().request("/api/health", {
+      headers: { host: "localhost.attacker.tld" },
+    });
+    expect(res.status).toBe(404);
+  });
+
   it("isOperatorBearer: unset/short secret never opens the lane", () => {
     vi.stubEnv("EDGE_ORIGIN_SECRET", "");
     expect(isOperatorBearer(`Bearer ${OPERATOR_SECRET}`)).toBe(false);
