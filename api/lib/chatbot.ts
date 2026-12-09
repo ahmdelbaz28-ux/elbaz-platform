@@ -35,7 +35,7 @@ import { env } from "../lib/env";
 import { withCallerAbort } from "./abort-utils.js";
 import { disableWebPluginFor, isChatLaneModel, isDiscoveredModelId, isOpenRouterDailyLimited, isWebPluginDisabled, noteOpenRouterDailyLimit, routeChatCompletion, WEB_PLUGIN_BODY } from "./ai-router.js";
 import { type ByokConfig, tryByokChat } from "./chatbot-byok.js";
-import { assembleChatContext, enforceAllCitations, type AssembledChatContext } from "./chatbot-context.js";
+import { type AssembledChatContext, assembleChatContext, enforceAllCitations } from "./chatbot-context.js";
 import { webIntentFromMessages } from "./chatbot-intent.js";
 import { type ChatbotMode, MODE_TUNING, type ModeTuning } from "./chatbot-prompts.js";
 import type { ParsedScreenContext } from "./chatbot-screen.js";

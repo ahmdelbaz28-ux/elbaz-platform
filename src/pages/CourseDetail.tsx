@@ -40,8 +40,8 @@ import YouTubeLessonPlayer from "@/components/YouTubeLessonPlayer";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useWatchTracker } from "@/hooks/useWatchTracker";
-import { formatNumber } from "@/lib/format";
 import { trackEvent, trackLearning, trackPlatform } from "@/lib/clarity";
+import { formatNumber } from "@/lib/format";
 import { useScreenDetails } from "@/lib/screen-context";
 import { trpc } from "@/providers/trpc";
 

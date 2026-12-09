@@ -6,7 +6,7 @@ import {
   Mail,
   ShieldCheck,
 } from "lucide-react";
-import { useState, type ReactNode, type SyntheticEvent } from "react";
+import { type ReactNode, type SyntheticEvent, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";

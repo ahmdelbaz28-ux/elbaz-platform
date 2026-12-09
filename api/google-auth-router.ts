@@ -16,10 +16,10 @@
 import { randomUUID } from "node:crypto";
 import { users } from "@db/schema";
 import { eq } from "drizzle-orm";
-import { Hono, type Context } from "hono";
+import { type Context, Hono } from "hono";
 // ✅ ADMIN APPROVAL GATE (owner directive, 2026-11-24): Google sign-in is a
 // session-issuance path — pending/rejected accounts get NO session here.
-import { approvalGateVerdict, type GateUser, type ApprovalGateMode, notifyAdminsOfRegistration } from "./lib/approval.js";
+import { type ApprovalGateMode, approvalGateVerdict, type GateUser, notifyAdminsOfRegistration } from "./lib/approval.js";
 import { getApprovalGateConfig } from "./lib/approval-gate-config";
 import { getClientIpFromHono as getClientIp } from "./lib/client-ip";
 import { serializeAuthCookie, serializeAuthFlagCookie, serializeIdentitySwitchCookie } from "./lib/cookies";

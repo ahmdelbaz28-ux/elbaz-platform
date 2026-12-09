@@ -17,7 +17,6 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import { YoutubeIcon } from "@/components/BrandIcons";
 import {
   type ReactNode,
   useCallback,
@@ -27,6 +26,7 @@ import {
   useState,
 } from "react";
 import { useNavigate } from "react-router";
+import { YoutubeIcon } from "@/components/BrandIcons";
 import { useNotification } from "@/components/NotificationToast";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";

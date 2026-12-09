@@ -5,7 +5,7 @@ import {BookMarked, BookOpen, ChevronDown, ChevronRight, FileBox, Headphones,Hea
   SunDim, TrendingUp,
   UserCog, X,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import GlobalSearch from "@/components/GlobalSearch";
 import NotificationCenter from "@/components/NotificationCenter";

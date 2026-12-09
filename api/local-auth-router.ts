@@ -7,10 +7,10 @@ import { z } from "zod";
 // ✅ SECURITY FIX (pre-launch audit run-2): instant auth-cache eviction on
 // every revocation site (logout / password change) — closes the 30s window.
 import { AuthMeOutput, evictUserAuthCache } from "./context.js";
+import { type ApprovalGateMode, approvalGateVerdict, notifyAdminsOfRegistration } from "./lib/approval.js";
 // ✅ ADMIN APPROVAL GATE (owner directive, 2026-11-24): server-side gate on
 // login + the owner alert fan-out on registration.
 import { getApprovalGateConfig } from "./lib/approval-gate-config";
-import { approvalGateVerdict, notifyAdminsOfRegistration, type ApprovalGateMode } from "./lib/approval.js";
 import { getClientIpFromHeaders } from "./lib/client-ip";
 // ✅ SECURITY FIX: Import auth cookie helpers for httpOnly cookie auth
 import { AUTH_COOKIE_NAME, clearAuthCookies, serializeAuthCookie, serializeAuthFlagCookie } from "./lib/cookies";

@@ -13,8 +13,8 @@ import {
   createLegacyWalletCheckout,
   isPaymobConfigComplete,
   isWalletMethod,
-  summarizePaymobConfig,
   type PaymobRuntimeConfig,
+  summarizePaymobConfig,
 } from "./lib/paymob";
 import { authedQuery, createRouter, publicQuery } from "./middleware";
 import { getDb, withTransaction } from "./queries/connection";
