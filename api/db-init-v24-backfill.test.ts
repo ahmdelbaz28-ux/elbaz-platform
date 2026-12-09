@@ -18,11 +18,30 @@
  *    warns and still processes the other table.
  * 4. Wired into the MIGRATIONS ledger after v23.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// the sync function falls back to process.env when the validated env field is
+// empty — zero the CI-injected keys so the mock env is the sole source
+vi.hoisted(() => {
+  for (const k of ["KILOCODE_API_KEY", "NVIDIA_API_KEY", "OPENROUTER_API_KEY", "CHATBOT_API_KEY"]) {
+    delete process.env[k];
+  }
+});
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { isEncryptedSecretWireFormat } from "./lib/byok-crypto";
-import { migrateV24SecretEncryptionBackfill } from "./lib/db-init";
+import { decryptPlatformAiKeyAtRest, encryptPlatformAiKeyAtRest, isEncryptedSecretWireFormat } from "./lib/byok-crypto";
+import { migrateV24SecretEncryptionBackfill, syncEnvProviderKeysIntoDb } from "./lib/db-init";
+
+vi.mock("./lib/env.js", () => ({
+  env: {
+    APP_SECRET: "x".repeat(40),
+    isProduction: false,
+    KILOCODE_API_KEY: "",
+    NVIDIA_API_KEY: "",
+    OPENROUTER_API_KEY: "",
+    GROQ_API_KEY: "sk-env-groq-99",
+  },
+}));
 
 const dbInitSource = readFileSync(fileURLToPath(new URL("./lib/db-init.ts", import.meta.url)), "utf-8");
 
@@ -96,5 +115,71 @@ describe("v24 secret-encryption backfill migration", () => {
     expect(n.keyRows).toBe(0);
     expect(updates.some((u) => u.sql.includes("UPDATE `users`"))).toBe(true);
     expect(updates.some((u) => u.sql.includes("UPDATE `aiProviders`"))).toBe(false);
+  });
+});
+
+// ── audit run-4: env→DB key sync (encrypt-at-write, decrypt-compare) ─────────
+
+type SyncRow = { id: number; apiKey: string; enabled: number };
+function syncConn(rowsByCall: SyncRow[][]) {
+  const calls: { sql: string; params?: unknown[] }[] = [];
+  let i = 0;
+  const conn = {
+    async query(_sql: string, _params?: unknown[]) {
+      const rows = rowsByCall[i++] ?? [];
+      return rows;
+    },
+    async execute(sql: string, params?: unknown[]) {
+      calls.push({ sql, params });
+      return [{ affectedRows: 1 }, []];
+    },
+  };
+  return { conn: conn as unknown as Parameters<typeof syncEnvProviderKeysIntoDb>[0], calls };
+}
+
+describe("audit run-4 — env→DB provider key sync (executed)", () => {
+  it("creates a missing provider row with an ENCRYPTED env key", async () => {
+    const { conn, calls } = syncConn([[]]); // no groq row
+    await syncEnvProviderKeysIntoDb(conn);
+    const insert = calls.find((c) => c.sql.includes("INSERT IGNORE"));
+    expect(insert).toBeTruthy();
+    const stored = String(insert?.params?.[3]);
+    expect(isEncryptedSecretWireFormat(stored)).toBe(true);
+    expect(decryptPlatformAiKeyAtRest(stored)).toBe("sk-env-groq-99");
+    expect(stored).not.toContain("sk-env-groq-99");
+  });
+
+  it("rotates a row whose DECRYPTED key differs from env (legacy plaintext row)", async () => {
+    const { conn, calls } = syncConn([[{ id: 4, apiKey: "sk-old-legacy-plain", enabled: 1 }]]);
+    await syncEnvProviderKeysIntoDb(conn);
+    const update = calls.find((c) => c.sql.includes("UPDATE"));
+    expect(update).toBeTruthy();
+    const stored = String(update?.params?.[0]);
+    expect(isEncryptedSecretWireFormat(stored)).toBe(true);
+    expect(decryptPlatformAiKeyAtRest(stored)).toBe("sk-env-groq-99");
+  });
+
+  it("rewrites an encrypted row whose key no longer matches env (rotation)", async () => {
+    const stale = encryptPlatformAiKeyAtRest("sk-stale-rotated");
+    const { conn, calls } = syncConn([[{ id: 9, apiKey: stale, enabled: 1 }]]);
+    await syncEnvProviderKeysIntoDb(conn);
+    const update = calls.find((c) => c.sql.includes("UPDATE"));
+    expect(update).toBeTruthy();
+    expect(decryptPlatformAiKeyAtRest(String(update?.params?.[0]))).toBe("sk-env-groq-99");
+  });
+
+  it("does NOT re-write every boot when the encrypted row already matches env (decrypt-compare)", async () => {
+    const current = encryptPlatformAiKeyAtRest("sk-env-groq-99");
+    const { conn, calls } = syncConn([[{ id: 9, apiKey: current, enabled: 1 }]]);
+    await syncEnvProviderKeysIntoDb(conn);
+    expect(calls).toHaveLength(0); // the randomized-ciphertext bug would UPDATE here
+  });
+
+  it("skips providers whose env key is empty (no insert, no update)", async () => {
+    // only GROQ_API_KEY is set in the env mock — kilocode/nvidia/openrouter skipped
+    const { conn, calls } = syncConn([]);
+    await syncEnvProviderKeysIntoDb(conn);
+    expect(calls).toHaveLength(1); // exactly the groq INSERT (missing row)
+    expect(String(calls[0]?.sql)).toContain("INSERT IGNORE");
   });
 });
