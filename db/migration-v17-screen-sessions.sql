@@ -1,5 +1,8 @@
 -- ══════════════════════════════════════════════════════════════════════
--- MIGRATION v17 — Screen Share Sessions Tracking
+-- MIGRATION — Screen Share Sessions Tracking
+-- (wired as db-init v19; the file keeps its v17 working name for history —
+--  review fix 2026-12-09 documents the mismatch instead of renaming it to
+--  avoid touching already-deployed boot paths)
 --
 -- screenShareSessions  — tracks user screen share sessions for quota enforcement
 --                        and BYOK requirement after 5 free sessions

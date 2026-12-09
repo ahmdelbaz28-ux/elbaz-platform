@@ -21,6 +21,7 @@
  *   - This module never throws: a failure degrades to the note path.
  */
 
+import { createHash } from "node:crypto";
 import { isDiscoveredModelId, routeChatCompletion } from "./ai-router.js";
 import {
   type ChatApiMessage,
@@ -30,6 +31,7 @@ import {
   tryGroq,
   tryOpenRouterVision,
 } from "./chatbot.js";
+import { ELECTRICAL_KEYWORDS } from "./electrical-gate.js";
 import { logger } from "./logger.js";
 import { stripThinkBlocks } from "./think-filter.js";
 
@@ -345,8 +347,36 @@ async function tryLegacyVisionChain(
   return null;
 }
 
-/** Cache for screen classification results (per session). */
+/** Cache for screen classification results (keyed by frame content hash). */
 const classificationCache = new Map<string, { result: ElectricalClassification; expiresAt: number }>();
+
+/** ✅ Review fix (2026-12-09, vision.classification-cache-unbounded): the old
+ * cache keyed on `${sessionId}-${dataUrl.slice(0,50)}` with sessionId
+ * embedding `Date.now()` — a fresh key per request, so the 10-minute TTL was
+ * unreachable dead code AND the map grew without bound. Keyed now by a hash
+ * of the frame itself (same frame → hit within TTL), with a hard size cap
+ * and expired-entry sweep so a busy screen-sharing day cannot leak memory. */
+const CLASSIFICATION_CACHE_MAX = 500;
+const CLASSIFICATION_CACHE_TTL_MS = 10 * 60 * 1000;
+
+function classificationCacheKey(dataUrl: string): string {
+  return createHash("sha256").update(dataUrl).digest("hex").slice(0, 32);
+}
+
+function classificationCacheSet(key: string, result: ElectricalClassification): void {
+  if (classificationCache.size >= CLASSIFICATION_CACHE_MAX) {
+    const now = Date.now();
+    for (const [k, v] of classificationCache) {
+      if (v.expiresAt <= now) classificationCache.delete(k);
+    }
+    while (classificationCache.size >= CLASSIFICATION_CACHE_MAX) {
+      const oldest = classificationCache.keys().next().value;
+      if (oldest === undefined) break;
+      classificationCache.delete(oldest);
+    }
+  }
+  classificationCache.set(key, { result, expiresAt: Date.now() + CLASSIFICATION_CACHE_TTL_MS });
+}
 
 /** Electrical classification result. */
 export interface ElectricalClassification {
@@ -383,13 +413,13 @@ Return ONLY valid JSON:
 
 /**
  * Classify a screen image to detect if it's an electrical engineering program.
- * Uses vision model with caching per session.
+ * Uses vision model with caching per frame (10-minute TTL, size-capped).
  */
 export async function classifyScreenContent(
   dataUrl: string,
   sessionId: string
 ): Promise<ElectricalClassification> {
-  const cacheKey = `${sessionId}-${dataUrl.slice(0, 50)}`;
+  const cacheKey = classificationCacheKey(dataUrl);
   const cached = classificationCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.result;
@@ -408,29 +438,35 @@ export async function classifyScreenContent(
     ];
 
     // Use the vision reading pipeline (Groq Scout → OpenRouter VL)
-    const result = await readImageViaVisionModels(messages, "", undefined);
+    const result = await readImageViaVisionModels(messages, "");
 
     if (!result) {
       // Fail-open: if vision model returns no result, allow through
       return { isElectrical: true, program: "Other", confidence: 0.1, evidence: ["no vision result - fail open"] };
     }
 
+    // ✅ Review fix (2026-12-09): description is optional in the reader result —
+    // guard it before matching (tsc strict flagged the bare access).
+    const description = result.description ?? "";
+
     // Parse JSON response
     let classification: ElectricalClassification;
     try {
-      const jsonMatch = result.description.match(/\{[\s\S]*\}/);
+      const jsonMatch = description.match(/\{[\s\S]*\}/);
       if (jsonMatch) {
         classification = JSON.parse(jsonMatch[0]);
       } else {
         throw new Error("No JSON found");
       }
     } catch {
-      // Fallback: simple keyword detection
-      const lower = result.description.toLowerCase();
-      const isElectrical = /etap|skm|powerfactory|digsilent|powerworld|single.line|relay|protection|arc.flash|cable.sizing|voltage.drop|load.flow|short.circuit|tcc|motor.starting|transient.stability|bus|breaker|transformer|generator/.test(lower);
+      // Fallback: keyword detection over the reader's description (✅ review
+      // fix 2026-12-09: keyword list instead of the S8786 alternation regex;
+      // dead ternary removed — program is always "Other" in this fallback).
+      const lower = description.toLowerCase();
+      const isElectrical = ELECTRICAL_KEYWORDS.some((kw) => lower.includes(kw.toLowerCase()));
       classification = {
         isElectrical,
-        program: isElectrical ? "Other" : "Other",
+        program: "Other",
         confidence: isElectrical ? 0.6 : 0.1,
         evidence: isElectrical ? ["keyword detection fallback"] : [],
       };
@@ -446,8 +482,8 @@ export async function classifyScreenContent(
       classification.evidence = [];
     }
 
-    // Cache for 10 minutes
-    classificationCache.set(cacheKey, { result: classification, expiresAt: Date.now() + 10 * 60 * 1000 });
+    // Cache for 10 minutes (size-capped — see classificationCacheSet).
+    classificationCacheSet(cacheKey, classification);
 
     logger.info("[Vision] Screen classification", {
       sessionId,
