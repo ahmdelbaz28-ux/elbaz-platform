@@ -33,8 +33,8 @@ import { useTranslation } from "@/hooks/useTranslation";
 import {
   isAdminOnlyNotificationUrl,
   notificationHistoryKey,
-  purgeLegacyNotificationHistory,
-  visibleHistoryItems,
+  readStoredNotificationHistory,
+  type NotificationUserId,
 } from "@/lib/notification-history";
 import { isSafeNotificationUrl, normalizeNotificationUrl, resolveNotificationTarget } from "@/lib/notification-link";
 import {
@@ -170,8 +170,8 @@ interface RealtimeNotificationState {
 // Constants
 // ═══════════════════════════════════════════════════════════════════════════════
 
-/** Retention window for stored history records (existing 7-day contract). */
-const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+/** Retention window for stored history records — lives with the scoping
+ *  contract in `@/lib/notification-history` (SEVEN_DAYS_MS). */
 const MAX_STORED = 50;
 const MAX_VISIBLE = 20;
 
@@ -391,26 +391,13 @@ function idlePushStatus(): PushStatus {
  * Load ONE identity's persisted history — per-identity key, retention window,
  * and the admin-only visibility filter (defense-in-depth against stale
  * pre-cure records). No identity (guest / auth in flight) → empty.
+ *
+ * The scoping mechanics live in `readStoredNotificationHistory` (pure lib,
+ * unit-tested); this adapter only supplies the record parser so the lib never
+ * depends on the component module.
  */
-function readHistoryFor(userId: number | string | null, isAdmin: boolean): NotificationRecord[] {
-  // ✅ ROOT CURE (owner directive 2026-12-09): the pre-cure SHARED key must
-  // never be read again — it is removed on every load so every device that
-  // ever stored admin notifications under it self-heals immediately.
-  purgeLegacyNotificationHistory();
-  const key = notificationHistoryKey(userId);
-  if (!key || globalThis === undefined) return [];
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return [];
-    // ✅ react-best-practices client-* (localStorage versioning): accept both
-    // the { v, items } envelope and the legacy bare array so the upgrade
-    // path is lossless.
-    const parsed: unknown = JSON.parse(raw);
-    const list: NotificationRecord[] = parseStoredNotifications(parsed);
-    return visibleHistoryItems(list, isAdmin, Date.now(), SEVEN_DAYS_MS);
-  } catch {
-    return [];
-  }
+function readHistoryFor(userId: NotificationUserId, isAdmin: boolean): NotificationRecord[] {
+  return readStoredNotificationHistory(userId, isAdmin, parseStoredNotifications);
 }
 
 /**
@@ -429,14 +416,14 @@ function readHistoryFor(userId: number | string | null, isAdmin: boolean): Notif
  * written for a non-admin (write gate).
  */
 export function useNotificationHistory(
-  userId: number | string | null,
+  userId: NotificationUserId,
   isAdmin = false,
 ): NotificationHistoryState {
   // The identity travels with every persist callback via a ref — callbacks
   // stay stable across identity changes and always write the CURRENT
   // identity's key (a stale closure must never write into another account's
   // history).
-  const identityRef = useRef<{ userId: number | string | null; isAdmin: boolean }>({ userId, isAdmin });
+  const identityRef = useRef<{ userId: NotificationUserId; isAdmin: boolean }>({ userId, isAdmin });
   useEffect(() => {
     identityRef.current = { userId, isAdmin };
   }, [userId, isAdmin]);
