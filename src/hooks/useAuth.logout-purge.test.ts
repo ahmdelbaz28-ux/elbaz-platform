@@ -24,7 +24,7 @@ vi.mock("@/providers/trpc", () => ({
         useQuery: () => ({ data: { authenticated: false }, isSuccess: true, isError: false }),
       },
       logout: {
-        useMutation: (_opts?: unknown) => ({ mutateAsync, isPending: false }),
+        useMutation: () => ({ mutateAsync, isPending: false }),
       },
     },
   },
