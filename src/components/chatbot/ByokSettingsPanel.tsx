@@ -16,6 +16,8 @@ import { ArrowRight, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, PlugZap, Tras
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import ByokModelPicker from "@/components/chatbot/ByokModelPicker";
+
 const API_BASE = globalThis.Capacitor?.isNativePlatform()
   ? (import.meta.env.VITE_API_URL || "https://ahmedelbaz.qzz.io")
   : "";
@@ -297,7 +299,7 @@ export default function ByokSettingsPanel({ lang, onClose, onActiveChange }: Pro
       <div className="mb-3 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <KeyRound className="h-4 w-4 text-cyan-400" />
-          <h3 className="text-[13px] font-semibold text-white">
+          <h3 className="text-[13px] font-semibold text-white" data-testid="byok-panel-heading">
             {t("النموذج الخاص بك", "Your own model")}
           </h3>
         </div>
@@ -378,24 +380,22 @@ export default function ByokSettingsPanel({ lang, onClose, onActiveChange }: Pro
 
         <div>
           <label className={labelCls} htmlFor="byok-model">{t("اسم النموذج", "Model name")}</label>
-          <input
-            id="byok-model"
-            type="text"
+          <ByokModelPicker
+            lang={lang}
             value={modelId}
-            onChange={(e) => { setModelId(e.target.value); setTestResult(null); }}
-            placeholder={selectedCatalog?.exampleModels[0] ?? "model-id"}
-            list="byok-model-examples"
-            className={inputCls}
-            dir="ltr"
-            spellCheck={false}
+            onChange={(v) => { setModelId(v); setTestResult(null); }}
+            baseUrl={baseUrl}
+            apiKey={apiKey}
+            hasSavedKey={!!config}
+            hintModels={selectedCatalog?.exampleModels}
+            inputClassName={inputCls}
           />
-          {selectedCatalog && selectedCatalog.exampleModels.length > 0 && (
-            <datalist id="byok-model-examples">
-              {selectedCatalog.exampleModels.map((m) => (
-                <option key={m} value={m} />
-              ))}
-            </datalist>
-          )}
+          <p className="mt-1 text-[11px] text-slate-500">
+            {t(
+              "اضغط على السهم لعرض كل نماذج المزود المتاحة لمفتاحك — تُجلب مباشرة من المزود وتتحدث تلقائياً",
+              "Press the arrow to see every model your provider exposes for this key — fetched live from the provider and kept up to date",
+            )}
+          </p>
         </div>
 
         <div>

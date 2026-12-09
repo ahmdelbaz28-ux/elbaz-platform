@@ -2402,6 +2402,7 @@ export default function ChatBot() { // NOSONAR — chatbot component with SSE st
                         onClick={() => setByokPanelOpen((v) => !v)}
                         disabled={isLoading}
                         aria-pressed={byokPanelOpen}
+                        data-testid="byok-key-toggle"
                         className={
                           "flex h-8 w-8 items-center justify-center rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed " +
                           byokToggleClass(byokActive, byokPanelOpen)

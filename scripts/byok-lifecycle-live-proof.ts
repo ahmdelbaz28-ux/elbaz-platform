@@ -122,6 +122,18 @@ async function main(): Promise<void> {
   check("B2 plaintext key NEVER echoed", !JSON.stringify(put.json).includes(fakeKey));
   check("B2 provider+baseUrl+modelId persisted", cfg.provider === "groq" && String(cfg.baseUrl).includes("api.groq.com") && cfg.modelId === "llama-3.3-70b-versatile");
 
+  // B2b — POST /models: the LIVE model-catalog endpoint. With the fake key the
+  // provider must reject it → the endpoint answers 502 with the localized
+  // verdict (proving the whole lane: inline key → SSRF re-check → pinned
+  // fetch → status mapping) — and it must never echo the plaintext key.
+  const models = await api("POST", "/api/user-ai-provider/models", cookie, {
+    baseUrl: "https://api.groq.com/openai/v1",
+    apiKey: fakeKey,
+  }, 60_000);
+  const modelsErr = String(models.json?.error ?? "");
+  check("B2b POST /models reached the real provider (fake key → rejected)", models.status === 502 && /401|403|المفتاح/.test(modelsErr), `status=${models.status}`);
+  check("B2b POST /models never echoes the plaintext key", !JSON.stringify(models.json ?? {}).includes(fakeKey));
+
   // B3 — POST /test on the SAVED config: decrypts + calls Groq for real.
   const test = await api("POST", "/api/user-ai-provider/test", cookie, undefined, 60_000);
   const t = test.json?.test ?? {};

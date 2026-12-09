@@ -31,6 +31,7 @@ import { z } from "zod";
 import { resolveOptionalUser } from "./context.js";
 import { isPublicProviderUrl, maskApiKey } from "./lib/ai-router.js";
 import { decryptByokKey, encryptByokKey } from "./lib/byok-crypto.js";
+import { getUserByokTarget, listByokModels } from "./lib/byok-model-catalog.js";
 import { getUserByokConfig, isKnownUserProvider, testByokProvider, USER_PROVIDER_CATALOG } from "./lib/chatbot-byok.js";
 import { logger } from "./lib/logger.js";
 import { getDb } from "./queries/connection";
@@ -39,29 +40,44 @@ const userAiProviderRouter = new Hono();
 
 // ── Per-user rate limit for config mutations + tests (in-memory, same
 //    bounded-map pattern as chatbot-router.ts) ──
-const byokMutations = new Map<number, { count: number; resetAt: number }>();
+type ByokBucket = Map<number, { count: number; resetAt: number }>;
+const byokMutations: ByokBucket = new Map();
 const BYOK_MUTATION_LIMIT = 20; // saves + tests per 5 minutes — generous for a human menu
+// Model-catalog reads get their OWN bucket: browsing the provider's catalog
+// (the dropdown may refresh several times) must never exhaust the save/test
+// budget — and the save/test budget must never throttle a read.
+const byokDiscovery: ByokBucket = new Map();
+const BYOK_DISCOVERY_LIMIT = 60; // catalog reads per 5 minutes
 const BYOK_WINDOW_MS = 5 * 60_000;
 const BYOK_MAP_MAX_SIZE = 10_000;
 
-function checkByokRateLimit(userId: number): boolean {
+function checkBucket(map: ByokBucket, limit: number, userId: number): boolean {
   const now = Date.now();
-  if (byokMutations.size >= BYOK_MAP_MAX_SIZE) {
-    for (const [k, e] of byokMutations) if (now > e.resetAt) byokMutations.delete(k);
+  if (map.size >= BYOK_MAP_MAX_SIZE) {
+    for (const [k, e] of map) if (now > e.resetAt) map.delete(k);
   }
-  const entry = byokMutations.get(userId);
+  const entry = map.get(userId);
   if (!entry || now > entry.resetAt) {
-    byokMutations.set(userId, { count: 1, resetAt: now + BYOK_WINDOW_MS });
+    map.set(userId, { count: 1, resetAt: now + BYOK_WINDOW_MS });
     return true;
   }
-  if (entry.count >= BYOK_MUTATION_LIMIT) return false;
+  if (entry.count >= limit) return false;
   entry.count++;
   return true;
+}
+
+function checkByokRateLimit(userId: number): boolean {
+  return checkBucket(byokMutations, BYOK_MUTATION_LIMIT, userId);
+}
+
+function checkByokDiscoveryRateLimit(userId: number): boolean {
+  return checkBucket(byokDiscovery, BYOK_DISCOVERY_LIMIT, userId);
 }
 
 setInterval(() => {
   const now = Date.now();
   for (const [k, e] of byokMutations) if (now > e.resetAt) byokMutations.delete(k);
+  for (const [k, e] of byokDiscovery) if (now > e.resetAt) byokDiscovery.delete(k);
 }, 5 * 60_000).unref();
 
 /** ✅ Sonar S8786: replaces `replace(/\/+$/, "")` — the greedy quantifier plus
@@ -344,6 +360,68 @@ userAiProviderRouter.post("/test", async (c) => {
     }
   }
   return c.json({ success: true, test: result });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+// POST /models — LIVE model catalog for the user's own provider.
+//
+// The model field in the key menu MUST list the models the user's key can
+// actually reach — not a hard-coded example list — and it must follow the
+// provider's own catalog changes. Two modes:
+//   • inline  { baseUrl, apiKey } → the key the user just typed
+//   • saved   (no key in the body) → the STORED key, decrypted server-side
+// The plaintext key never leaves the server and never appears in a response.
+// ═════════════════════════════════════════════════════════════════════════
+const discoverSchema = z.object({
+  baseUrl: z.string().trim().max(255).optional(),
+  apiKey: z.string().trim().min(8, "مفتاح API قصير جداً — 8 أحرف على الأقل").max(512).optional(),
+}).refine((v) => !(v.apiKey && !v.baseUrl), { message: "عنوان المزود مطلوب مع المفتاح" });
+
+userAiProviderRouter.post("/models", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return unauthorized(c);
+  if (!checkByokDiscoveryRateLimit(user.id)) {
+    return c.json({ success: false, error: "عدد كبير من الطلبات — انتظر قليلاً ثم أعد المحاولة", code: "rate_limited" }, 429);
+  }
+
+  let body: unknown = {};
+  try {
+    const raw = await c.req.text();
+    if (raw.trim().length > 0) body = JSON.parse(raw);
+  } catch {
+    return c.json({ success: false, error: "جسم الطلب غير صالح" }, 400);
+  }
+  const parsed = discoverSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ success: false, error: parsed.error.issues[0]?.message ?? "مدخلات غير صالحة" }, 400);
+  }
+
+  let baseUrl: string;
+  let apiKey: string;
+  if (parsed.data.apiKey) {
+    // Inline mode — the key the user typed in the panel (never stored here).
+    baseUrl = parsed.data.baseUrl ?? "";
+    apiKey = parsed.data.apiKey;
+  } else {
+    // Saved mode — the stored key is decrypted in-process and never returned.
+    const saved = await getUserByokTarget(user.id);
+    if (!saved) {
+      return c.json({ success: false, error: "لا يوجد مفتاح محفوظ — أدخل مفتاح API أولاً" }, 404);
+    }
+    baseUrl = parsed.data.baseUrl ?? saved.baseUrl;
+    apiKey = saved.apiKey;
+  }
+
+  const urlCheck = baseUrlSchema.safeParse(baseUrl);
+  if (!urlCheck.success) {
+    return c.json({ success: false, error: urlCheck.error.issues[0]?.message ?? "عنوان المزود غير صالح" }, 400);
+  }
+
+  const result = await listByokModels({ baseUrl: stripTrailingSlashes(urlCheck.data), apiKey });
+  if (!result.ok) {
+    return c.json({ success: false, error: result.error ?? "تعذر جلب النماذج", models: [], latencyMs: result.latencyMs }, 502);
+  }
+  return c.json({ success: true, models: result.models, count: result.models.length, latencyMs: result.latencyMs });
 });
 
 export { userAiProviderRouter };
