@@ -138,10 +138,17 @@ const envSchema = z.object({
   WEBHOOK_SECRET: z.string().optional(),
   EMAIL_PROVIDER: z.string().default("console").optional(),
 
-  // ✅ SECURITY FIX (audit run-1): edge→origin authentication. When set on BOTH
-  // the Cloudflare worker (as a worker secret/var) and this origin, shield
-  // rejects any request that does not carry a fresh HMAC edge signature —
-  // closing the public direct-to-origin bypass of the edge security pipeline.
+  // ⚠️ CORRECTED (audit run-4, fp env.edge-origin-hmac-claimed-but-origin-never-verifies-x-edge-sig):
+  // this comment previously claimed that setting EDGE_ORIGIN_SECRET makes
+  // shield reject requests without a fresh HMAC edge signature — that reader
+  // does NOT exist: no code in api/ consumes x-edge-sig/x-edge-ts. The Cloudflare
+  // worker signs those headers (worker-v7-hardened.js), but the canonical
+  // domain is external DNS to the Space and the worker is not in the request
+  // path, so fail-closed verification is intentionally NOT implemented (it
+  // would 403 every request). EDGE_ORIGIN_SECRET is consumed ONLY as the
+  // timing-safe operator Bearer for shield's operator lane. Direct-to-origin
+  // access therefore remains gated solely by the optional EDGE_HOST_ENFORCE
+  // host allowlist (see wrangler.toml's run-3 correction for the same fact).
   EDGE_ORIGIN_SECRET: z.string().min(32, "EDGE_ORIGIN_SECRET must be at least 32 characters").optional(),
   // 🗄️ DB backup gate (api/maintenance-router.ts): shared secret for the daily
   // GitHub Action that pulls a full SQL dump via GET /api/maintenance/backup.

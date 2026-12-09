@@ -107,11 +107,29 @@ export const commentsRouter = createRouter({
           throw new TRPCError({ code: "FORBIDDEN", message: "يجب التسجيل في الدورة قبل التعليق" });
         }
       }
+      // ✅ SECURITY FIX (audit run-4, hardening U1-H4): parentCommentId used to
+      // be accepted unverified — a caller could bind the reply to a hidden
+      // comment, a deleted comment, or a comment of a DIFFERENT lesson, and
+      // the public list (filters by lessonId + isHidden) then rendered the
+      // child in the wrong thread or orphaned it. Validate parent existence,
+      // same-lesson binding, and visibility before the insert.
+      let verifiedParentId: number | null = null;
+      if (input.parentCommentId) {
+        const [parent] = await db
+          .select({ id: lessonComments.id, lessonId: lessonComments.lessonId, isHidden: lessonComments.isHidden })
+          .from(lessonComments)
+          .where(eq(lessonComments.id, input.parentCommentId))
+          .limit(1);
+        if (!parent || parent.lessonId !== input.lessonId || parent.isHidden) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "التعليق الأصلي غير موجود أو غير متاح" });
+        }
+        verifiedParentId = parent.id;
+      }
       const [result] = await db.insert(lessonComments).values({
         lessonId: input.lessonId,
         userId: ctx.user.id,
         content: input.content.trim(),
-        parentCommentId: input.parentCommentId ?? null,
+        parentCommentId: verifiedParentId,
       });
       return { success: true, id: Number(result.insertId) };
     }),

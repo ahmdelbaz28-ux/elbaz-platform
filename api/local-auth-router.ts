@@ -8,6 +8,7 @@ import { z } from "zod";
 // every revocation site (logout / password change) — closes the 30s window.
 import { AuthMeOutput, evictUserAuthCache } from "./context.js";
 import { type ApprovalGateMode, approvalGateVerdict, notifyAdminsOfRegistration } from "./lib/approval.js";
+import { decryptTotpSecretAtRest } from "./lib/byok-crypto";
 // ✅ ADMIN APPROVAL GATE (owner directive, 2026-11-24): server-side gate on
 // login + the owner alert fan-out on registration.
 import { getApprovalGateConfig } from "./lib/approval-gate-config";
@@ -249,7 +250,14 @@ async function assertSecondFactorOk(
 ): Promise<void> {
   if (!user.totpEnabled) return;
   const code = totpCode?.replaceAll(/\s/g, "") ?? "";
-  const totpOk = code.length > 0 && !!user.totpSecret && verifyTotp(user.totpSecret, code);
+  // ✅ SECURITY FIX (audit run-4, fp U4-totp-seed-plaintext-at-rest): the stored
+  // seed is encrypted ("totp-v1" domain) — decrypt before verifying. A legacy
+  // plaintext row (pre-v24) still verifies via the decryptor's fallback; an
+  // undecryptable ciphertext denies (fail-closed, 2FA never silently skips).
+  const totpOk =
+    code.length > 0 &&
+    !!user.totpSecret &&
+    verifyTotp(decryptTotpSecretAtRest(user.totpSecret) ?? "", code);
   const backupOk = totpOk ? false : await consumeTotpBackupCode(user.id, user.totpBackupCodes, code);
   if (!totpOk && !backupOk) {
     recordAccountLoginFailure(username);
@@ -524,7 +532,7 @@ export const localAuthRouter = createRouter({
         remember: z.boolean().optional().default(true),
         // ✅ SECURITY FIX (audit run-1): second factor for users with 2FA enabled.
         // Accepts both the 6-digit TOTP and the 8-hex backup codes the system issues.
-        totpCode: z.string().min(6).max(8).optional(),
+        totpCode: z.string().min(6).max(16).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {

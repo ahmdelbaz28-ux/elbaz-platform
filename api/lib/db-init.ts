@@ -19,6 +19,11 @@ import { fileURLToPath } from "node:url";
 // rewrites. Import direction is safe — context.ts does not import db-init.
 import { evictUserAuthCache } from "../context.js";
 import { getRawConnection } from "../queries/connection.js";
+import {
+  decryptPlatformAiKeyAtRest,
+  encryptPlatformAiKeyAtRest,
+  encryptTotpSecretAtRest,
+} from "./byok-crypto.js";
 import { invalidateSettingsCache } from "./cache.js";
 import { type DbMigrationConn, columnExists as dbColumnExists, indexExists as dbIndexExists, type MigrationStep, runMigrations } from "./db-migrations.js";
 import { env } from "./env.js";
@@ -602,6 +607,61 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
           description: "reinstate the owner's personal account swept into the 2026-12-01 bulk rejection (owner directive 2026-12-09)",
           run: async (c) => {
             await migrateV23OwnerReinstatement(c);
+          },
+        },
+        {
+          // ── v24 at-rest encryption backfill (audit run-4) ──
+          // Two secret classes used to rest as plaintext in the same database
+          // whose BYOK keys are AES-256-GCM ciphertext:
+          //   • users.totpSecret — 2FA seeds (fp U4-totp-seed-plaintext-at-rest);
+          //   • aiProviders.apiKey — shared platform provider keys that also
+          //     replicate into daily DB-dump release assets
+          //     (fp U4-platform-ai-keys-plaintext-in-db).
+          // The migration re-encrypts every legacy row in place. It is
+          // idempotent via the "v1." wire-format discriminator: rows already
+          // carrying the prefix are skipped, so a replayed ledger run is a
+          // no-op. Rows encrypted by the runtime paths (2FA setup, admin
+          // provider save, env→DB sync) satisfy the same predicate and are
+          // likewise skipped. APP_SECRET is the only key material — no new
+          // env var on any deployment target.
+          id: "v24-secret-encryption-backfill",
+          description: "re-encrypt legacy plaintext users.totpSecret and aiProviders.apiKey rows (AES-256-GCM, totp-v1 / aiplatform-v1 domains)",
+          run: async (c) => {
+            let totpRows = 0;
+            try {
+              const rows = (await c.query(
+                "SELECT id, totpSecret FROM `users` WHERE totpSecret IS NOT NULL AND totpSecret NOT LIKE 'v1.%'",
+              )) as unknown as { id: number; totpSecret: string }[];
+              for (const row of Array.isArray(rows) ? rows : []) {
+                await c.execute("UPDATE `users` SET totpSecret = ? WHERE id = ?", [
+                  encryptTotpSecretAtRest(row.totpSecret),
+                  row.id,
+                ]);
+                totpRows++;
+              }
+            } catch (e) {
+              logger.warn("[DB] v24 totp backfill warning", { error: (e as Error).message });
+            }
+            let keyRows = 0;
+            try {
+              const keyRowList = (await c.query(
+                "SELECT id, apiKey FROM `aiProviders` WHERE apiKey IS NOT NULL AND apiKey <> '' AND apiKey NOT LIKE 'v1.%'",
+              )) as unknown as { id: number; apiKey: string }[];
+              for (const row of Array.isArray(keyRowList) ? keyRowList : []) {
+                await c.execute("UPDATE `aiProviders` SET apiKey = ? WHERE id = ?", [
+                  encryptPlatformAiKeyAtRest(row.apiKey),
+                  row.id,
+                ]);
+                keyRows++;
+              }
+            } catch (e) {
+              logger.warn("[DB] v24 provider-key backfill warning", { error: (e as Error).message });
+            }
+            if (totpRows > 0 || keyRows > 0) {
+              logger.info(`[DB] v24 secret-encryption backfill: ${totpRows} TOTP seed(s) + ${keyRows} provider key(s) encrypted at rest`);
+            } else {
+              logger.info("[DB] v24 secret-encryption backfill verified (all rows already carry the v1. wire format)");
+            }
           },
         },
       ];
@@ -1239,7 +1299,10 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
             if (!apiKey) continue;
             await conn.execute( // NOSONAR: intentional sequential/throttled processing — ordered provider seeding on a shared connection
               "INSERT IGNORE INTO `aiProviders` (slug, displayName, baseUrl, apiKey, priority, enabled, status) VALUES (?, ?, ?, ?, ?, TRUE, 'unknown')",
-              [slug, displayName, baseUrl, apiKey, priority],
+              // ✅ SECURITY FIX (audit run-4, fp U4-platform-ai-keys-plaintext-in-db):
+              // keys rest encrypted ("aiplatform-v1") — never plaintext in the
+              // table that daily dumps replicate to release assets.
+              [slug, displayName, baseUrl, encryptPlatformAiKeyAtRest(apiKey), priority],
             );
             logger.info(`[DB] v9 seeded provider "${slug}" from env key`);
           }
@@ -1279,13 +1342,18 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
               if (!def) continue;
               await conn.execute( // NOSONAR: intentional sequential/throttled processing — per-provider insert on a shared connection
                 "INSERT IGNORE INTO `aiProviders` (slug, displayName, baseUrl, apiKey, priority, enabled, status) VALUES (?, ?, ?, ?, ?, TRUE, 'unknown')",
-                [slug, def[0], def[1], key, def[2]],
+                // ✅ SECURITY FIX (audit run-4): encrypted at rest ("aiplatform-v1").
+                [slug, def[0], def[1], encryptPlatformAiKeyAtRest(key), def[2]],
               );
               logger.info(`[DB] env key created missing aiProviders row "${slug}" (priority ${def[2]})`);
               continue;
             }
-            if (row.apiKey !== key) {
-              await conn.execute("UPDATE `aiProviders` SET apiKey = ?, enabled = TRUE, status = 'unknown', lastError = NULL WHERE id = ?", [key, row.id]); // NOSONAR: intentional sequential/throttled processing — per-provider key sync on a shared connection
+            // ✅ SECURITY FIX (audit run-4): the row may hold ciphertext — compare
+            // the DECRYPTED stored key against env (AES-GCM is randomized, so a
+            // ciphertext compare would never match and would re-write every boot).
+            const storedPlain = decryptPlatformAiKeyAtRest(row.apiKey);
+            if (storedPlain !== key) {
+              await conn.execute("UPDATE `aiProviders` SET apiKey = ?, enabled = TRUE, status = 'unknown', lastError = NULL WHERE id = ?", [encryptPlatformAiKeyAtRest(key), row.id]); // NOSONAR: intentional sequential/throttled processing — per-provider key sync on a shared connection
               logger.info(`[DB] env key synced into aiProviders row "${slug}" (key rotated at the provider source)`);
             } else if (!row.enabled) {
               // Key matches but the row was left disabled — keep the owner's

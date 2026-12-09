@@ -546,13 +546,14 @@ app.onError(async (err, c) => {
 // ✅ Sonar S3776 (cfskill run-3): the production security posture check is
 // extracted from start() — identical decision, one call site.
 function logProductionSecurityPosture(): void {
-  // ✅ SECURITY FIX (cfskill audit run-3, U6-01): the direct-origin host gate
-  // (EDGE_HOST_ENFORCE) is opt-in and silently disabled when the variable is
-  // unset — DEPLOYMENT.md documents it as production-active, so a forgotten
-  // Space secret would quietly expose the raw *.hf.space origin (bypassing
-  // the edge). Production boot must REFUSE to start silently mis-configured:
-  // the operator sees the failure immediately instead of discovering the open
-  // path during an incident. Non-production keeps the lenient default.
+  // ⚠️ CORRECTED (audit run-4, fp env.edge-origin-hmac-claimed-but-origin-never-verifies-x-edge-sig):
+  // this block's comment previously claimed production boot "REFUSES to start"
+  // when EDGE_HOST_ENFORCE is unset — the implementation only logs. The
+  // warn-only behavior is kept deliberately: failing closed at boot on this
+  // opt-in flag would take the whole Space down over a missing secret, and
+  // the flag's host allowlist is documented (shield.ts) as spoofable on the
+  // direct lane anyway. The comment now matches the code: this is a loud,
+  // operator-visible warning, not a boot gate.
   if (env.isProduction && process.env.EDGE_HOST_ENFORCE !== "1") {
     appLogger.error(
       "[SECURITY] EDGE_HOST_ENFORCE is not set to '1' in production — the direct origin host allowlist is DISABLED. " +

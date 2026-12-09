@@ -31,7 +31,11 @@ function isAllowedNavigation(url) {
 function openExternalIfSafe(url) {
   try {
     const parsed = new URL(url);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+    // ✅ SECURITY FIX (audit run-4, hardening U6-H3): https-only. http:// was
+    // accepted alongside https://, letting any delegated in-app link open a
+    // cleartext target in the OS browser. Navigation inside the window is
+    // already pinned to first-party origins; delegation must not downgrade.
+    if (parsed.protocol === 'https:') {
       shell.openExternal(url);
     }
   } catch {

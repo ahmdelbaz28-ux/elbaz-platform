@@ -30,6 +30,11 @@ ca-*.pem
 *-ca.pem
 service-account*.json
 *.service-account.json
+# ✅ SECURITY FIX (audit run-4, hardening U6-H6): the common SDK default
+# filename for service credentials had no pattern — a future credentials.json
+# would have been committed silently.
+credentials*.json
+!credentials.example.json
 deploy-key*
 id_rsa*
 id_ed25519*
