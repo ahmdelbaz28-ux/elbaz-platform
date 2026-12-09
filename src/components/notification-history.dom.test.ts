@@ -8,7 +8,7 @@
  * useShowNotification that inherits the scoping.
  */
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   LEGACY_NOTIFICATION_HISTORY_KEY,
   NOTIFICATION_HISTORY_KEY_PREFIX,
@@ -111,7 +111,7 @@ describe("useNotificationHistory — identity-scoped bell history", () => {
     const { result } = renderHook(() => useNotificationHistory(null, false));
     act(() => result.current.addNotification({ displayType: "system", sourceType: "info", title: "a", message: "b" }));
     expect(result.current.notifications).toHaveLength(1);
-    expect(localStorage.length).toBe(0);
+    expect(localStorage).toHaveLength(0);
   });
 
   it("WRITE GATE: an admin-only destination is never persisted for a non-admin", () => {
