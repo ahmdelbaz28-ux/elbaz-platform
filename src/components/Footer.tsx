@@ -1,7 +1,7 @@
 import { Mail } from "lucide-react";
-import { FacebookIcon, InstagramIcon, LinkedinIcon, TwitterIcon, YoutubeIcon } from "@/components/BrandIcons";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
+import { FacebookIcon, InstagramIcon, LinkedinIcon, TwitterIcon, YoutubeIcon } from "@/components/BrandIcons";
 import { useContactSettings } from "@/hooks/useContactSettings";
 import { useTranslation } from "@/hooks/useTranslation";
 import { openExternal } from "@/lib/external-links";

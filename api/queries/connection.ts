@@ -201,5 +201,5 @@ async function closeAllPools(): Promise<void> {
   await Promise.all(jobs);
 }
 
-export { db, getDb, pool, poolConfig as connectionConfig, withTransaction, closeAllPools };
+export { closeAllPools, db, getDb, pool, poolConfig as connectionConfig, withTransaction };
 export type Database = typeof db;

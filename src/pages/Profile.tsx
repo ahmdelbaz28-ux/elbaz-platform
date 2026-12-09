@@ -23,7 +23,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { type ChangeEvent, useEffect, useRef, useState, type SyntheticEvent } from "react";
+import { type ChangeEvent, type SyntheticEvent, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";

@@ -12,6 +12,7 @@ import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { SafeUser } from "./context";
 import { evictAllUserAuthCache, evictUserAuthCache } from "./context";
+import type { ApprovalAction } from "./lib/approval";
 import {
   adminAlertEmail,
   bulkDecisionInputSchema,
@@ -19,14 +20,13 @@ import {
   notifyAdminsOfRegistration,
   summarizeBulkResults,
 } from "./lib/approval";
-import type { ApprovalAction } from "./lib/approval";
 import { getApprovalGateConfig } from "./lib/approval-gate-config";
+import { invalidateSettingsCache } from "./lib/cache";
 import { maybeSendWelcomeEmail } from "./lib/email-drip";
 import { env } from "./lib/env";
 import { logger, maskEmail } from "./lib/logger";
 import { adminMutation, adminQuery } from "./middleware";
 import { getDb } from "./queries/connection";
-import { invalidateSettingsCache } from "./lib/cache";
 
 /**
  * Shared bulk runner — one implementation behind bulkApproveUsers /

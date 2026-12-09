@@ -3,7 +3,7 @@ import { useNavigate } from "react-router";
 import { useRealtimeNotifications, useShowNotification } from "@/components/NotificationCenter";
 import { useAuth } from "@/hooks/useAuth";
 import { playApprovalChime, showDeviceNotification, vibrateApproval } from "@/lib/approval-chime";
-import { resolveNotificationTarget, type ResolvedEventTarget } from "@/lib/notification-link";
+import { type ResolvedEventTarget, resolveNotificationTarget } from "@/lib/notification-link";
 
 const KNOWN_TOAST_TYPES = new Set(["youtube", "lesson", "file", "software"]);
 

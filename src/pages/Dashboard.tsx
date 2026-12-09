@@ -14,7 +14,7 @@ import { useEffect } from "react";
 import { Link, useNavigate } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
-import { formatNumber, formatDate } from "@/lib/format";
+import { formatDate, formatNumber } from "@/lib/format";
 import { trpc } from "@/providers/trpc";
 
 function DashboardStatCards({ lang, t, enrolledCoursesCount, watchTimeLabel, certificatesCount, totalSpent }: {

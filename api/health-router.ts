@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { CACHE_TTL, cacheKeys, getCache } from "./lib/cache.js";
 import { getMigrationOutcome } from "./lib/db-init.js";
 import { env, getPublicEnvKeys } from "./lib/env.js";
-import { isOverallHealthy, type HealthCheckSnapshot } from "./lib/health-critical.js";
+import { type HealthCheckSnapshot, isOverallHealthy } from "./lib/health-critical.js";
 import { logger } from "./lib/logger.js";
 import { resolvePaymobRuntimeConfig } from "./lib/payments-config.js";
 import { isPaymobConfigComplete } from "./lib/paymob.js";

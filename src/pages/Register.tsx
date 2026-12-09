@@ -1,9 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff, Gift, Hourglass, Zap } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
+import { type SyntheticEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
-import { fetchPublicEnv } from "@/lib/google-env";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,6 +10,7 @@ import { useTranslation } from "@/hooks/useTranslation";
 import { isNativePlatform, setStoredToken } from "@/lib/auth-storage";
 import { identifyUser, trackPlatform } from "@/lib/clarity";
 import { initiateGoogleOAuth } from "@/lib/google-auth";
+import { fetchPublicEnv } from "@/lib/google-env";
 import { bilingualByLang } from "@/lib/i18n";
 // ✅ SECURITY FIX (security-audit 2026-11-30, gis-nonce-binding): CSPRNG nonce
 // for the GIS credential/session binding.
