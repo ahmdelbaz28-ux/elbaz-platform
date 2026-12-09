@@ -93,6 +93,12 @@ describe("audit run-4 — settings approvalGate cache eviction (executed)", () =
     await handlers["bulkUpsert"]({ input: { section: "approvalGate", settings: [{ key: "enabled", value: "false" }] } });
     expect(evictAll).toHaveBeenCalledTimes(1);
   });
+
+  it("bulkUpsert on an unrelated section does NOT evict", async () => {
+    await import("./settings-router");
+    await handlers["bulkUpsert"]({ input: { section: "footerLinks", settings: [{ key: "href", value: "/courses" }] } });
+    expect(evictAll).not.toHaveBeenCalled();
+  });
 });
 
 describe("audit run-4 — comment reply parent validation (executed)", () => {
@@ -132,6 +138,17 @@ describe("audit run-4 — comment reply parent validation (executed)", () => {
     const create = await loadCreate();
     await expect(create({ ctx, input: { lessonId: 10, content: "reply", parentCommentId: 55 } })).rejects.toThrow(TRPCError);
     expect(insertedValues).toHaveLength(0);
+  });
+
+  it("inserts a top-level comment with parentCommentId null when no parent is given", async () => {
+    selectQueue.sets = [
+      [{ id: 10, courseId: 3, isPublished: true }],
+      [{ isPublished: true, isPremium: false }],
+    ];
+    const create = await loadCreate();
+    const out = (await create({ ctx, input: { lessonId: 10, content: "top level" } })) as { id: number };
+    expect(out.id).toBe(77);
+    expect(insertedValues[0]?.parentCommentId).toBeNull();
   });
 
   it("rejects a HIDDEN parent (no replies into hidden threads)", async () => {
