@@ -125,10 +125,18 @@ async function recordDeliveryOutcome(
 export async function sendEmailWithDiagnostics(message: EmailMessage): Promise<SendEmailResult> {
   if (!env.isProduction) {
     // Development: Log email to console
+    // ✅ SECURITY FIX (audit run-4, hardening U4-H7 / rejected-finding hygiene):
+    // the dev preview used to log the raw recipient plus the first 200 chars of
+    // the body — which for password-reset/verification mail contains the LIVE
+    // OTP code and part of the reset link. Log a masked recipient and a
+    // redacted preview instead, matching the maskEmail discipline used at
+    // every sibling log site. (The DB ledger already stored the masked
+    // address; the console was the only raw surface.)
     logger.info("📧 Email (dev mode — not sent)", {
-      to: message.to,
+      to: maskEmail(message.to),
       subject: message.subject,
-      textPreview: message.text.substring(0, 200),
+      textLength: message.text.length,
+      containsOtp: /رمز إعادة التعيين|Reset code|رمز التحقق|verification code/i.test(message.text),
     });
     await recordDeliveryOutcome(message, true, "dev", "dev mode — not sent");
     return { ok: true };

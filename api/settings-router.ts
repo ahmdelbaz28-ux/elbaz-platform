@@ -2,7 +2,9 @@ import { promotions, siteSettings, themes } from "@db/schema";
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { evictAllUserAuthCache } from "./context";
 import { CACHE_TTL, cacheKeys, getCache, invalidateSettingsCache } from "./lib/cache";
+import { APPROVAL_GATE_SECTION } from "./lib/approval-gate-config";
 import { adminMutation, adminQuery, createRouter, publicQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 
@@ -97,6 +99,15 @@ export const settingsRouter = createRouter({
          ON DUPLICATE KEY UPDATE \`value\` = VALUES(\`value\`), \`type\` = VALUES(\`type\`)`
       );
       await invalidateSettingsCache();
+      // ✅ SECURITY FIX (audit run-4, hardening U1-H3): the generic settings
+      // writer must honor the same revocation-latency contract as the dedicated
+      // admin.setApprovalGate (admin-users.ts) — flipping the approval gate
+      // through this path used to leave cached sessions (30s user-cache TTL)
+      // serving the previous gate verdict (e.g. a pending account cleared for
+      // <=30s after the gate is switched back ON).
+      if (input.section === APPROVAL_GATE_SECTION) {
+        evictAllUserAuthCache();
+      }
       return { success: true };
     }),
 
@@ -130,6 +141,11 @@ export const settingsRouter = createRouter({
         );
       }
       await invalidateSettingsCache();
+      // ✅ SECURITY FIX (audit run-4, hardening U1-H3): same approvalGate
+      // revocation-latency contract as the single upsert above.
+      if (input.section === APPROVAL_GATE_SECTION) {
+        evictAllUserAuthCache();
+      }
       return { success: true };
     }),
 

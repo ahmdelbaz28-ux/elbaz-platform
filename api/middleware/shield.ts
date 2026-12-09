@@ -161,7 +161,16 @@ function isHostGateExempt(
   const isEmbedFrame = getHeader("sec-fetch-dest") === "iframe";
   // Container-internal healthcheck (Dockerfile: wget localhost:7860/api/health)
   // reaches the app through the same middleware stack — never block it.
-  const isInternal = host0.startsWith("localhost") || host0.startsWith("127.0.0.1") || host0 === "0.0.0.0:7860";
+  // ✅ SECURITY FIX (audit run-4, hardening hp-u2-shield-hostgate-localhost-prefix-exempt):
+  // the exemption used startsWith("localhost"), which exempted ANY host with
+  // that prefix (e.g. "localhost.attacker.tld") from the host gate. Only the
+  // exact container healthcheck hosts are exempt now.
+  const isInternal =
+    host0 === "localhost" ||
+    host0 === "localhost:7860" ||
+    host0 === "127.0.0.1" ||
+    host0.startsWith("127.0.0.1:") ||
+    host0 === "0.0.0.0:7860";
   // Paymob server-to-server webhook: arrives with whatever host is registered
   // in the Paymob dashboard (may be the direct hf.space host) and is already
   // HMAC-verified fail-closed inside paymob-webhook.ts — exempt from the

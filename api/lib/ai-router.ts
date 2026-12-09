@@ -39,6 +39,7 @@
 import { type AiModel, type AiProvider, aiModels, aiProviders } from "@db/schema";
 import { and, asc, eq } from "drizzle-orm";
 import { callerAwareTimeout, withCallerAbort } from "./abort-utils.js";
+import { decryptPlatformAiKeyAtRest } from "./byok-crypto.js";
 import { sanitizeReplyOutput } from "./chatbot-prompts.js";
 import { looksComplete } from "./finalize-reply.js";
 import { logger } from "./logger.js";
@@ -706,7 +707,17 @@ async function loadPool(): Promise<{ providers: AiProvider[]; models: Map<number
   try {
     const getDb = await lazyGetDb();
     const db = getDb();
-    const providers = await db.select().from(aiProviders).orderBy(asc(aiProviders.priority), asc(aiProviders.id));
+    const storedProviders = await db.select().from(aiProviders).orderBy(asc(aiProviders.priority), asc(aiProviders.id));
+    // ✅ SECURITY FIX (audit run-4, fp U4-platform-ai-keys-plaintext-in-db):
+    // keys rest encrypted ("aiplatform-v1") — decrypt once at this data-access
+    // boundary so every downstream consumer (dispatch/discovery/breakers) keeps
+    // its plaintext-in-memory contract. Legacy plaintext rows (pre-v24) pass
+    // through the decryptor unchanged; an undecryptable ciphertext yields null
+    // and the provider is treated as keyless (fail-closed, no broken Bearer).
+    const providers = storedProviders.map((p) => ({
+      ...p,
+      apiKey: decryptPlatformAiKeyAtRest(p.apiKey) ?? "",
+    }));
     const models = await db.select().from(aiModels).orderBy(asc(aiModels.tier), asc(aiModels.modelId));
     const byProvider = new Map<number, AiModel[]>();
     for (const m of models) {
