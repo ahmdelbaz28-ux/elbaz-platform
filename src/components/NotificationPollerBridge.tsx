@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { useNavigate } from "react-router";
 import { useRealtimeNotifications, useShowNotification } from "@/components/NotificationCenter";
+import { useAuth } from "@/hooks/useAuth";
 import { playApprovalChime, showDeviceNotification, vibrateApproval } from "@/lib/approval-chime";
 import { resolveNotificationTarget, type ResolvedEventTarget } from "@/lib/notification-link";
 
@@ -88,6 +89,13 @@ function toastDurationFor(target: ResolvedEventTarget, type: string): number {
 export default function NotificationPollerBridge() {
   const { showNotification } = useShowNotification();
   const navigate = useNavigate();
+  // ✅ OWNER DIRECTIVE (2026-12-09, "اشعارات الادمن ممنوع تظهر لأي مستخدم في
+  // المنصة تماما"): the render gate — a non-admin must never see an
+  // admin-only event (join requests and their chime/buzz/device alert), even
+  // if a stale cached stream or a future server bug ever delivers one. The
+  // identity-scoped history hook (NotificationCenter) gates persistence;
+  // this gate covers the TOAST + device-notification surface.
+  const { isAdmin } = useAuth();
 
   const onNewEvent = useCallback(
     (event: {
@@ -119,9 +127,13 @@ export default function NotificationPollerBridge() {
       // of an admin (the toast below still fires; only admins ever receive
       // these events because the fan-out targets admin streams only).
       const approvalData = (event.data as { approvalRequest?: { username?: string; name?: string } } | undefined)?.approvalRequest;
-      if (target.approvalRequest && approvalData) {
+      if (target.approvalRequest && approvalData && isAdmin) {
         announceApprovalRequest(approvalData, event.id, isRtl);
       }
+
+      // ✅ ADMIN-ONLY RENDER GATE (owner directive 2026-12-09): drop the event
+      // entirely for non-admins — no toast, no bell, no device alert.
+      if (!isAdmin && target.approvalRequest) return;
 
       const destination = target.url;
       const actionLabel = actionLabelFor(destination, target, event.type, isRtl);
@@ -148,7 +160,7 @@ export default function NotificationPollerBridge() {
           : {}),
       });
     },
-    [showNotification, navigate],
+    [showNotification, navigate, isAdmin],
   );
 
   useRealtimeNotifications({ interval: 15_000, onNewEvent });

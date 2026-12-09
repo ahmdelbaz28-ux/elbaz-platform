@@ -16,6 +16,7 @@ import {
   isConfirmedAuthRejection,
 } from "@/lib/auth-verification";
 import { identifyUser } from "@/lib/clarity";
+import { purgeAllNotificationHistories } from "@/lib/notification-history";
 import { trpc } from "@/providers/trpc";
 
 /**
@@ -286,6 +287,15 @@ export function useAuth() {
       }
       for (const k of doomed) localStorage.removeItem(k);
       localStorage.removeItem("elbaz_chat_history"); // pre-fix global key
+    } catch { /* ignore */ }
+    // ✅ ROOT CURE (owner directive 2026-12-09, "اشعارات الادمن ممنوع تظهر
+    // لأي مستخدم في المنصة تماما"): the bell history must die with the
+    // identity — admin-only notifications (join requests) that arrived during
+    // this session must never be visible to the next account on this device.
+    // purgeAllNotificationHistories walks the legacy shared key + every
+    // per-identity key (the same contract the chat purge above enforces).
+    try {
+      purgeAllNotificationHistories();
     } catch { /* ignore */ }
     queryClient.clear();
     navigate("/login", { replace: true }); // NOSONAR: S9383 — fire-and-forget by framework contract (void|Promise union)
