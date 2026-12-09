@@ -344,3 +344,120 @@ async function tryLegacyVisionChain(
   }
   return null;
 }
+
+/** Cache for screen classification results (per session). */
+const classificationCache = new Map<string, { result: ElectricalClassification; expiresAt: number }>();
+
+/** Electrical classification result. */
+export interface ElectricalClassification {
+  isElectrical: boolean;
+  program: "ETAP" | "SKM" | "PowerFactory" | "DIgSILENT" | "PowerWorld" | "Other";
+  confidence: number;
+  evidence: string[];
+}
+
+/** Classification prompt for detecting electrical engineering programs. */
+const ELECTRICAL_CLASSIFICATION_PROMPT = `Analyze this screen image. Is it showing an ELECTRICAL ENGINEERING PROGRAM?
+
+Look for these specific indicators:
+- ETAP (load flow, short circuit, motor starting, transient stability modules)
+- SKM PowerTools (PTW, DAPPER, CAPTOR, Arc Flash modules)
+- DIgSILENT PowerFactory (load flow, short circuit, protection, RMS simulation)
+- PowerWorld Simulator (contingency analysis, voltage stability)
+- Single-line diagrams (SLD) with buses, breakers, transformers, generators
+- Relay coordination screens (TCC curves, relay settings)
+- Cable sizing / voltage drop calculation screens
+- Arc flash analysis / PPE category screens
+- Motor starting / transient stability screens
+- Protection settings (overcurrent, distance, differential)
+- Bus/breaker/transformer data entry forms
+- Load flow result windows (voltage profiles, line loading)
+
+Return ONLY valid JSON:
+{
+  "isElectrical": true/false,
+  "program": "ETAP|SKM|PowerFactory|DIgSILENT|PowerWorld|Other",
+  "confidence": 0.0-1.0,
+  "evidence": ["specific UI elements seen"]
+}`;
+
+/**
+ * Classify a screen image to detect if it's an electrical engineering program.
+ * Uses vision model with caching per session.
+ */
+export async function classifyScreenContent(
+  dataUrl: string,
+  sessionId: string
+): Promise<ElectricalClassification> {
+  const cacheKey = `${sessionId}-${dataUrl.slice(0, 50)}`;
+  const cached = classificationCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.result;
+  }
+
+  try {
+    // Use the existing vision reading function with classification prompt
+    const messages: ChatApiMessage[] = [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: ELECTRICAL_CLASSIFICATION_PROMPT },
+          { type: "image_url", image_url: { url: dataUrl } },
+        ],
+      },
+    ];
+
+    // Use the vision reading pipeline (Groq Scout → OpenRouter VL)
+    const result = await readImageViaVisionModels(messages, "", undefined);
+
+    if (!result) {
+      return { isElectrical: false, program: "Other", confidence: 0, evidence: [] };
+    }
+
+    // Parse JSON response
+    let classification: ElectricalClassification;
+    try {
+      const jsonMatch = result.description.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        classification = JSON.parse(jsonMatch[0]);
+      } else {
+        throw new Error("No JSON found");
+      }
+    } catch {
+      // Fallback: simple keyword detection
+      const lower = result.description.toLowerCase();
+      const isElectrical = /etap|skm|powerfactory|digsilent|powerworld|single.line|relay|protection|arc.flash|cable.sizing|voltage.drop|load.flow|short.circuit|tcc|motor.starting|transient.stability|bus|breaker|transformer|generator/.test(lower);
+      classification = {
+        isElectrical,
+        program: isElectrical ? "Other" : "Other",
+        confidence: isElectrical ? 0.6 : 0.1,
+        evidence: isElectrical ? ["keyword detection fallback"] : [],
+      };
+    }
+
+    // Validate and normalize
+    const validPrograms = ["ETAP", "SKM", "PowerFactory", "DIgSILENT", "PowerWorld", "Other"] as const;
+    if (!validPrograms.includes(classification.program)) {
+      classification.program = "Other";
+    }
+    classification.confidence = Math.max(0, Math.min(1, classification.confidence));
+    if (!Array.isArray(classification.evidence)) {
+      classification.evidence = [];
+    }
+
+    // Cache for 10 minutes
+    classificationCache.set(cacheKey, { result: classification, expiresAt: Date.now() + 10 * 60 * 1000 });
+
+    logger.info("[Vision] Screen classification", {
+      sessionId,
+      isElectrical: classification.isElectrical,
+      program: classification.program,
+      confidence: classification.confidence,
+    });
+
+    return classification;
+  } catch (err) {
+    logger.warn("[Vision] Classification failed", { sessionId, error: String(err) });
+    return { isElectrical: false, program: "Other", confidence: 0, evidence: [] };
+  }
+}
