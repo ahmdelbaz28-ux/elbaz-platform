@@ -30,6 +30,12 @@ import { useNavigate } from "react-router";
 import { useNotification } from "@/components/NotificationToast";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
+import {
+  isAdminOnlyNotificationUrl,
+  notificationHistoryKey,
+  readStoredNotificationHistory,
+  type NotificationUserId,
+} from "@/lib/notification-history";
 import { isSafeNotificationUrl, normalizeNotificationUrl, resolveNotificationTarget } from "@/lib/notification-link";
 import {
   classifyPushEnvironment,
@@ -164,10 +170,10 @@ interface RealtimeNotificationState {
 // Constants
 // ═══════════════════════════════════════════════════════════════════════════════
 
-const STORAGE_KEY = "elbaz_notification_history";
+/** Retention window for stored history records — lives with the scoping
+ *  contract in `@/lib/notification-history` (SEVEN_DAYS_MS). */
 const MAX_STORED = 50;
 const MAX_VISIBLE = 20;
-const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Time budget for the mount mirror's `serviceWorker.ready` probe. It only
  *  decides the ROW's initial look — a timeout here now means "stay idle", not
@@ -382,34 +388,65 @@ function idlePushStatus(): PushStatus {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 /**
+ * Load ONE identity's persisted history — per-identity key, retention window,
+ * and the admin-only visibility filter (defense-in-depth against stale
+ * pre-cure records). No identity (guest / auth in flight) → empty.
+ *
+ * The scoping mechanics live in `readStoredNotificationHistory` (pure lib,
+ * unit-tested); this adapter only supplies the record parser so the lib never
+ * depends on the component module.
+ */
+function readHistoryFor(userId: NotificationUserId, isAdmin: boolean): NotificationRecord[] {
+  return readStoredNotificationHistory(userId, isAdmin, parseStoredNotifications);
+}
+
+/**
  * Manages notification history persisted in localStorage.
  * - Persists up to MAX_STORED (50) notifications.
  * - Tracks read / unread state per notification.
  * - Auto-cleans entries older than 7 days on mount.
+ *
+ * ✅ ROOT CURE (owner directive 2026-12-09, "اشعارات الادمن ممنوع تظهر لأي
+ * مستخدم في المنصة تماما"): history storage is PER-IDENTITY now. The old
+ * single shared key let admin-only notifications (join requests) that
+ * arrived during an admin session stay visible to every account later
+ * signed in on the same device. Mirrors the elbaz_chat_history per-identity
+ * pattern: one key per user, the legacy shared key is purged (never read),
+ * the identity switch swaps the history, and admin-only records are never
+ * written for a non-admin (write gate).
  */
-export function useNotificationHistory(): NotificationHistoryState {
-  const [notifications, setNotifications] = useState<NotificationRecord[]>(() => {
-    if (globalThis === undefined) return [];
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return [];
-      // ✅ react-best-practices client-* (localStorage versioning): accept both
-      // the { v, items } envelope and the legacy bare array so the upgrade
-      // path is lossless.
-      const parsed: unknown = JSON.parse(raw);
-      const list: NotificationRecord[] = parseStoredNotifications(parsed);
-      // Auto-clean notifications older than 7 days on init
-      const now = Date.now();
-      return list.filter((n) => now - n.timestamp < SEVEN_DAYS_MS);
-    } catch {
-      return [];
-    }
-  });
+export function useNotificationHistory(
+  userId: NotificationUserId,
+  isAdmin = false,
+): NotificationHistoryState {
+  // The identity travels with every persist callback via a ref — callbacks
+  // stay stable across identity changes and always write the CURRENT
+  // identity's key (a stale closure must never write into another account's
+  // history).
+  const identityRef = useRef<{ userId: NotificationUserId; isAdmin: boolean }>({ userId, isAdmin });
+  useEffect(() => {
+    identityRef.current = { userId, isAdmin };
+  }, [userId, isAdmin]);
 
-  // Persist to localStorage whenever notifications change
+  const [notifications, setNotifications] = useState<NotificationRecord[]>(() =>
+    readHistoryFor(userId, isAdmin),
+  );
+
+  // ✅ Identity switch (login as another account / role change): swap the
+  // in-memory history to the NEW identity's persisted list. Same-account
+  // reloads re-apply the retention + admin-only filters too.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setNotifications(readHistoryFor(userId, isAdmin));
+  }, [userId, isAdmin]);
+
+  // Persist to the CURRENT identity's localStorage key (no identity → memory
+  // only — nothing is written, nothing leaks).
   const persist = useCallback((items: NotificationRecord[]) => {
+    const key = notificationHistoryKey(identityRef.current.userId);
+    if (!key) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ v: 1, items }));
+      localStorage.setItem(key, JSON.stringify({ v: 1, items }));
     } catch {
       // quota exceeded – silently ignore
     }
@@ -425,6 +462,10 @@ export function useNotificationHistory(): NotificationHistoryState {
       url?: string;
       channelUrl?: string;
     }) => {
+      // ✅ WRITE GATE (defense-in-depth): an admin-only destination (join
+      // requests and any other /admin deep link) must never be persisted for
+      // a non-admin — even if a stale/misrouted event ever reaches this hook.
+      if (!identityRef.current.isAdmin && isAdminOnlyNotificationUrl(record.url)) return;
       const now = Date.now();
       const entry: NotificationRecord = {
         ...record,
@@ -1135,7 +1176,12 @@ export function useRealtimeNotifications(
  */
 export function useShowNotification() {
   const { showNotification } = useNotification();
-  const { addNotification } = useNotificationHistory();
+  // ✅ ROOT CURE (identity-scoped history): every persisted notification is
+  // written to the SIGNED-IN identity's key and gated on its role — the
+  // drop-in callers (poller bridge, admin panel) inherit the scoping for
+  // free.
+  const { user, isAdmin } = useAuth();
+  const { addNotification } = useNotificationHistory(user?.id ?? null, isAdmin);
 
   const showAndSave = useCallback(
     (toast: {
@@ -1517,13 +1563,16 @@ export default function NotificationCenter() { // NOSONAR — large component wi
   // ── Local state ──
   const [isOpen, setIsOpen] = useState(false);
 
-  // ── History hook ──
+  // ── History hook — scoped to the SIGNED-IN identity (✅ ROOT CURE
+  // 2026-12-09: admin-only events from a previous admin session on this
+  // device must never leak into this account's bell) ──
+  const { user: bellUser, isAdmin: bellIsAdmin } = useAuth();
   const {
     notifications,
     unreadCount,
     markAsRead,
     markAllAsRead,
-  } = useNotificationHistory();
+  } = useNotificationHistory(bellUser?.id ?? null, bellIsAdmin);
 
   // ── Web Push (closed-tab system notifications) ──
   const push = usePushNotification();

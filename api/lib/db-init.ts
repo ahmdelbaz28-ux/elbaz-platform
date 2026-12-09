@@ -76,6 +76,33 @@ async function migratePaymentsIdempotencyUnique(conn: DbMigrationConn): Promise<
 }
 
 /**
+ * v23 owner-account reinstatement (owner directive 2026-12-09) — the full
+ * rationale lives at the MIGRATIONS ledger entry. Replays decideApproval's
+ * APPROVE write semantics for exactly one pinned row (id=5 +
+ * AHMDELBAZ28@GMAIL.COM + role<>'admin' + approvalStatus='rejected'); after
+ * the flip the WHERE clause no longer matches → runs exactly once. Exported
+ * so the contract suite can pin the guard and the write semantics with a
+ * fake conn (offline-testable, same pattern as the payments migration).
+ */
+export async function migrateV23OwnerReinstatement(conn: DbMigrationConn): Promise<number> {
+  const result: unknown = await conn.query(
+    "UPDATE `users` SET `approvalStatus` = 'approved', `approvalDecidedAt` = NOW(), " +
+    "`approvalDecidedByUserId` = 6, `emailVerifiedAt` = COALESCE(`emailVerifiedAt`, NOW()), " +
+    "`emailVerificationSource` = COALESCE(`emailVerificationSource`, 'approval'), `updatedAt` = NOW() " +
+    "WHERE `id` = 5 AND `email` = 'AHMDELBAZ28@GMAIL.COM' AND `role` <> 'admin' AND `approvalStatus` = 'rejected'",
+  );
+  // mysql2 tuple shape ([header, fields]); tolerate a direct-header shape too.
+  const reinstate = Array.isArray(result) ? result[0] : result;
+  const reinstated = Number((reinstate as { affectedRows?: number })?.affectedRows ?? 0);
+  if (reinstated > 0) {
+    logger.info(`[DB] v23 owner-account reinstatement: ${reinstated} row(s) rejected -> approved (owner directive 2026-12-09)`);
+  } else {
+    logger.info("[DB] v23 owner-account reinstatement verified (row already decided or absent)");
+  }
+  return reinstated;
+}
+
+/**
  * ✅ ROOT CURE (2026-12-04, free-enroll-payments-ledger-drift): dump the LIVE
  * payments column state (nullability, default, generated marker) every boot.
  * The free-enroll INSERT lists every schema column and sends `default` for
@@ -545,6 +572,36 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
             if (!(await dbIndexExists(c, "email_delivery_log", "idx_edl_at"))) {
               await c.execute("CREATE INDEX idx_edl_at ON email_delivery_log (at)");
             }
+          },
+        },
+        {
+          // ── v23 data repair: reinstate the owner's personal account (owner directive 2026-12-09) ──
+          // The owner's own account (id=5, AHMDELBAZ28@GMAIL.COM, username
+          // AHMEDBAZ) was swept into the 2026-12-01 10:06 bulk rejection of
+          // the test-account cleanup (approvalDecidedByUserId=6, same burst
+          // as the test accounts) and has been locked out with the "This
+          // account was not approved" panel ever since. The decision state
+          // machine (decideApproval) treats 'rejected' as terminal — approve
+          // only lifts pending rows — so the dashboard CANNOT un-reject this
+          // row; the documented remedy for a mistaken decision is a direct,
+          // one-time, auditable row bootstrap
+          // (db-init.admin-password-env-sync precedent). This is that
+          // bootstrap, codeified as an idempotent ledger migration:
+          //   • pinned to id=5 AND the exact email AND role<>'admin' AND
+          //     approvalStatus='rejected' — no other row can ever match;
+          //   • replays decideApproval's APPROVE write semantics exactly
+          //     (approvalStatus/approvalDecidedAt/approvalDecidedByUserId +
+          //     the email-provenance stamps), without the reject-only
+          //     tokenVersion bump;
+          //   • after the flip the WHERE clause no longer matches → runs
+          //     exactly once, every later boot logs "verified".
+          // decidedBy stays 6 (the owner's own admin account) — the
+          // reinstatement is the owner's decision, carried out at their
+          // direction. Evidence: production backup db-backup-20261208.
+          id: "v23-owner-reinstatement",
+          description: "reinstate the owner's personal account swept into the 2026-12-01 bulk rejection (owner directive 2026-12-09)",
+          run: async (c) => {
+            await migrateV23OwnerReinstatement(c);
           },
         },
       ];
