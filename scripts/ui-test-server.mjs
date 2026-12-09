@@ -656,6 +656,53 @@ const SIMPLE_API_STUBS = new Map([
   ["/api/health", { status: "ok" }],
 ]);
 
+// ── BYOK (bring-your-own-key) stubs — the key menu's LIVE model browser ──
+// GET  /api/user-ai-provider        → masked config + provider catalog
+// POST /api/user-ai-provider/models → the provider's live model catalog
+// (a key containing "invalid" simulates a provider rejection → 502 + verdict)
+const STUB_BYOK_CATALOG = [
+  { id: "openrouter", labelAr: "OpenRouter", labelEn: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", exampleModels: ["deepseek/deepseek-chat"] },
+  { id: "groq", labelAr: "Groq", labelEn: "Groq", baseUrl: "https://api.groq.com/openai/v1", exampleModels: ["llama-3.3-70b-versatile"] },
+  { id: "custom", labelAr: "مخصص (Any OpenAI-compatible)", labelEn: "Custom (any OpenAI-compatible)", baseUrl: "", exampleModels: [] },
+];
+
+const STUB_BYOK_MODELS = [
+  "deepseek/deepseek-chat",
+  "meta-llama/llama-3.3-70b-instruct",
+  "google/gemini-2.0-flash-exp:free",
+  "gpt-4o-mini",
+];
+
+function handleByokStubs(req, res, path) {
+  if (path === "/api/user-ai-provider" && req.method === "GET") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ success: true, config: null, catalog: STUB_BYOK_CATALOG }));
+    return true;
+  }
+  if (path === "/api/user-ai-provider/models" && req.method === "POST") {
+    handleByokModels(req, res);
+    return true;
+  }
+  return false;
+}
+
+function handleByokModels(req, res) {
+  let raw = "";
+  req.on("data", (c) => { raw += c; });
+  req.on("end", () => {
+    let parsed = {};
+    try { parsed = JSON.parse(raw || "{}"); } catch { parsed = {}; }
+    const key = String(parsed.apiKey ?? "");
+    if (key.includes("invalid")) {
+      res.writeHead(502, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ success: false, error: "المفتاح غير صالح أو غير مصرح به (401/403)", models: [] }));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ success: true, models: STUB_BYOK_MODELS, count: STUB_BYOK_MODELS.length, latencyMs: 12 }));
+  });
+}
+
 async function handleApiStubs(req, res, url, path) {
   const simpleApi = SIMPLE_API_STUBS.get(path);
   if (simpleApi) {
@@ -671,6 +718,9 @@ async function handleApiStubs(req, res, url, path) {
   }
 
   if (handleChatStubs(req, res, path)) return true;
+
+  // ── BYOK stubs (key-menu live model browser E2E) ──
+  if (handleByokStubs(req, res, path)) return true;
 
   // ── E2E telemetry + control routes ──
   if (path.startsWith("/api/__e2e/") && handleE2EControl(req, res, url, path)) return true;
