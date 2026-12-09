@@ -49,6 +49,24 @@ function verifyPromoHmac(payload: string, signature: string): boolean {
   }
 }
 
+/** ✅ SECURITY FIX (audit run-4, fp promo.apply-internal.dead-endpoint-eternal-replay-lane):
+ * freshness window for the internal-apply HMAC — mirrors the yt-sync ingest
+ * contract (x-sync-ts + 10-min window, api/lib/yt-sync-auth.ts) that this
+ * endpoint should have received when the same replay lane was closed there.
+ * The signed payload now embeds the timestamp (`...:${ts}`) and the request
+ * must carry `x-promo-ts` within ±10 minutes; the legacy timestamp-less lane
+ * is retired (hard 401) so a captured (body, signature) tuple is dead within
+ * minutes instead of forever. paymentId is folded into the signed payload so
+ * an attachment write can no longer be re-aimed at arbitrary payment rows by
+ * replaying a signature captured for a different payment. */
+export const PROMO_INTERNAL_TS_WINDOW_MS = 10 * 60_000;
+
+function promoInternalFreshnessOk(tsHeader: string | undefined): boolean {
+  if (tsHeader === undefined) return false;
+  const ts = Number(tsHeader);
+  return Number.isFinite(ts) && Math.abs(Date.now() - ts) <= PROMO_INTERNAL_TS_WINDOW_MS;
+}
+
 async function applyPromoCodeInternal(params: {
   code: string;
   courseId: number;
@@ -177,6 +195,13 @@ promoRouter.post("/apply", async (c) => {
 
 promoRouter.post("/apply/internal", async (c) => {
   const hmacSignature = c.req.header("x-promo-hmac") ?? "";
+  // ✅ SECURITY FIX (audit run-4): timestamp header is REQUIRED — the legacy
+  // timestamp-less lane replayed forever and is retired exactly like the
+  // yt-sync legacy lane was (hard 401, fail-closed).
+  const promoTsHeader = c.req.header("x-promo-ts");
+  if (!promoInternalFreshnessOk(promoTsHeader)) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
   let rawBody: string;
   try {
     rawBody = await c.req.text();
@@ -196,7 +221,10 @@ promoRouter.post("/apply/internal", async (c) => {
     return c.json({ error: "Invalid payload" }, 400);
   }
 
-  const hmacPayload = `${parsed.data.code}:${parsed.data.userId}:${parsed.data.courseId}`;
+  // ✅ SECURITY FIX (audit run-4): the signature now covers the timestamp AND
+  // the optional paymentId — a captured tuple cannot be replayed later, nor
+  // re-aimed at a different payment row of the signed user.
+  const hmacPayload = `${parsed.data.code}:${parsed.data.userId}:${parsed.data.courseId}:${parsed.data.paymentId ?? ""}:${promoTsHeader?.trim() ?? ""}`;
   if (!verifyPromoHmac(hmacPayload, hmacSignature)) {
     return c.json({ error: "Unauthorized" }, 401);
   }

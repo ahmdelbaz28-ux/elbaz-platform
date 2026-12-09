@@ -22,6 +22,10 @@ import { TRPCError } from "@trpc/server";
 import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
+  decryptPlatformAiKeyAtRest,
+  encryptPlatformAiKeyAtRest,
+} from "./lib/byok-crypto.js";
+import {
   discoverAllProviders,
   discoverProviderModels,
   getRouterHealthSnapshot,
@@ -62,7 +66,15 @@ const baseUrlSchema = z.string().trim().min(1).max(255)
 export const adminAiProcedures = {
   aiProviders: adminQuery.query(async () => {
     const db = getDb();
-    const providers = await db.select().from(aiProviders).orderBy(asc(aiProviders.priority), asc(aiProviders.id));
+    const storedProviders = await db.select().from(aiProviders).orderBy(asc(aiProviders.priority), asc(aiProviders.id));
+    // ✅ SECURITY FIX (audit run-4, fp U4-platform-ai-keys-plaintext-in-db):
+    // keys rest encrypted — decrypt at this boundary so the mask shows the
+    // real key's last-4 and hasKey reflects usability. Legacy plaintext rows
+    // pass through unchanged; undecryptable ciphertext ⇒ treated keyless.
+    const providers = storedProviders.map((p) => ({
+      ...p,
+      apiKey: decryptPlatformAiKeyAtRest(p.apiKey) ?? "",
+    }));
     const models = await db.select().from(aiModels).orderBy(asc(aiModels.tier), asc(aiModels.modelId));
     return {
       catalog: PROVIDER_CATALOG,
@@ -114,8 +126,11 @@ export const adminAiProcedures = {
       const db = getDb();
 
       if (input.id) {
-        const [existing] = await db.select().from(aiProviders).where(eq(aiProviders.id, input.id));
-        if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Provider not found" });
+        const [existingStored] = await db.select().from(aiProviders).where(eq(aiProviders.id, input.id));
+        if (!existingStored) throw new TRPCError({ code: "NOT_FOUND", message: "Provider not found" });
+        // ✅ SECURITY FIX (audit run-4): decrypt the stored key once; the rest
+        // of this procedure keeps its plaintext-in-memory contract.
+        const existing = { ...existingStored, apiKey: decryptPlatformAiKeyAtRest(existingStored.apiKey) ?? "" };
 
         const nextKey = input.apiKey ? input.apiKey : existing.apiKey;
         await db
@@ -123,7 +138,8 @@ export const adminAiProcedures = {
           .set({
             displayName: input.displayName,
             baseUrl: input.baseUrl,
-            apiKey: nextKey,
+            // ✅ SECURITY FIX (audit run-4): keys rest encrypted ("aiplatform-v1").
+            apiKey: nextKey ? encryptPlatformAiKeyAtRest(nextKey) : nextKey,
             priority: input.priority,
             enabled: input.enabled,
             status: "unknown",
@@ -154,7 +170,8 @@ export const adminAiProcedures = {
           slug,
           displayName: input.displayName,
           baseUrl: input.baseUrl,
-          apiKey: input.apiKey,
+          // ✅ SECURITY FIX (audit run-4): keys rest encrypted ("aiplatform-v1").
+          apiKey: encryptPlatformAiKeyAtRest(input.apiKey),
           priority: input.priority,
           enabled: input.enabled,
           status: "unknown",
@@ -195,8 +212,11 @@ export const adminAiProcedures = {
     .input(z.object({ id: z.number().int().positive() }))
     .mutation(async ({ input }) => {
       const db = getDb();
-      const [provider] = await db.select().from(aiProviders).where(eq(aiProviders.id, input.id));
-      if (!provider) throw new TRPCError({ code: "NOT_FOUND", message: "Provider not found" });
+      const [providerStored] = await db.select().from(aiProviders).where(eq(aiProviders.id, input.id));
+      if (!providerStored) throw new TRPCError({ code: "NOT_FOUND", message: "Provider not found" });
+      // ✅ SECURITY FIX (audit run-4): keys rest encrypted — decrypt for the
+      // in-memory discovery call. Fail-closed: undecryptable ⇒ keyless.
+      const provider = { ...providerStored, apiKey: decryptPlatformAiKeyAtRest(providerStored.apiKey) ?? "" };
       if (!provider.apiKey) {
         return { ok: false, found: 0, chat: 0, vision: 0, free: 0, error: "لا يوجد API key محفوظ لهذا المزود" };
       }
@@ -213,8 +233,10 @@ export const adminAiProcedures = {
     .input(z.object({ id: z.number().int().positive() }))
     .mutation(async ({ input }) => {
       const db = getDb();
-      const [provider] = await db.select().from(aiProviders).where(eq(aiProviders.id, input.id));
-      if (!provider) throw new TRPCError({ code: "NOT_FOUND", message: "Provider not found" });
+      const [providerStored] = await db.select().from(aiProviders).where(eq(aiProviders.id, input.id));
+      if (!providerStored) throw new TRPCError({ code: "NOT_FOUND", message: "Provider not found" });
+      // ✅ SECURITY FIX (audit run-4): decrypt before the in-memory test probe.
+      const provider = { ...providerStored, apiKey: decryptPlatformAiKeyAtRest(providerStored.apiKey) ?? "" };
       if (!provider.apiKey) return { ok: false, latencyMs: 0, error: "لا يوجد API key محفوظ" };
       return await testProvider(provider);
     }),

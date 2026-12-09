@@ -112,31 +112,45 @@ export function congratsEmailBody(
   lang: DripLang,
 ): { subject: string; html: string; text: string } {
   const display = escapeHtml(name || (lang === "ar" ? "بطل" : "champion"));
+  // ✅ SECURITY FIX (audit run-4, fp email-drip.congrats-email.course-title-html-injection):
+  // courseTitle comes from courses.titleEn/titleAr — admin-writeable free-form
+  // strings — and used to be interpolated RAW into the html/subject fields,
+  // violating this module's own escaping contract (the sibling `name` param is
+  // escaped above). A compromised/delegated admin session could store markup
+  // that renders inside every completing student's mail client under the
+  // platform brand (stored second-order HTML injection). Escape every
+  // DB-derived interpolation at the template boundary; `courseSlug` is
+  // kebab-case-regex-restricted and `certificateUrl` is env-derived, but they
+  // are escaped too so the invariant no longer depends on upstream
+  // validation.
+  const safeTitle = escapeHtml(courseTitle);
+  const safeSlug = escapeHtml(courseSlug);
+  const safeCertUrl = escapeHtml(certificateUrl);
   if (lang === "ar") {
     return {
-      subject: `🎉 مبروك يا ${display} — أكملت "${courseTitle}" بالكامل!`,
+      subject: `🎉 مبروك يا ${display} — أكملت "${safeTitle}" بالكامل!`,
       html: `<p>مبروك ${display} 🎉</p>
-<p>خلّصت كل دروس <b>${courseTitle}</b> — ده مجهود حقيقي مش أي حد بيعمله.</p>
+<p>خلّصت كل دروس <b>${safeTitle}</b> — ده مجهود حقيقي مش أي حد بيعمله.</p>
 <p><b>خطوتين بعد الختان:</b></p>
 <ol>
-<li>اطلب <a href="${certificateUrl}">شهادتك الموثّقة</a> من لوحتك — تصلح تتحط على LinkedIn فوراً.</li>
+<li>اطلب <a href="${safeCertUrl}">شهادتك الموثّقة</a> من لوحتك — تصلح تتحط على LinkedIn فوراً.</li>
 <li>اكتب تقييم صريح للكورس — رأيك بيساعد زمايلك المهندسين يقرروا، والتقييمات الموثقة بشهادة بتظهر على صفحة المنصة الرئيسية.</li>
 </ol>
-<p><a href="${env.FRONTEND_URL}/courses/${courseSlug}">افتح صفحة الكورس واكتب تقييمك</a></p>
+<p><a href="${env.FRONTEND_URL}/courses/${safeSlug}">افتح صفحة الكورس واكتب تقييمك</a></p>
 <p>— م. أحمد الباز</p>`,
       text: `مبروك ${display}!\nأكملت ${courseTitle} بالكامل.\nاطلب شهادتك: ${certificateUrl}\nواكتب تقييمك: ${env.FRONTEND_URL}/courses/${courseSlug}\n— م. أحمد الباز`,
     };
   }
   return {
-    subject: `🎉 Congratulations ${display} — you completed "${courseTitle}"!`,
+    subject: `🎉 Congratulations ${display} — you completed "${safeTitle}"!`,
     html: `<p>Congratulations ${display} 🎉</p>
-<p>You finished every lesson of <b>${courseTitle}</b> — that is real commitment.</p>
+<p>You finished every lesson of <b>${safeTitle}</b> — that is real commitment.</p>
 <p><b>Two next steps:</b></p>
 <ol>
-<li>Claim your <a href="${certificateUrl}">verifiable certificate</a> from your dashboard — LinkedIn-ready.</li>
+<li>Claim your <a href="${safeCertUrl}">verifiable certificate</a> from your dashboard — LinkedIn-ready.</li>
 <li>Write an honest course review — it helps fellow engineers decide, and certificate-verified reviews appear on the home page.</li>
 </ol>
-<p><a href="${env.FRONTEND_URL}/courses/${courseSlug}">Open the course page and write your review</a></p>
+<p><a href="${env.FRONTEND_URL}/courses/${safeSlug}">Open the course page and write your review</a></p>
 <p>— Eng. Ahmed Elbaz</p>`,
     text: `Congratulations ${display}!\nYou completed ${courseTitle}.\nClaim your certificate: ${certificateUrl}\nWrite a review: ${env.FRONTEND_URL}/courses/${courseSlug}\n— Eng. Ahmed Elbaz`,
   };

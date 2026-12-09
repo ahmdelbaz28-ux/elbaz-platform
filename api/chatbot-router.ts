@@ -37,7 +37,9 @@ import { type FinalizedReply, finalizeReply, opaqueModelKey } from "./lib/finali
 import {
   DAILY_IMAGE_LIMIT,
   DAILY_SCREEN_FRAME_LIMIT,
+  getImageQuotaUsed,
   refundImageQuota,
+  screenFrameQuotaKey,
   tryConsumeImageQuota,
   visionQuotaLane,
 } from "./lib/image-quota.js";
@@ -344,14 +346,31 @@ function notElectricalMessage(lang: "ar" | "en"): string {
  * and holds no enabled BYOK key, else null. (Review fix 2026-12-09: helper
  * extraction keeps chatRequestPreflight under the S3776 complexity budget;
  * the old `.then((cfg) => cfg !== null && cfg.enabled)` chain is now an
- * optional chain per Sonar S6582.) */
+ * optional chain per Sonar S6582.)
+ *
+ * ✅ SECURITY FIX (audit run-4, fp ai.screen-session.byok-gate-client-optin-bypass):
+ * the gate's input used to be client-optional — screenShareSessions rows are
+ * created solely by the client's own /screen-session/start call, so a direct
+ * API caller could consume the full 60/day screen-vision lane forever without
+ * ever triggering this gate (and tests pin that the chat path inserts no row).
+ * The gate now ALSO keys on the server-authoritative screen-lane counter
+ * (getImageQuotaUsed on the account-keyed `u<id>#screen` bucket, maintained
+ * atomically by tryConsumeImageQuota): once the daily screen lane is
+ * exhausted, a user without BYOK gets the BYOK_REQUIRED upgrade prompt — the
+ * same boundary the 5-session rule was meant to enforce — while BYOK holders
+ * proceed and face the ordinary lane cap. No schema or client change, no
+ * forced logouts, and the deterministic hard cost ceiling is unchanged. */
 async function byokGateForScreenShare(
   c: Context,
   userId: number,
   lang: "ar" | "en",
   chatId: string | undefined
 ): Promise<Response | null> {
-  if (!(await requiresByokForScreenShare(userId))) return null;
+  const freeSessionsExhausted = await requiresByokForScreenShare(userId);
+  // Server-observed frame meter — cannot be skipped by never calling /start.
+  const screenFramesUsed = await getImageQuotaUsed(screenFrameQuotaKey(`u${userId}`)).catch(() => 0);
+  const dailyFrameBudgetExhausted = screenFramesUsed >= DAILY_SCREEN_FRAME_LIMIT;
+  if (!freeSessionsExhausted && !dailyFrameBudgetExhausted) return null;
   // getUserByokConfig is fail-closed: null ⇒ absent/disabled/corrupt/unsafe.
   // (Review fix 2026-12-09: ByokConfig has no `enabled` field — the old
   // `cfg.enabled` check could not even compile.)
@@ -988,6 +1007,11 @@ chatbotRouter.post("/stream", async (c) => {
 
   type StreamResult = { stream: ReadableStream<Uint8Array>; model: string } | { error: string };
 
+  // ✅ SECURITY FIX (audit run-4, fp ai.stream.vision-quota-refund-after-serve):
+  // hoisted ABOVE the try block so both the abort branch and the catch path can
+  // consult it — the refund may only fire when nothing was served.
+  let served = false;
+
   const sse = new ReadableStream<Uint8Array>({
     async start(controller) {
       let closed = false;
@@ -1039,7 +1063,6 @@ chatbotRouter.post("/stream", async (c) => {
         // ~5min (3 × 100s rounds) to ~4min while healthy answers are
         // never cut mid-walk.
         const deadline = startedAt + (vision ? Math.min(streamPersistDeadlineMs(mode), 80_000) : streamPersistDeadlineMs(mode));
-        let served = false;
         let rounds = 0;
         const deadlineReached = (): boolean => timeoutController.signal.aborted || Date.now() >= deadline;
         // A fresh round starts only while the stream is alive, nothing was
@@ -1190,6 +1213,17 @@ chatbotRouter.post("/stream", async (c) => {
           // Hard cap (or client disconnect — enqueue is a no-op then).
           // ✅ SECURITY FIX (audit run-1): refund the held vision reservation —
           // the aborted walk never served a reply.
+          // ✅ SECURITY FIX (audit run-4, fp ai.stream.vision-quota-refund-after-serve):
+          // refund ONLY when nothing was served. The abort branch is reachable
+          // after serveWinner() streamed + persisted a reply (client disconnect
+          // lands here via cancel()), and a tokenless refund after serving lets
+          // a scripted aborter consume unlimited daily vision dispatches while
+          // the meter stays at zero. Pre-output aborts keep served=false and
+          // still refund (the honest path is unchanged).
+          if (served) {
+            finalize();
+            return;
+          }
           await emitSoftBusyAndFinish();
           return;
         }
@@ -1212,6 +1246,12 @@ chatbotRouter.post("/stream", async (c) => {
         logStreamError(err);
         // ✅ SECURITY FIX (audit run-1): refund any held vision reservation on
         // the stream-handler exception path too.
+        // ✅ SECURITY FIX (audit run-4): same served-guard as the abort branch —
+        // an exception after the reply was served+persisted must not refund.
+        if (served) {
+          finalize();
+          return;
+        }
         await emitSoftBusyAndFinish();
       }
     },

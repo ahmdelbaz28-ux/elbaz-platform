@@ -375,6 +375,13 @@ export function verifyApprovalActionToken(token: string): ApprovalTokenVerdict {
   if (!Number.isFinite(iat) || Date.now() - iat > APPROVAL_TOKEN_TTL_MS) {
     return { valid: false, reason: "expired" };
   }
+  // ✅ SECURITY FIX (audit run-4, hardening U4-H3): reject tokens dated in the
+  // future beyond a small clock-skew tolerance. Only the server signs (iat =
+  // Date.now() at sign time), so a future iat can only come from tampering or
+  // a badly skewed signer — closing it defensively costs nothing.
+  if (iat - Date.now() > 60_000) {
+    return { valid: false, reason: "malformed" };
+  }
   return {
     valid: true,
     payload: { userId: Number(userIdPart), action: actionPart as ApprovalAction, iat },

@@ -29,9 +29,13 @@ vi.mock("./lib/chatbot.js", () => ({ getChatResponse, getStreamResponse }));
 
 const tryConsumeImageQuota = vi.hoisted(() => vi.fn());
 const refundImageQuota = vi.hoisted(() => vi.fn());
+// ✅ audit run-4: BYOK gate also reads the server-observed screen meter.
+const getImageQuotaUsed = vi.hoisted(() => vi.fn());
 vi.mock("./lib/image-quota.js", () => ({
   tryConsumeImageQuota,
   refundImageQuota,
+  getImageQuotaUsed,
+  screenFrameQuotaKey: (ip: string) => `${ip}#screen`,
   DAILY_IMAGE_LIMIT: 5,
   DAILY_SCREEN_FRAME_LIMIT: 60,
   visionQuotaLane: (screenCapture: boolean, ip: string) =>
@@ -87,6 +91,8 @@ beforeEach(() => {
   // audit run-1 reserve-then-refund contract: admission succeeds by default.
   tryConsumeImageQuota.mockReset().mockResolvedValue({ admitted: true, used: 0 });
   refundImageQuota.mockReset().mockResolvedValue(undefined);
+  // ✅ audit run-4: server-observed screen meter default — well below budget.
+  getImageQuotaUsed.mockReset().mockResolvedValue(0);
   getLatestSummaryText.mockReset().mockResolvedValue(null);
   persistChatRound.mockReset().mockResolvedValue(undefined);
   getChatResponse.mockReset();

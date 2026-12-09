@@ -99,6 +99,15 @@ function page(title: string, bodyAr: string, bodyEn: string, tone: "ok" | "bad" 
 }
 
 approvalActionRoute.get("/action", async (c) => {
+  // ✅ SECURITY FIX (audit run-4, hardening U4-H2 — defense-in-depth hoist):
+  // no-store used to be set only on the success path (:147). The global
+  // securityMiddleware provably stamps no-store on every /api/* response
+  // (rejected-finding evidence), so this was never exploitable — but the
+  // route-level guarantee now holds on EVERY branch (429/400/404/503/
+  // 200-already-decided) without depending on middleware ordering, matching
+  // the module doc below.
+  c.header("Cache-Control", "no-store, max-age=0");
+  c.header("Pragma", "no-cache");
   const ip = getClientIpFromHeaders(c.req.raw.headers) || "unknown";
   if (!allow(ip)) {
     return c.html(page("محاولات كثيرة", "عدد كبير من المحاولات — انتظر قليلاً ثم أعد فتح الرابط من البريد.", "Too many attempts — wait a moment and reopen the link from the email.", "bad"), 429);

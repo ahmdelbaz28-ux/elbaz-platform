@@ -29,9 +29,15 @@ vi.mock("./lib/chatbot.js", () => ({ getChatResponse, getStreamResponse }));
 
 const tryConsumeImageQuota = vi.hoisted(() => vi.fn());
 const refundImageQuota = vi.hoisted(() => vi.fn());
+// ✅ audit run-4: the BYOK gate now also reads the server-authoritative screen
+// meter (getImageQuotaUsed on the account screen lane) — mocked so tests can
+// pin both the session-count path and the frame-budget path.
+const getImageQuotaUsed = vi.hoisted(() => vi.fn());
 vi.mock("./lib/image-quota.js", () => ({
   tryConsumeImageQuota,
   refundImageQuota,
+  getImageQuotaUsed,
+  screenFrameQuotaKey: (ip: string) => `${ip}#screen`,
   DAILY_IMAGE_LIMIT: 5,
   DAILY_SCREEN_FRAME_LIMIT: 60,
   visionQuotaLane: (screenCapture: boolean, ip: string) =>
@@ -108,6 +114,7 @@ beforeEach(() => {
   getChatResponse.mockReset();
   getStreamResponse.mockReset();
   requiresByokForScreenShare.mockReset().mockResolvedValue(false);
+  getImageQuotaUsed.mockReset().mockResolvedValue(0);
   startScreenSession.mockReset().mockResolvedValue({ ok: true, sessionId: 1 });
   updateUserOpenSessionProgram.mockReset().mockResolvedValue(undefined);
   endScreenSession.mockReset().mockResolvedValue({ ok: true, sessionId: 1, frameCount: 0, programDetected: "Other" });
@@ -144,6 +151,42 @@ describe("POST /api/chatbot — BYOK gate", () => {
     expect(res.status).toBe(200);
     expect(startScreenSession).not.toHaveBeenCalled();
     expect(getChatResponse).toHaveBeenCalledTimes(1);
+  });
+
+  // ✅ SECURITY FIX (audit run-4, fp ai.screen-session.byok-gate-client-optin-bypass):
+  // the gate no longer depends solely on client-voluntary session rows — a
+  // direct API caller who never calls /screen-session/start now hits
+  // BYOK_REQUIRED once the server-observed daily screen-frame budget is
+  // exhausted.
+  it("audit run-4: a client that never started sessions is still gated once the server-observed screen budget is exhausted", async () => {
+    requiresByokForScreenShare.mockResolvedValue(false); // gate input was starved — zero client-started rows
+    getImageQuotaUsed.mockResolvedValue(60); // server-observed: daily screen lane exhausted
+    getUserByokConfig.mockResolvedValue(null); // no BYOK key
+    const res = await postChat("Explain this load flow screen");
+    expect(res.status).toBe(403);
+    const body = await res.json() as { code: string };
+    expect(body.code).toBe("BYOK_REQUIRED");
+    expect(getChatResponse).not.toHaveBeenCalled();
+  });
+
+  it("audit run-4: a BYOK holder passes the same exhausted-budget gate", async () => {
+    requiresByokForScreenShare.mockResolvedValue(false);
+    getImageQuotaUsed.mockResolvedValue(60);
+    getUserByokConfig.mockResolvedValue({ provider: "openai", baseUrl: "https://api.example.com/v1", apiKey: "sk", modelId: "m" });
+    getChatResponse.mockResolvedValue({ success: true, reply: "OK", model: "mock/model" });
+    const res = await postChat("Explain this load flow screen");
+    expect(res.status).toBe(200);
+    expect(getChatResponse).toHaveBeenCalledTimes(1);
+  });
+
+  it("audit run-4: below the budget the meter is read but never blocks", async () => {
+    requiresByokForScreenShare.mockResolvedValue(false);
+    getImageQuotaUsed.mockResolvedValue(59);
+    getUserByokConfig.mockResolvedValue(null);
+    getChatResponse.mockResolvedValue({ success: true, reply: "OK", model: "mock/model" });
+    const res = await postChat("Explain this load flow screen");
+    expect(res.status).toBe(200);
+    expect(getImageQuotaUsed).toHaveBeenCalledWith("u7#screen");
   });
 });
 
