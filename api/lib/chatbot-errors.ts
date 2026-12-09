@@ -26,6 +26,7 @@ export type ChatbotErrorCode =
   | "RATE_LIMITED"       // per-IP request-rate limiter tripped
   | "QUOTA_EXCEEDED"     // daily vision-quota exhausted
   | "UNAUTHORIZED"       // auth required for this endpoint
+  | "BYOK_REQUIRED"      // free screen-share sessions exhausted — user key needed
   | "UPSTREAM_EXHAUSTED" // every provider walk failed / deadline passed
   | "INTERNAL"           // unexpected server error
   | "NOT_ELECTRICAL";    // screen content or question not electrical engineering
@@ -81,7 +82,13 @@ export const CHATBOT_ERROR_CATALOG: Record<ChatbotErrorCode, ChatbotErrorInfo> =
     http: 401,
     ar: "تسجيل الدخول مطلوب لتنفيذ هذا الإجراء",
     en: "Sign-in is required for this action",
-    hint: "Endpoint requires a valid session. Callers should redirect to sign-in; do not retry anonymously.",
+    hint: "Endpoint requires a valid session. Callers should redirect to sign-in; do not retry anonymously. The chatbot REST surface is intentionally login-only (owner directive 2026-11-25).",
+  },
+  BYOK_REQUIRED: {
+    http: 403,
+    ar: "لقد استنفدت 5 جلسات مشاركة شاشة مجانية. لتفعيل المزيد، يرجى إضافة مفتاح API خاص بك من إعدادات الشات بوت (أيقونة المفتاح).",
+    en: "You've used 5 free screen-share sessions. To continue, please add your own API key in the chatbot settings (key icon).",
+    hint: "User consumed FREE_SESSION_LIMIT client-started screen sessions today without an enabled BYOK config. Envelope carries a longer bilingual message via opts.message at the call site.",
   },
   UPSTREAM_EXHAUSTED: {
     http: 503,

@@ -9,7 +9,6 @@
  *   modelPerformanceReport — model performance metrics
  */
 import { z } from "zod";
-import { pool } from "../queries/connection.js";
 import { getChatbotFeedbackStats, listChatbotFeedback } from "./lib/chatbot-feedback.js";
 import {
   getDailySessionCounts,
@@ -17,6 +16,7 @@ import {
   getSessionStats,
   getUserRecentSessions,
 } from "./lib/screen-session.js";
+import { pool } from "./queries/connection";
 import { adminQuery } from "./middleware";
 
 export const adminChatbotProcedures = {

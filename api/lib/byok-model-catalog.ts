@@ -61,31 +61,42 @@ function stripTrailingSlashes(url: string): string {
  * Shapes handled: OpenAI (`{data:[{id}]}`), Gemini-native (`{models:[{name}]}`),
  * wrapped (`{body:[...]}`), and bare string arrays.
  */
-export function normalizeModelIds(payload: unknown): string[] {
+/** ✅ Review fix (2026-12-09, sonar S3776): the payload-shape detection and
+ * per-entry id extraction were inlined in normalizeModelIds (complexity 21)
+ * — extracted into two tiny pure helpers so each stays far under the
+ * cognitive-complexity budget. Behavior is byte-identical (unit-tested). */
+
+/** Pull the raw candidate list out of the many /models payload shapes
+ * (OpenAI `{data:[…]}`, Gemini `{models:[…]}`, wrapped `{body:[…]}`, bare
+ * arrays; anything else yields an empty list). */
+function rawListFrom(payload: unknown): unknown[] {
+  if (Array.isArray(payload)) return payload;
   if (payload === null || typeof payload !== "object") return [];
-  let list: unknown[] = [];
-  if (Array.isArray(payload)) {
-    list = payload;
-  } else {
-    const obj = payload as { data?: unknown; models?: unknown; body?: unknown };
-    if (Array.isArray(obj.data)) list = obj.data;
-    else if (Array.isArray(obj.models)) list = obj.models;
-    else if (Array.isArray(obj.body)) list = obj.body;
+  const obj = payload as { data?: unknown; models?: unknown; body?: unknown };
+  for (const key of ["data", "models", "body"] as const) {
+    const value = obj[key];
+    if (Array.isArray(value)) return value;
   }
+  return [];
+}
+
+/** Extract one model id from a list entry — a bare string, or an object with
+ * `id`/`name`/`model`. Returns null when the entry carries no usable id. */
+function idFromEntry(item: unknown): string | null {
+  if (typeof item === "string") return item.trim() || null;
+  if (item === null || typeof item !== "object") return null;
+  const rec = item as { id?: unknown; name?: unknown; model?: unknown };
+  const candidate = rec.id ?? rec.name ?? rec.model;
+  if (typeof candidate !== "string") return null;
+  return candidate.trim() || null;
+}
+
+export function normalizeModelIds(payload: unknown): string[] {
   const ids: string[] = [];
-  for (const item of list) {
-    let id: string | null = null;
-    if (typeof item === "string") {
-      id = item;
-    } else if (item && typeof item === "object") {
-      const rec = item as { id?: unknown; name?: unknown; model?: unknown };
-      const candidate = rec.id ?? rec.name ?? rec.model;
-      if (typeof candidate === "string") id = candidate;
-    }
+  for (const item of rawListFrom(payload)) {
+    const id = idFromEntry(item);
     if (!id) continue;
-    const trimmed = id.trim();
-    if (!trimmed) continue;
-    ids.push(trimmed.slice(0, MAX_MODEL_ID_LENGTH));
+    ids.push(id.trim().slice(0, MAX_MODEL_ID_LENGTH));
   }
   // Gemini-style native catalogs prefix EVERY id with "models/", while the
   // OpenAI-compatible layer expects the bare id ("gemini-2.0-flash"). The
