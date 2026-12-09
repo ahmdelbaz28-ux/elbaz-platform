@@ -32,9 +32,9 @@ import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "@/hooks/useTranslation";
 import {
   isAdminOnlyNotificationUrl,
+  type NotificationUserId,
   notificationHistoryKey,
   readStoredNotificationHistory,
-  type NotificationUserId,
 } from "@/lib/notification-history";
 import { isSafeNotificationUrl, normalizeNotificationUrl, resolveNotificationTarget } from "@/lib/notification-link";
 import {
