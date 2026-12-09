@@ -25,6 +25,12 @@ import { containsPromptLeak, promptLeakRefusal } from "./lib/chatbot-prompts.js"
 import { parseScreenContext } from "./lib/chatbot-screen.js";
 import { extractRoutingSignal } from "./lib/chatbot-skillnet.js";
 import { classifyScreenContent } from "./lib/chatbot-vision.js";
+import {
+  checkElectricalQuestion,
+  coerceElectricalProgram,
+  extractLastFrameUrl,
+  lastUserTextOf,
+} from "./lib/electrical-gate.js";
 import { getClientIpFromHono as getChatbotIp } from "./lib/client-ip";
 import { getCourseCatalogLiteText, getCourseCatalogText } from "./lib/course-catalog.js";
 import { type FinalizedReply, finalizeReply, opaqueModelKey } from "./lib/finalize-reply.js";
@@ -40,6 +46,7 @@ import {
   endScreenSession,
   requiresByokForScreenShare,
   startScreenSession,
+  updateUserOpenSessionProgram,
 } from "./lib/screen-session.js";
 
 // Removed checkRateLimit
@@ -221,64 +228,12 @@ function resolveChatLanguage(
   return requested;
 }
 
-/** Keywords that indicate an electrical engineering question (bilingual). */
-const ELECTRICAL_KEYWORDS = [
-  // English
-  "etap", "skm", "powerfactory", "digsilent", "powerworld", "load flow", "short circuit",
-  "relay", "protection", "ieee", "iec", "bus", "breaker", "transformer",
-  "cable", "fault", "arc flash", "harmonics", "voltage drop", "power system",
-  "electrical engineering", "single line", "sld", "coordination", "tcc",
-  "motor starting", "transient stability", "arc flash", "cable sizing",
-  "voltage drop", "protection settings", "overcurrent", "distance protection",
-  "differential protection", "impedance", "reactance", "susceptance",
-  "admittance", "per unit", "pu system", "symmetrical components",
-  // Arabic
-  "إيتاب", "إس كي إم", "باور فاكتوري", "ديجسايلنت", "باور وورلد", "تدفق الأحمال",
-  "دائرة قصيرة", "ريلاي", "حماية", "قاطع", "محول", "كابل", "عطل",
-  "قوسي", "توافقيات", "هبوط الجهد", "نظام كهربائي", "هندسة كهربائية",
-  "خط أحادي", "تنسيق", "منحنى زمن تيار", "تشغيل المحرك", "استقرار عابر",
-  "قوسي كهربائي", "حساب كابل", "انخفاض الجهد", "إعدادات الحماية",
-  "تيار زائد", "حماية مسافة", "حماية تفاضلية", "مقاومة", "مفاعلة",
-  "موصلية", "قبولية", "وحدة ب.م", "مكونات متماثلة",
-] as const;
+// ✅ Review fix (2026-12-09, sonar.new-code-smells): the electrical keyword
+// list, the question heuristic, and the last-frame/text extraction now live in
+// api/lib/electrical-gate.ts (pure + unit-testable, regex → keyword lists per
+// Sonar S8786/S6582, dead "go"/"rest"/"api"/"dom"/"git" false-positive
+// patterns tightened).
 
-/** Check if a question text is related to electrical engineering.
- * Fail-open: short/empty questions are allowed (could be follow-ups).
- * Only strictly reject if we have a clear non-electrical question with sufficient length. */
-function checkElectricalQuestion(text: string): boolean {
-  if (!text || !text.trim()) return true; // Empty/short questions allowed (follow-ups)
-  const trimmed = text.trim();
-  if (trimmed.length < 10) return true; // Very short questions allowed
-  
-  const lower = trimmed.toLowerCase();
-  
-  // Check for clear non-electrical content (programming, general IT, etc.)
-  const NON_ELECTRICAL_PATTERNS = [
-    /how to (code|program|script|compile|debug|deploy)/i,
-    /(python|javascript|typescript|java|c\+\+|go|rust)/i,
-    /(react|vue|angular|node|express|django|flask)/i,
-    /(database|sql|nosql|mongodb|postgres)/i,
-    /(docker|kubernetes|aws|azure|gcp)/i,
-    /(git|github|gitlab|ci\/cd)/i,
-    /(html|css|dom|api|rest|graphql)/i,
-    /ما هو (الكود|البرمجة|السكريبت|التنقيح)/i,
-    /(بايثون|جافاسكربت|تايبيسكريبت|جافا|سي بلس بلس|روست)/i,
-    /(قاعدة بيانات|إس كيو إل|مونغوديبي|بوستجرس)/i,
-    /(دوكر|كوبرنيتيس|أي دبليو إس|أجور|جي سي بي)/i,
-  ];
-  
-  // If clearly non-electrical, reject
-  if (NON_ELECTRICAL_PATTERNS.some((re) => re.test(lower))) return false;
-  
-  // Otherwise, check for electrical keywords (if found, definitely electrical)
-  if (ELECTRICAL_KEYWORDS.some((kw) => lower.includes(kw.toLowerCase()))) return true;
-  
-  // Ambiguous/short question - fail open (allow)
-  return true;
-}
-
-/** Bilingual daily-quota notice — a polite apology that states the 5-images-per-day
- * allowance and invites the user to ask anything else (SonarCloud S3358 — no nested ternaries). */
 function imageQuotaExceededResponse(used: number): { en: string; ar: string } {
   return {
     en: `I'm really sorry 🙏 only ${DAILY_IMAGE_LIMIT} images per day are available to preserve the analysis quota (you've used ${used}/${DAILY_IMAGE_LIMIT} today) — but I'm fully ready to answer any other inquiry, just type your question!`,
@@ -377,6 +332,78 @@ async function reserveVisionQuota(
   return { reserved: true };
 }
 
+/** Bilingual NOT_ELECTRICAL copy — single source for both admission endpoints. */
+function notElectricalMessage(lang: "ar" | "en"): string {
+  return lang === "ar"
+    ? "أنا متخصص في الهندسة الكهربائية فقط. يرجى مشاركة شاشة برنامج كهربائي (ETAP، SKM، PowerFactory، DIgSILENT، PowerWorld) وطرح سؤال متعلق بالكهرباء."
+    : "I specialize in electrical engineering only. Please share an electrical program screen (ETAP, SKM, PowerFactory, DIgSILENT, PowerWorld) and ask an electrical question.";
+}
+
+/** ✅ BYOK gate for screen-share requests — the localized BYOK_REQUIRED
+ * envelope when the user exhausted their free client-started sessions today
+ * and holds no enabled BYOK key, else null. (Review fix 2026-12-09: helper
+ * extraction keeps chatRequestPreflight under the S3776 complexity budget;
+ * the old `.then((cfg) => cfg !== null && cfg.enabled)` chain is now an
+ * optional chain per Sonar S6582.) */
+async function byokGateForScreenShare(
+  c: Context,
+  userId: number,
+  lang: "ar" | "en",
+  chatId: string | undefined
+): Promise<Response | null> {
+  if (!(await requiresByokForScreenShare(userId))) return null;
+  // getUserByokConfig is fail-closed: null ⇒ absent/disabled/corrupt/unsafe.
+  // (Review fix 2026-12-09: ByokConfig has no `enabled` field — the old
+  // `cfg.enabled` check could not even compile.)
+  const cfg = await getUserByokConfig(userId);
+  if (cfg !== null) return null;
+  return errorResponse(c, "BYOK_REQUIRED", {
+    lang,
+    chatId,
+    message:
+      lang === "ar"
+        ? "لقد استنفدت 5 جلسات مشاركة شاشة مجانية. لتفعيل المزيد، يرجى إضافة مفتاح API خاص بك من إعدادات الشات بوت (أيقونة المفتاح)."
+        : "You've used 5 free screen-share sessions. To continue, please add your own API key in the chatbot settings (key icon).",
+  });
+}
+
+/** ✅ ELECTRICAL CLASSIFICATION GATE (review fix 2026-12-09): the vision
+ * classification + electrical-question check used to be ~45 lines duplicated
+ * in BOTH POST / and POST /stream — with (pre as any) type escapes, nested
+ * ternaries and a dead Date.now() cache key. One shared helper now:
+ * classifies the last frame, stamps the detected program on the user's open
+ * session, refunds the held vision reservation on rejection and returns the
+ * localized envelope — or null when the request passes (non-screen requests
+ * pass instantly). */
+async function screenElectricalGate(c: Context, pre: ChatPreflight): Promise<Response | null> {
+  if ("error" in pre) return pre.error;
+  const { body, messages, screenCapture, quotaLane, imageCount, visionReserved, dailyLang, chatUser } = pre;
+  if (!screenCapture || messages.length === 0) return null;
+  if (!chatUser) return null;
+  const frameDataUrl = extractLastFrameUrl(messages);
+  if (!frameDataUrl) return null;
+
+  // sessionId is logging-only here — the classification cache is keyed by a
+  // hash of the frame content (see chatbot-vision.classificationCacheKey).
+  const classification = await classifyScreenContent(frameDataUrl, String(chatUser.id));
+  const isElectricalQuestion = checkElectricalQuestion(lastUserTextOf(messages));
+
+  if (classification.isElectrical && isElectricalQuestion) {
+    // Persist the detected program on the user's open session (best-effort —
+    // ✅ review fix: the old gate classified but never stored the program, so
+    // the admin "sessions by program" breakdown was permanently "Other").
+    await updateUserOpenSessionProgram(chatUser.id, classification.program).catch(() => {});
+    return null;
+  }
+
+  if (visionReserved) await refundImageQuota(quotaLane.key, imageCount).catch(() => {});
+  return errorResponse(c, "NOT_ELECTRICAL", {
+    lang: dailyLang,
+    chatId: body.chatId,
+    message: notElectricalMessage(dailyLang),
+  });
+}
+
 async function chatRequestPreflight(c: Context): Promise<ChatPreflight> {
   const ip = getChatbotIp(c);
   const lane = chatbotLaneFor(c, ip);
@@ -424,29 +451,17 @@ async function chatRequestPreflight(c: Context): Promise<ChatPreflight> {
     return { error: errorResponse(c, "UNAUTHORIZED", { lang: dailyLang, chatId: body.chatId }) };
   }
 
-  // ✅ BYOK ENFORCEMENT: After 5 free screen-share sessions, user must have valid BYOK.
-  // This check runs for screen-capture requests only (vision + screenCapture flag).
+  // ✅ BYOK ENFORCEMENT (review fix 2026-12-09, screen-session.quota-semantics):
+  // after 5 free screen-share SESSIONS (client-started rows) a user without
+  // BYOK gets the localized upgrade prompt. The old code INSERTED a
+  // screenShareSessions row here for EVERY screen-frame message (and even for
+  // rejected requests) on top of the client's own /screen-session/start row —
+  // double-counting that shrank the free tier from 5 shares/day to ~5 frames/
+  // day. The meter now counts only real client-started sessions; per-message
+  // frame volume stays capped by the pre-existing 60/day vision lane.
   if (screenCapture) {
-    const requiresByok = await requiresByokForScreenShare(chatUser.id);
-    if (requiresByok) {
-      const hasByok = await getUserByokConfig(chatUser.id).then((cfg) => cfg !== null && cfg.enabled);
-      if (!hasByok) {
-        // Start a session to track it (will be ended by the client)
-        await startScreenSession(chatUser.id);
-        return {
-          error: errorResponse(c, "BYOK_REQUIRED", {
-            lang: dailyLang,
-            chatId: body.chatId,
-            message:
-              dailyLang === "ar"
-                ? "لقد استنفدت 5 جلسات مشاركة شاشة مجانية. لتفعيل المزيد، يرجى إضافة مفتاح API خاص بك من إعدادات الشات بوت (أيقونة المفتاح)."
-                : "You've used 5 free screen-share sessions. To continue, please add your own API key in the chatbot settings (key icon).",
-          }),
-        };
-      }
-    }
-    // Start session tracking for this screen share
-    await startScreenSession(chatUser.id);
+    const byokError = await byokGateForScreenShare(c, chatUser.id, dailyLang, body.chatId);
+    if (byokError) return { error: byokError };
   }
 
   // Vision quota — enforced BEFORE dispatch so no provider call is wasted.
@@ -629,51 +644,11 @@ chatbotRouter.post("/", async (c) => {
     const pre = await chatRequestPreflight(c);
     if ("error" in pre) return pre.error;
 
-    // ✅ ELECTRICAL CLASSIFICATION GATE: Classify screen content for screen-capture requests
-    // Only allow electrical engineering programs (ETAP, SKM, PowerFactory, DIgSILENT, PowerWorld)
-    if (pre.screenCapture && pre.body.messages.length > 0) {
-      const lastUserMsg = [...pre.body.messages].reverse().find((m) => m.role === "user");
-      let frameDataUrl: string | null = null;
-      if (lastUserMsg && Array.isArray(lastUserMsg.content)) {
-        const imgPart = lastUserMsg.content.find(
-          (p): p is ContentPart & { type: "image_url" } => p.type === "image_url"
-        );
-        if (imgPart?.image_url?.url) frameDataUrl = imgPart.image_url.url;
-      }
-
-      if (frameDataUrl) {
-        // Get session ID for classification caching
-        const sessionId = `${pre.chatUser.id}-${Date.now()}`;
-        const classification = await classifyScreenContent(frameDataUrl, sessionId);
-
-        // Also check if the question is electrical
-        const lastUserText = lastUserMsg
-          ? (Array.isArray(lastUserMsg.content)
-              ? lastUserMsg.content.filter((p) => p.type === "text").map((p) => p.text).join(" ")
-              : typeof lastUserMsg.content === "string"
-                ? lastUserMsg.content
-                : "")
-          : "";
-
-        const isElectricalQuestion = checkElectricalQuestion(lastUserText);
-
-        if (!classification.isElectrical || !isElectricalQuestion) {
-          if (pre.visionReserved) await refundImageQuota(pre.quotaLane.key, pre.imageCount).catch(() => {});
-          return errorResponse(c, "NOT_ELECTRICAL", {
-            lang: pre.dailyLang,
-            chatId: pre.body.chatId,
-            message:
-              pre.dailyLang === "ar"
-                ? "أنا متخصص في الهندسة الكهربائية فقط. يرجى مشاركة شاشة برنامج كهربائي (ETAP، SKM، PowerFactory، DIgSILENT، PowerWorld) وطرح سؤال متعلق بالكهرباء."
-                : "I specialize in electrical engineering only. Please share an electrical program screen (ETAP, SKM, PowerFactory, DIgSILENT, PowerWorld) and ask an electrical question.",
-          });
-        }
-
-        // Store detected program for use in system prompt
-        (pre as any).detectedProgram = classification.program;
-        (pre as any).screenClassification = classification;
-      }
-    }
+    // ✅ ELECTRICAL CLASSIFICATION GATE — shared implementation (see
+    // screenElectricalGate above; review fix 2026-12-09 replaced the ~45-line
+    // duplicated block + (pre as any) escapes with one typed helper).
+    const gateError = await screenElectricalGate(c, pre);
+    if (gateError) return gateError;
     const { body, messages, vision, imageCount, screenCapture, quotaLane, visionReserved, dailyLang, language, courseIntent, catalog, chatUser, historySummary } = pre;
     if (visionReserved) heldReservation = { key: quotaLane.key, n: imageCount };
     const nonStreamPersistDeadline = Date.now() + nonStreamPersistDeadlineMs();
@@ -825,48 +800,11 @@ chatbotRouter.post("/stream", async (c) => {
   const pre = await chatRequestPreflight(c);
   if ("error" in pre) return pre.error;
 
-  // ✅ ELECTRICAL CLASSIFICATION GATE: Classify screen content for screen-capture requests
-  // Only allow electrical engineering programs (ETAP, SKM, PowerFactory, DIgSILENT, PowerWorld)
-  if (pre.screenCapture && pre.body.messages.length > 0) {
-    const lastUserMsg = [...pre.body.messages].reverse().find((m) => m.role === "user");
-    let frameDataUrl: string | null = null;
-    if (lastUserMsg && Array.isArray(lastUserMsg.content)) {
-      const imgPart = lastUserMsg.content.find(
-        (p): p is ContentPart & { type: "image_url" } => p.type === "image_url"
-      );
-      if (imgPart?.image_url?.url) frameDataUrl = imgPart.image_url.url;
-    }
-
-    if (frameDataUrl) {
-      const sessionId = `${pre.chatUser.id}-${Date.now()}`;
-      const classification = await classifyScreenContent(frameDataUrl, sessionId);
-
-      const lastUserText = lastUserMsg
-        ? (Array.isArray(lastUserMsg.content)
-            ? lastUserMsg.content.filter((p) => p.type === "text").map((p) => p.text).join(" ")
-            : typeof lastUserMsg.content === "string"
-              ? lastUserMsg.content
-              : "")
-        : "";
-
-      const isElectricalQuestion = checkElectricalQuestion(lastUserText);
-
-      if (!classification.isElectrical || !isElectricalQuestion) {
-        if (pre.visionReserved) await refundImageQuota(pre.quotaLane.key, pre.imageCount).catch(() => {});
-        return errorResponse(c, "NOT_ELECTRICAL", {
-          lang: pre.dailyLang,
-          chatId: pre.body.chatId,
-          message:
-            pre.dailyLang === "ar"
-              ? "أنا متخصص في الهندسة الكهربائية فقط. يرجى مشاركة شاشة برنامج كهربائي (ETAP، SKM، PowerFactory، DIgSILENT، PowerWorld) وطرح سؤال متعلق بالكهرباء."
-              : "I specialize in electrical engineering only. Please share an electrical program screen (ETAP, SKM, PowerFactory, DIgSILENT, PowerWorld) and ask an electrical question.",
-        });
-      }
-
-      (pre as any).detectedProgram = classification.program;
-      (pre as any).screenClassification = classification;
-    }
-  }
+  // ✅ ELECTRICAL CLASSIFICATION GATE — shared implementation (see
+  // screenElectricalGate above; review fix 2026-12-09 replaced the ~45-line
+  // duplicated block + (pre as any) escapes with one typed helper).
+  const gateError = await screenElectricalGate(c, pre);
+  if (gateError) return gateError;
 
   const { body, messages, vision, imageCount, screenCapture, quotaLane, visionReserved, language, courseIntent, catalog, chatUser, historySummary } = pre;
 
@@ -1308,19 +1246,34 @@ chatbotRouter.post("/screen-session/end", async (c) => {
   if (!chatUser) {
     return errorResponse(c, "UNAUTHORIZED");
   }
-  let body: { sessionId: number; frameCount: number; programDetected?: string };
+  let body: { sessionId?: unknown; frameCount?: unknown; programDetected?: unknown };
   try {
-    body = await c.req.json<{ sessionId: number; frameCount: number; programDetected?: string }>();
+    body = await c.req.json<{ sessionId?: unknown; frameCount?: unknown; programDetected?: unknown }>();
   } catch {
     return c.json({ error: "INVALID_JSON", message: "Request body must be valid JSON." }, 400);
   }
-  const { sessionId, frameCount, programDetected } = body;
-  if (!Number.isFinite(sessionId) || sessionId <= 0) {
+  const sessionId = Number(body.sessionId);
+  if (!Number.isInteger(sessionId) || sessionId <= 0) {
     return c.json({ error: "INVALID_SESSION_ID", message: "Valid sessionId required." }, 400);
   }
+  // ✅ SECURITY FIX (review 2026-12-09, screen-session.end-idor): ownership is
+  // enforced inside endScreenSession — the UPDATE matches (id, userId) so a
+  // caller can only end their OWN session (the old code accepted any session
+  // id and let a user rewrite another user's row). frameCount is clamped and
+  // programDetected coerced to the ENUM whitelist — no more (as any) blind
+  // cast (Sonar no-explicit-any).
+  const frameCount = Number(body.frameCount ?? 0);
   try {
-    await endScreenSession(sessionId, frameCount, (programDetected as any) || "Other");
-    return c.json({ success: true });
+    const result = await endScreenSession(
+      sessionId,
+      chatUser.id,
+      Number.isFinite(frameCount) ? frameCount : 0,
+      coerceElectricalProgram(body.programDetected)
+    );
+    if (!result.ok) {
+      return c.json({ error: "SESSION_NOT_FOUND", message: "No such screen session for this user." }, 404);
+    }
+    return c.json({ success: true, frameCount: result.frameCount, programDetected: result.programDetected });
   } catch (err) {
     logger.error("[Chatbot] Failed to end screen session", { sessionId, error: logSafeError(err) });
     return errorResponse(c, "INTERNAL");
