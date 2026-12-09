@@ -684,7 +684,9 @@ const ChatInputArea = memo(forwardRef<ChatInputHandle, ChatInputAreaProps>(funct
   const toggleScreenShare = useCallback(async () => {
     if (screenStarting) return;
     if (screenActive) {
-      stopScreenShare();
+      // ✅ Review fix (2026-12-09, sonar S9383): stopScreenShare is async now —
+      // the end-session fetch is best-effort, so fire-and-forget with a catch.
+      stopScreenShare().catch(() => {});
       toast(lang === "ar" ? "تم إيقاف مشاركة الشاشة" : "Screen sharing stopped", { duration: 1800 });
       return;
     }

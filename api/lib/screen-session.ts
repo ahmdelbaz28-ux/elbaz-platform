@@ -8,19 +8,16 @@
  */
 
 import { pool } from "../queries/connection.js";
+import { coerceElectricalProgram, type ElectricalProgram } from "./electrical-gate.js";
 import { logger } from "./logger.js";
+
+// ✅ Review fix (2026-12-09): ElectricalProgram now lives in electrical-gate.js
+// (shared with the classification gate + ENUM whitelist on the /end endpoint)
+// and is re-exported here for back-compat with existing importers.
+export type { ElectricalProgram };
 
 /** Daily free session allowance per user — after this, BYOK required. */
 export const FREE_SESSION_LIMIT = 5;
-
-/** Detected electrical program from screen classification. */
-export type ElectricalProgram =
-  | "ETAP"
-  | "SKM"
-  | "PowerFactory"
-  | "DIgSILENT"
-  | "PowerWorld"
-  | "Other";
 
 /** Screen share session record. */
 export interface ScreenSession {
@@ -50,6 +47,9 @@ export interface EndSessionResult {
   frameCount: number;
   programDetected: ElectricalProgram;
 }
+
+/** Hard cap for client-reported frame counts (INT UNSIGNED column, sane bound). */
+const MAX_FRAME_COUNT = 200_000;
 
 /** Quota status for a user. */
 export interface SessionQuotaStatus {
@@ -129,34 +129,46 @@ export async function startScreenSession(
 
 /**
  * End a screen share session, updating frame count and detected program.
+ * ✅ SECURITY FIX (review 2026-12-09, screen-session.end-idor): the UPDATE is
+ * now scoped to BOTH the session id AND the owning user — a caller can no
+ * longer end/rewrite another user's session by guessing its id. Invalid
+ * frameCount/program inputs are clamped to safe values instead of poisoning
+ * the row (or tripping the MySQL ENUM).
  */
 export async function endScreenSession(
   sessionId: number,
+  userId: number,
   frameCount: number,
   programDetected: ElectricalProgram = "Other"
 ): Promise<EndSessionResult> {
-  if (!Number.isFinite(sessionId) || sessionId <= 0) {
-    throw new Error("Invalid sessionId");
+  if (!Number.isFinite(sessionId) || sessionId <= 0 || !Number.isFinite(userId) || userId <= 0) {
+    throw new Error("Invalid sessionId/userId");
   }
 
+  const safeFrames =
+    Number.isInteger(frameCount) && frameCount >= 0 && frameCount <= MAX_FRAME_COUNT
+      ? frameCount
+      : 0;
+  const safeProgram = coerceElectricalProgram(programDetected);
+
   try {
-    await pool.execute(
+    const [result] = await pool.execute(
       `UPDATE \`screenShareSessions\`
        SET \`endedAt\` = CURRENT_TIMESTAMP,
            \`frameCount\` = ?,
            \`programDetected\` = ?,
            \`updatedAt\` = CURRENT_TIMESTAMP
-       WHERE \`id\` = ?`,
-      [frameCount, programDetected, sessionId]
+       WHERE \`id\` = ? AND \`userId\` = ?`,
+      [safeFrames, safeProgram, sessionId, userId]
     );
+    const affected = Number((result as { affectedRows?: number }).affectedRows ?? 0);
+    if (affected === 0) {
+      logger.warn("[ScreenSession] End rejected — session missing or not owned", { sessionId, userId });
+    } else {
+      logger.info("[ScreenSession] Ended", { sessionId, userId, frameCount: safeFrames, programDetected: safeProgram });
+    }
 
-    logger.info("[ScreenSession] Ended", {
-      sessionId,
-      frameCount,
-      programDetected,
-    });
-
-    return { ok: true, sessionId, frameCount, programDetected };
+    return { ok: affected > 0, sessionId, frameCount: safeFrames, programDetected: safeProgram };
   } catch (err) {
     logger.error("[ScreenSession] Failed to end session", {
       sessionId,
@@ -208,6 +220,36 @@ export async function updateSessionProgram(
   } catch (err) {
     logger.warn("[ScreenSession] Failed to update program", {
       sessionId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+/**
+ * Stamp the vision-detected program onto the user's most recent OPEN session
+ * (✅ Review fix 2026-12-09: the old gate classified the frame but never
+ * persisted the program — the admin "sessions by program" breakdown was
+ * permanently "Other"). Best-effort: never blocks the chat reply.
+ */
+export async function updateUserOpenSessionProgram(
+  userId: number,
+  programDetected: ElectricalProgram
+): Promise<void> {
+  if (!Number.isFinite(userId) || userId <= 0) return;
+
+  try {
+    const [rows] = await pool.execute(
+      `SELECT \`id\` FROM \`screenShareSessions\`
+       WHERE \`userId\` = ? AND \`endedAt\` IS NULL
+       ORDER BY \`startedAt\` DESC
+       LIMIT 1`,
+      [userId]
+    );
+    const id = Number((rows as { id?: number }[])[0]?.id ?? 0);
+    if (id > 0) await updateSessionProgram(id, programDetected);
+  } catch (err) {
+    logger.warn("[ScreenSession] Failed to stamp open session program", {
+      userId,
       error: err instanceof Error ? err.message : String(err),
     });
   }
