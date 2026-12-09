@@ -27,7 +27,8 @@ export type ChatbotErrorCode =
   | "QUOTA_EXCEEDED"     // daily vision-quota exhausted
   | "UNAUTHORIZED"       // auth required for this endpoint
   | "UPSTREAM_EXHAUSTED" // every provider walk failed / deadline passed
-  | "INTERNAL";          // unexpected server error
+  | "INTERNAL"           // unexpected server error
+  | "NOT_ELECTRICAL";    // screen content or question not electrical engineering
 
 export interface ChatbotErrorInfo {
   /** HTTP status the envelope is returned with. */
@@ -93,6 +94,12 @@ export const CHATBOT_ERROR_CATALOG: Record<ChatbotErrorCode, ChatbotErrorInfo> =
     ar: "حدث خطأ غير متوقع — جرب مرة أخرى، ولو تكرر بلّغنا من زر الدعم",
     en: "An unexpected error occurred — try again, and if it repeats please report it via the support button",
     hint: "Unexpected exception. Details are in the server log (credential-scrubbed). Do not expose stack traces to users.",
+  },
+  NOT_ELECTRICAL: {
+    http: 400,
+    ar: "أنا متخصص في الهندسة الكهربائية فقط. يرجى مشاركة شاشة برنامج كهربائي وطرح سؤال متعلق بالكهرباء.",
+    en: "I specialize in electrical engineering only. Please share an electrical program screen and ask an electrical question.",
+    hint: "Screen content or question is not electrical engineering related. Only ETAP, SKM, PowerFactory, DIgSILENT, PowerWorld screens with electrical questions are accepted.",
   },
 } as const;
 

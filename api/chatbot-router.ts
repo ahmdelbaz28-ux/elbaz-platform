@@ -24,6 +24,7 @@ import { ARABIC_CHAR_RE, MAX_MESSAGE_CHARS, MAX_TOTAL_CHARS, type NormalizeFailu
 import { containsPromptLeak, promptLeakRefusal } from "./lib/chatbot-prompts.js";
 import { parseScreenContext } from "./lib/chatbot-screen.js";
 import { extractRoutingSignal } from "./lib/chatbot-skillnet.js";
+import { classifyScreenContent } from "./lib/chatbot-vision.js";
 import { getClientIpFromHono as getChatbotIp } from "./lib/client-ip";
 import { getCourseCatalogLiteText, getCourseCatalogText } from "./lib/course-catalog.js";
 import { type FinalizedReply, finalizeReply, opaqueModelKey } from "./lib/finalize-reply.js";
@@ -40,7 +41,6 @@ import {
   requiresByokForScreenShare,
   startScreenSession,
 } from "./lib/screen-session.js";
-import { classifyScreenContent, type ElectricalClassification } from "./lib/chatbot-vision.js";
 
 // Removed checkRateLimit
 
@@ -242,11 +242,39 @@ const ELECTRICAL_KEYWORDS = [
   "موصلية", "قبولية", "وحدة ب.م", "مكونات متماثلة",
 ] as const;
 
-/** Check if a question text is related to electrical engineering. */
+/** Check if a question text is related to electrical engineering.
+ * Fail-open: short/empty questions are allowed (could be follow-ups).
+ * Only strictly reject if we have a clear non-electrical question with sufficient length. */
 function checkElectricalQuestion(text: string): boolean {
-  if (!text || !text.trim()) return false;
-  const lower = text.toLowerCase();
-  return ELECTRICAL_KEYWORDS.some((kw) => lower.includes(kw.toLowerCase()));
+  if (!text || !text.trim()) return true; // Empty/short questions allowed (follow-ups)
+  const trimmed = text.trim();
+  if (trimmed.length < 10) return true; // Very short questions allowed
+  
+  const lower = trimmed.toLowerCase();
+  
+  // Check for clear non-electrical content (programming, general IT, etc.)
+  const NON_ELECTRICAL_PATTERNS = [
+    /how to (code|program|script|compile|debug|deploy)/i,
+    /(python|javascript|typescript|java|c\+\+|go|rust)/i,
+    /(react|vue|angular|node|express|django|flask)/i,
+    /(database|sql|nosql|mongodb|postgres)/i,
+    /(docker|kubernetes|aws|azure|gcp)/i,
+    /(git|github|gitlab|ci\/cd)/i,
+    /(html|css|dom|api|rest|graphql)/i,
+    /ما هو (الكود|البرمجة|السكريبت|التنقيح)/i,
+    /(بايثون|جافاسكربت|تايبيسكريبت|جافا|سي بلس بلس|روست)/i,
+    /(قاعدة بيانات|إس كيو إل|مونغوديبي|بوستجرس)/i,
+    /(دوكر|كوبرنيتيس|أي دبليو إس|أجور|جي سي بي)/i,
+  ];
+  
+  // If clearly non-electrical, reject
+  if (NON_ELECTRICAL_PATTERNS.some((re) => re.test(lower))) return false;
+  
+  // Otherwise, check for electrical keywords (if found, definitely electrical)
+  if (ELECTRICAL_KEYWORDS.some((kw) => lower.includes(kw.toLowerCase()))) return true;
+  
+  // Ambiguous/short question - fail open (allow)
+  return true;
 }
 
 /** Bilingual daily-quota notice — a polite apology that states the 5-images-per-day
@@ -419,57 +447,6 @@ async function chatRequestPreflight(c: Context): Promise<ChatPreflight> {
     }
     // Start session tracking for this screen share
     await startScreenSession(chatUser.id);
-
-    // ✅ ELECTRICAL CLASSIFICATION GATE: Classify screen content for screen-capture requests
-    // Only allow electrical engineering programs (ETAP, SKM, PowerFactory, DIgSILENT, PowerWorld)
-    if (screenCapture && pre.body.messages.length > 0) {
-      // Get the last user message's image (the screen frame)
-      const lastUserMsg = [...pre.body.messages].reverse().find((m) => m.role === "user");
-      let frameDataUrl: string | null = null;
-      if (lastUserMsg && Array.isArray(lastUserMsg.content)) {
-        const imgPart = lastUserMsg.content.find(
-          (p): p is ContentPart & { type: "image_url" } => p.type === "image_url"
-        );
-        if (imgPart?.image_url?.url) frameDataUrl = imgPart.image_url.url;
-      }
-
-      if (frameDataUrl) {
-        // Get session ID from the started session
-        const sessionResult = await startScreenSession(chatUser.id);
-        const sessionId = sessionResult.sessionId?.toString() ?? `${chatUser.id}-${Date.now()}`;
-
-        const classification = await classifyScreenContent(frameDataUrl, sessionId);
-
-        // Also check if the question is electrical
-        const lastUserText = lastUserMsg
-          ? (Array.isArray(lastUserMsg.content)
-              ? lastUserMsg.content.filter((p) => p.type === "text").map((p) => p.text).join(" ")
-              : typeof lastUserMsg.content === "string"
-                ? lastUserMsg.content
-                : "")
-          : "";
-
-        const isElectricalQuestion = checkElectricalQuestion(lastUserText);
-
-        if (!classification.isElectrical || !isElectricalQuestion) {
-          await refundIfHeld();
-          return {
-            error: errorResponse(c, "NOT_ELECTRICAL", {
-              lang: dailyLang,
-              chatId: body.chatId,
-              message:
-                dailyLang === "ar"
-                  ? "أنا متخصص في الهندسة الكهربائية فقط. يرجى مشاركة شاشة برنامج كهربائي (ETAP، SKM، PowerFactory، DIgSILENT، PowerWorld) وطرح سؤال متعلق بالكهرباء."
-                  : "I specialize in electrical engineering only. Please share an electrical program screen (ETAP, SKM, PowerFactory, DIgSILENT, PowerWorld) and ask an electrical question.",
-            }),
-          };
-        }
-
-        // Store detected program for use in system prompt
-        (pre as any).detectedProgram = classification.program;
-        (pre as any).screenClassification = classification;
-      }
-    }
   }
 
   // Vision quota — enforced BEFORE dispatch so no provider call is wasted.
@@ -651,6 +628,52 @@ chatbotRouter.post("/", async (c) => {
     // preflight (chatRequestPreflight above) — see its unified-contract notes.
     const pre = await chatRequestPreflight(c);
     if ("error" in pre) return pre.error;
+
+    // ✅ ELECTRICAL CLASSIFICATION GATE: Classify screen content for screen-capture requests
+    // Only allow electrical engineering programs (ETAP, SKM, PowerFactory, DIgSILENT, PowerWorld)
+    if (pre.screenCapture && pre.body.messages.length > 0) {
+      const lastUserMsg = [...pre.body.messages].reverse().find((m) => m.role === "user");
+      let frameDataUrl: string | null = null;
+      if (lastUserMsg && Array.isArray(lastUserMsg.content)) {
+        const imgPart = lastUserMsg.content.find(
+          (p): p is ContentPart & { type: "image_url" } => p.type === "image_url"
+        );
+        if (imgPart?.image_url?.url) frameDataUrl = imgPart.image_url.url;
+      }
+
+      if (frameDataUrl) {
+        // Get session ID for classification caching
+        const sessionId = `${pre.chatUser.id}-${Date.now()}`;
+        const classification = await classifyScreenContent(frameDataUrl, sessionId);
+
+        // Also check if the question is electrical
+        const lastUserText = lastUserMsg
+          ? (Array.isArray(lastUserMsg.content)
+              ? lastUserMsg.content.filter((p) => p.type === "text").map((p) => p.text).join(" ")
+              : typeof lastUserMsg.content === "string"
+                ? lastUserMsg.content
+                : "")
+          : "";
+
+        const isElectricalQuestion = checkElectricalQuestion(lastUserText);
+
+        if (!classification.isElectrical || !isElectricalQuestion) {
+          if (pre.visionReserved) await refundImageQuota(pre.quotaLane.key, pre.imageCount).catch(() => {});
+          return errorResponse(c, "NOT_ELECTRICAL", {
+            lang: pre.dailyLang,
+            chatId: pre.body.chatId,
+            message:
+              pre.dailyLang === "ar"
+                ? "أنا متخصص في الهندسة الكهربائية فقط. يرجى مشاركة شاشة برنامج كهربائي (ETAP، SKM، PowerFactory، DIgSILENT، PowerWorld) وطرح سؤال متعلق بالكهرباء."
+                : "I specialize in electrical engineering only. Please share an electrical program screen (ETAP, SKM, PowerFactory, DIgSILENT, PowerWorld) and ask an electrical question.",
+          });
+        }
+
+        // Store detected program for use in system prompt
+        (pre as any).detectedProgram = classification.program;
+        (pre as any).screenClassification = classification;
+      }
+    }
     const { body, messages, vision, imageCount, screenCapture, quotaLane, visionReserved, dailyLang, language, courseIntent, catalog, chatUser, historySummary } = pre;
     if (visionReserved) heldReservation = { key: quotaLane.key, n: imageCount };
     const nonStreamPersistDeadline = Date.now() + nonStreamPersistDeadlineMs();
@@ -801,6 +824,50 @@ chatbotRouter.post("/stream", async (c) => {
   // non-stream endpoint — one admission sequence, no drift.
   const pre = await chatRequestPreflight(c);
   if ("error" in pre) return pre.error;
+
+  // ✅ ELECTRICAL CLASSIFICATION GATE: Classify screen content for screen-capture requests
+  // Only allow electrical engineering programs (ETAP, SKM, PowerFactory, DIgSILENT, PowerWorld)
+  if (pre.screenCapture && pre.body.messages.length > 0) {
+    const lastUserMsg = [...pre.body.messages].reverse().find((m) => m.role === "user");
+    let frameDataUrl: string | null = null;
+    if (lastUserMsg && Array.isArray(lastUserMsg.content)) {
+      const imgPart = lastUserMsg.content.find(
+        (p): p is ContentPart & { type: "image_url" } => p.type === "image_url"
+      );
+      if (imgPart?.image_url?.url) frameDataUrl = imgPart.image_url.url;
+    }
+
+    if (frameDataUrl) {
+      const sessionId = `${pre.chatUser.id}-${Date.now()}`;
+      const classification = await classifyScreenContent(frameDataUrl, sessionId);
+
+      const lastUserText = lastUserMsg
+        ? (Array.isArray(lastUserMsg.content)
+            ? lastUserMsg.content.filter((p) => p.type === "text").map((p) => p.text).join(" ")
+            : typeof lastUserMsg.content === "string"
+              ? lastUserMsg.content
+              : "")
+        : "";
+
+      const isElectricalQuestion = checkElectricalQuestion(lastUserText);
+
+      if (!classification.isElectrical || !isElectricalQuestion) {
+        if (pre.visionReserved) await refundImageQuota(pre.quotaLane.key, pre.imageCount).catch(() => {});
+        return errorResponse(c, "NOT_ELECTRICAL", {
+          lang: pre.dailyLang,
+          chatId: pre.body.chatId,
+          message:
+            pre.dailyLang === "ar"
+              ? "أنا متخصص في الهندسة الكهربائية فقط. يرجى مشاركة شاشة برنامج كهربائي (ETAP، SKM، PowerFactory، DIgSILENT، PowerWorld) وطرح سؤال متعلق بالكهرباء."
+              : "I specialize in electrical engineering only. Please share an electrical program screen (ETAP, SKM, PowerFactory, DIgSILENT, PowerWorld) and ask an electrical question.",
+        });
+      }
+
+      (pre as any).detectedProgram = classification.program;
+      (pre as any).screenClassification = classification;
+    }
+  }
+
   const { body, messages, vision, imageCount, screenCapture, quotaLane, visionReserved, language, courseIntent, catalog, chatUser, historySummary } = pre;
 
   const startedAt = Date.now();

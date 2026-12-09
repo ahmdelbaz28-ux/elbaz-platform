@@ -411,7 +411,8 @@ export async function classifyScreenContent(
     const result = await readImageViaVisionModels(messages, "", undefined);
 
     if (!result) {
-      return { isElectrical: false, program: "Other", confidence: 0, evidence: [] };
+      // Fail-open: if vision model returns no result, allow through
+      return { isElectrical: true, program: "Other", confidence: 0.1, evidence: ["no vision result - fail open"] };
     }
 
     // Parse JSON response
@@ -457,7 +458,8 @@ export async function classifyScreenContent(
 
     return classification;
   } catch (err) {
-    logger.warn("[Vision] Classification failed", { sessionId, error: String(err) });
-    return { isElectrical: false, program: "Other", confidence: 0, evidence: [] };
+    logger.warn("[Vision] Classification failed — fail-open to allow request", { sessionId, error: String(err) });
+    // Fail-open: if classification fails, allow the request through with low confidence
+    return { isElectrical: true, program: "Other", confidence: 0.1, evidence: ["classification failed - fail open"] };
   }
 }
