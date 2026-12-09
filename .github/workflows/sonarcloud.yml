@@ -104,6 +104,7 @@ jobs:
           args: >
             -Dsonar.projectKey=ahmdelbaz28-ux_elbaz-platform
             -Dsonar.organization=ahmdelbaz28-ux
+            -Dsonar.projectVersion=${{ vars.SONAR_PROJECT_VERSION || '2026.05.10-v17' }}
             -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
             -Dsonar.eslint.reportPaths=eslint-report.json
             -Dsonar.sources=api,src,contracts,db
