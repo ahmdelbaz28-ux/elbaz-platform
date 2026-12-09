@@ -20,7 +20,7 @@ import { stripEtapUserGuideLeak } from "./lib/chatbot-etap.js";
 import { courseIntentFromMessages } from "./lib/chatbot-intent.js";
 // ✅ Extracted (2026-11): input normalization lives in api/lib/chatbot-normalize.js —
 // pure + unit-testable without the router's import graph (no Hono, no DB).
-import { type NormalizeFailure, ARABIC_CHAR_RE, MAX_MESSAGE_CHARS, MAX_TOTAL_CHARS, normalizeChatInput } from "./lib/chatbot-normalize.js";
+import { ARABIC_CHAR_RE, MAX_MESSAGE_CHARS, MAX_TOTAL_CHARS, type NormalizeFailure, normalizeChatInput } from "./lib/chatbot-normalize.js";
 import { containsPromptLeak, promptLeakRefusal } from "./lib/chatbot-prompts.js";
 import { parseScreenContext } from "./lib/chatbot-screen.js";
 import { extractRoutingSignal } from "./lib/chatbot-skillnet.js";
@@ -35,6 +35,12 @@ import {
   visionQuotaLane,
 } from "./lib/image-quota.js";
 import { logger } from "./lib/logger.js";
+import {
+  endScreenSession,
+  requiresByokForScreenShare,
+  startScreenSession,
+} from "./lib/screen-session.js";
+import { classifyScreenContent, type ElectricalClassification } from "./lib/chatbot-vision.js";
 
 // Removed checkRateLimit
 
@@ -215,6 +221,34 @@ function resolveChatLanguage(
   return requested;
 }
 
+/** Keywords that indicate an electrical engineering question (bilingual). */
+const ELECTRICAL_KEYWORDS = [
+  // English
+  "etap", "skm", "powerfactory", "digsilent", "powerworld", "load flow", "short circuit",
+  "relay", "protection", "ieee", "iec", "bus", "breaker", "transformer",
+  "cable", "fault", "arc flash", "harmonics", "voltage drop", "power system",
+  "electrical engineering", "single line", "sld", "coordination", "tcc",
+  "motor starting", "transient stability", "arc flash", "cable sizing",
+  "voltage drop", "protection settings", "overcurrent", "distance protection",
+  "differential protection", "impedance", "reactance", "susceptance",
+  "admittance", "per unit", "pu system", "symmetrical components",
+  // Arabic
+  "إيتاب", "إس كي إم", "باور فاكتوري", "ديجسايلنت", "باور وورلد", "تدفق الأحمال",
+  "دائرة قصيرة", "ريلاي", "حماية", "قاطع", "محول", "كابل", "عطل",
+  "قوسي", "توافقيات", "هبوط الجهد", "نظام كهربائي", "هندسة كهربائية",
+  "خط أحادي", "تنسيق", "منحنى زمن تيار", "تشغيل المحرك", "استقرار عابر",
+  "قوسي كهربائي", "حساب كابل", "انخفاض الجهد", "إعدادات الحماية",
+  "تيار زائد", "حماية مسافة", "حماية تفاضلية", "مقاومة", "مفاعلة",
+  "موصلية", "قبولية", "وحدة ب.م", "مكونات متماثلة",
+] as const;
+
+/** Check if a question text is related to electrical engineering. */
+function checkElectricalQuestion(text: string): boolean {
+  if (!text || !text.trim()) return false;
+  const lower = text.toLowerCase();
+  return ELECTRICAL_KEYWORDS.some((kw) => lower.includes(kw.toLowerCase()));
+}
+
 /** Bilingual daily-quota notice — a polite apology that states the 5-images-per-day
  * allowance and invites the user to ask anything else (SonarCloud S3358 — no nested ternaries). */
 function imageQuotaExceededResponse(used: number): { en: string; ar: string } {
@@ -360,6 +394,82 @@ async function chatRequestPreflight(c: Context): Promise<ChatPreflight> {
   const chatUser = await resolveOptionalUser(c.req.raw);
   if (!chatUser) {
     return { error: errorResponse(c, "UNAUTHORIZED", { lang: dailyLang, chatId: body.chatId }) };
+  }
+
+  // ✅ BYOK ENFORCEMENT: After 5 free screen-share sessions, user must have valid BYOK.
+  // This check runs for screen-capture requests only (vision + screenCapture flag).
+  if (screenCapture) {
+    const requiresByok = await requiresByokForScreenShare(chatUser.id);
+    if (requiresByok) {
+      const hasByok = await getUserByokConfig(chatUser.id).then((cfg) => cfg !== null && cfg.enabled);
+      if (!hasByok) {
+        // Start a session to track it (will be ended by the client)
+        await startScreenSession(chatUser.id);
+        return {
+          error: errorResponse(c, "BYOK_REQUIRED", {
+            lang: dailyLang,
+            chatId: body.chatId,
+            message:
+              dailyLang === "ar"
+                ? "لقد استنفدت 5 جلسات مشاركة شاشة مجانية. لتفعيل المزيد، يرجى إضافة مفتاح API خاص بك من إعدادات الشات بوت (أيقونة المفتاح)."
+                : "You've used 5 free screen-share sessions. To continue, please add your own API key in the chatbot settings (key icon).",
+          }),
+        };
+      }
+    }
+    // Start session tracking for this screen share
+    await startScreenSession(chatUser.id);
+
+    // ✅ ELECTRICAL CLASSIFICATION GATE: Classify screen content for screen-capture requests
+    // Only allow electrical engineering programs (ETAP, SKM, PowerFactory, DIgSILENT, PowerWorld)
+    if (screenCapture && pre.body.messages.length > 0) {
+      // Get the last user message's image (the screen frame)
+      const lastUserMsg = [...pre.body.messages].reverse().find((m) => m.role === "user");
+      let frameDataUrl: string | null = null;
+      if (lastUserMsg && Array.isArray(lastUserMsg.content)) {
+        const imgPart = lastUserMsg.content.find(
+          (p): p is ContentPart & { type: "image_url" } => p.type === "image_url"
+        );
+        if (imgPart?.image_url?.url) frameDataUrl = imgPart.image_url.url;
+      }
+
+      if (frameDataUrl) {
+        // Get session ID from the started session
+        const sessionResult = await startScreenSession(chatUser.id);
+        const sessionId = sessionResult.sessionId?.toString() ?? `${chatUser.id}-${Date.now()}`;
+
+        const classification = await classifyScreenContent(frameDataUrl, sessionId);
+
+        // Also check if the question is electrical
+        const lastUserText = lastUserMsg
+          ? (Array.isArray(lastUserMsg.content)
+              ? lastUserMsg.content.filter((p) => p.type === "text").map((p) => p.text).join(" ")
+              : typeof lastUserMsg.content === "string"
+                ? lastUserMsg.content
+                : "")
+          : "";
+
+        const isElectricalQuestion = checkElectricalQuestion(lastUserText);
+
+        if (!classification.isElectrical || !isElectricalQuestion) {
+          await refundIfHeld();
+          return {
+            error: errorResponse(c, "NOT_ELECTRICAL", {
+              lang: dailyLang,
+              chatId: body.chatId,
+              message:
+                dailyLang === "ar"
+                  ? "أنا متخصص في الهندسة الكهربائية فقط. يرجى مشاركة شاشة برنامج كهربائي (ETAP، SKM، PowerFactory، DIgSILENT، PowerWorld) وطرح سؤال متعلق بالكهرباء."
+                  : "I specialize in electrical engineering only. Please share an electrical program screen (ETAP, SKM, PowerFactory, DIgSILENT, PowerWorld) and ask an electrical question.",
+            }),
+          };
+        }
+
+        // Store detected program for use in system prompt
+        (pre as any).detectedProgram = classification.program;
+        (pre as any).screenClassification = classification;
+      }
+    }
   }
 
   // Vision quota — enforced BEFORE dispatch so no provider call is wasted.
@@ -1108,6 +1218,46 @@ chatbotRouter.post("/stream", async (c) => {
   });
 
   return new Response(sse, { status: 200, headers: SSE_HEADERS });
+});
+
+// ── Start screen share session (called when user starts sharing) ──
+chatbotRouter.post("/screen-session/start", async (c) => {
+  const chatUser = await resolveOptionalUser(c.req.raw);
+  if (!chatUser) {
+    return errorResponse(c, "UNAUTHORIZED");
+  }
+  try {
+    const result = await startScreenSession(chatUser.id);
+    return c.json({ success: result.ok, sessionId: result.sessionId });
+  } catch (err) {
+    logger.error("[Chatbot] Failed to start screen session", { error: logSafeError(err) });
+    return errorResponse(c, "INTERNAL");
+  }
+});
+
+// ── End screen share session (track frame count & detected program) ──
+chatbotRouter.post("/screen-session/end", async (c) => {
+  const chatUser = await resolveOptionalUser(c.req.raw);
+  if (!chatUser) {
+    return errorResponse(c, "UNAUTHORIZED");
+  }
+  let body: { sessionId: number; frameCount: number; programDetected?: string };
+  try {
+    body = await c.req.json<{ sessionId: number; frameCount: number; programDetected?: string }>();
+  } catch {
+    return c.json({ error: "INVALID_JSON", message: "Request body must be valid JSON." }, 400);
+  }
+  const { sessionId, frameCount, programDetected } = body;
+  if (!Number.isFinite(sessionId) || sessionId <= 0) {
+    return c.json({ error: "INVALID_SESSION_ID", message: "Valid sessionId required." }, 400);
+  }
+  try {
+    await endScreenSession(sessionId, frameCount, (programDetected as any) || "Other");
+    return c.json({ success: true });
+  } catch (err) {
+    logger.error("[Chatbot] Failed to end screen session", { sessionId, error: logSafeError(err) });
+    return errorResponse(c, "INTERNAL");
+  }
 });
 
 // ── 👍/👎 feedback votes (public, truncated server-side, rate-limited) ──

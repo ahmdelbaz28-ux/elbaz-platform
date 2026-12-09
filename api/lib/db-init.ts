@@ -1814,6 +1814,27 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
         logger.warn("[DB] v18 approval backfill warning", { error: (err as Error).message });
       }
 
+      // ── v19 feature: screenShareSessions table (screen share session tracking) ──
+      // Tracks user screen share sessions for quota enforcement (5 free sessions/day
+      // before BYOK required) and electrical program detection for classification gating.
+      // Idempotent: CREATE TABLE IF NOT EXISTS from migration file.
+      try {
+        logger.info("[DB] Running v19 features migration (screenShareSessions table)...");
+        const v19Sql = readFileSync(join(__dirname, "..", "..", "db", "migration-v17-screen-sessions.sql"), "utf-8");
+        const v19Statements = v19Sql
+          .split(";")
+          .map((chunk) =>
+            chunk.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n").trim()
+          )
+          .filter((s) => s.length > 0);
+        for (const statement of v19Statements) {
+          await conn.query(statement); // NOSONAR: intentional sequential/throttled processing — migration-file DDL, statement/FK order matters
+        }
+        logger.info("[DB] v19 screenShareSessions table verified");
+      } catch (err) {
+        logger.warn("[DB] v19 screen sessions migration warning", { error: (err as Error).message });
+      }
+
       // ── Admin password sync (existing deployments) ──
       // ✅ SECURITY FIX (audit run-1, db-init.admin-password-env-sync):
       // ADMIN_PASSWORD is SEED-ONLY. Previously every boot re-synced the admin

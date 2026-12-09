@@ -33,12 +33,16 @@ export interface ScreenShareState {
   /** Native video dimensions (0 until metadata is ready). */
   width: number;
   height: number;
+  /** Server-side session ID for tracking (0 if not started). */
+  sessionId: number;
 }
 
 export interface ScreenShareStartResult {
   ok: boolean;
   /** present only when ok=false */
   reason?: "unsupported" | "denied" | "failed" | "not-live";
+  /** Server-side session ID when ok=true */
+  sessionId?: number;
 }
 
 /** A captured frame ready for the vision pipeline (same shape as a file
@@ -56,9 +60,10 @@ export interface ScreenFrame {
 type Listener = () => void;
 const listeners = new Set<Listener>();
 
-let state: ScreenShareState = { status: "idle", label: "", width: 0, height: 0 };
+let state: ScreenShareState = { status: "idle", label: "", width: 0, height: 0, sessionId: 0 };
 let stream: MediaStream | null = null;
 let video: HTMLVideoElement | null = null;
+let frameCount = 0;
 
 function setState(patch: Partial<ScreenShareState>): void {
   state = { ...state, ...patch };
@@ -121,6 +126,41 @@ function teardown(): void {
   }
 }
 
+/** API base URL for server calls. */
+const API_BASE = globalThis.Capacitor?.isNativePlatform()
+  ? (import.meta.env.VITE_API_URL || "https://ahmedelbaz.qzz.io")
+  : "";
+
+/** Call API to start a screen share session. */
+async function startScreenSessionAPI(): Promise<{ ok: boolean; sessionId?: number }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/chatbot/screen-session/start`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+    });
+    if (!res.ok) return { ok: false };
+    const data = await res.json();
+    return { ok: data.success === true, sessionId: data.sessionId };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/** Call API to end a screen share session. */
+async function endScreenSessionAPI(sessionId: number, frameCount: number, programDetected: string): Promise<void> {
+  try {
+    await fetch(`${API_BASE}/api/chatbot/screen-session/end`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId, frameCount, programDetected }),
+    });
+  } catch {
+    // Fail silently — session tracking is best-effort
+  }
+}
+
 /**
  * Open the browser share picker and start capturing the picked surface.
  * Resolves fast; the returned reason maps 1:1 to a localized user toast.
@@ -164,15 +204,26 @@ export async function startScreenShare(): Promise<ScreenShareStartResult> {
       return { ok: false, reason: "failed" };
     }
 
+    // Start server-side session tracking
+    const sessionResult = await startScreenSessionAPI();
+    const sessionId = sessionResult.sessionId ?? 0;
+    resetFrameCount();
+
     // The browser's own "Stop sharing" bar (or OS ending the capture) —
     // the UI must flip to idle the moment the track dies.
     track.addEventListener("ended", () => {
+      const endedFrameCount = frameCount;
       teardown();
-      setState({ status: "idle", label: "", width: 0, height: 0 });
+      resetFrameCount();
+      setState({ status: "idle", label: "", width: 0, height: 0, sessionId: 0 });
+      // End server session on browser stop with frame count
+      if (sessionId > 0) {
+        endScreenSessionAPI(sessionId, endedFrameCount, "Other").catch(() => {});
+      }
     });
 
-    setState({ status: "active", label: track.label || "", width: w, height: h });
-    return { ok: true };
+    setState({ status: "active", label: track.label || "", width: w, height: h, sessionId });
+    return { ok: true, sessionId };
   } catch (err) {
     teardown();
     setState({ status: "idle" });
@@ -183,10 +234,17 @@ export async function startScreenShare(): Promise<ScreenShareStartResult> {
 }
 
 /** Explicit stop from our UI. Idempotent; never throws. */
-export function stopScreenShare(): void {
+export async function stopScreenShare(): Promise<void> {
+  const currentState = state;
+  const currentFrameCount = frameCount;
   teardown();
-  if (state.status !== "idle") {
-    setState({ status: "idle", label: "", width: 0, height: 0 });
+  resetFrameCount();
+  if (currentState.status !== "idle") {
+    setState({ status: "idle", label: "", width: 0, height: 0, sessionId: 0 });
+    // End server session with actual frame count
+    if (currentState.sessionId && currentState.sessionId > 0) {
+      await endScreenSessionAPI(currentState.sessionId, currentFrameCount, "Other");
+    }
   }
 }
 
@@ -234,6 +292,7 @@ export function captureScreenFrame(): ScreenFrame | null {
   const v = liveVideoReady();
   if (!v) return null;
   try {
+    frameCount++;
     let dataUrl = "";
     for (let i = 0; i < SCREEN_MAX_DIM_STEPS.length; i++) {
       dataUrl = drawVideoToDataUrl(v, SCREEN_MAX_DIM_STEPS[i], SCREEN_QUALITY_STEPS[i]);
@@ -244,6 +303,16 @@ export function captureScreenFrame(): ScreenFrame | null {
   } catch {
     return null;
   }
+}
+
+/** Get current frame count for the active session. */
+export function getFrameCount(): number {
+  return frameCount;
+}
+
+/** Reset frame counter (called when new session starts). */
+export function resetFrameCount(): void {
+  frameCount = 0;
 }
 
 /** Tiny preview frame for the live share bar (~2fps, 220px, no budget loop). */
