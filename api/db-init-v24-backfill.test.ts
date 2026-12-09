@@ -125,6 +125,7 @@ function syncConn(rowsByCall: SyncRow[][]) {
   const calls: { sql: string; params?: unknown[] }[] = [];
   let i = 0;
   const conn = {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- fake conn signature parity
     async query(_sql: string, _params?: unknown[]) {
       const rows = rowsByCall[i++] ?? [];
       return rows;

@@ -106,6 +106,26 @@ describe("audit run-4 — promo /apply/internal replay contract (executed)", () 
     expect(rateLimitPerWindow).toHaveBeenCalledWith("promo-internal", "203.0.113.9", 20, 60);
   });
 
+  it("malformed JSON with a fresh timestamp → 400 Invalid JSON payload", async () => {
+    const ts = String(Date.now());
+    const res = await promoRouter.request("/apply/internal", {
+      method: "POST",
+      body: "{not-json",
+      headers: { "Content-Type": "application/json", "x-promo-ts": ts },
+    });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe("Invalid JSON payload");
+  });
+
+  it("schema-invalid payload (missing code) with a fresh timestamp → 400 Invalid payload", async () => {
+    const ts = String(Date.now());
+    const res = await post({ userId: 5, courseId: 3 }, { "x-promo-ts": ts });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe("Invalid payload");
+  });
+
   it("keeps the per-IP cap as the abuse brake (rate-limited before any DB work)", async () => {
     rateLimitPerWindow.mockRejectedValue(new Error("limit"));
     const ts = String(Date.now());
