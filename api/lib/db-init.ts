@@ -81,6 +81,51 @@ async function migratePaymentsIdempotencyUnique(conn: DbMigrationConn): Promise<
 }
 
 /**
+ * v24 at-rest secret-encryption backfill (audit run-4) — offline-testable like
+ * the v23 reinstatement: exported so the contract suite can pin the legacy-row
+ * selection ('v1.'-prefix predicate), the per-domain encryption writes, and the
+ * tolerate-and-continue error behavior with a fake conn.
+ */
+export async function migrateV24SecretEncryptionBackfill(conn: DbMigrationConn): Promise<{ totpRows: number; keyRows: number }> {
+  let totpRows = 0;
+  try {
+    const rows = (await conn.query(
+      "SELECT id, totpSecret FROM `users` WHERE totpSecret IS NOT NULL AND totpSecret NOT LIKE 'v1.%'",
+    )) as unknown;
+    for (const row of Array.isArray(rows) ? (rows as { id: number; totpSecret: string }[]) : []) {
+      await conn.execute("UPDATE `users` SET totpSecret = ? WHERE id = ?", [
+        encryptTotpSecretAtRest(row.totpSecret),
+        row.id,
+      ]);
+      totpRows++;
+    }
+  } catch (e) {
+    logger.warn("[DB] v24 totp backfill warning", { error: (e as Error).message });
+  }
+  let keyRows = 0;
+  try {
+    const keyRowList = (await conn.query(
+      "SELECT id, apiKey FROM `aiProviders` WHERE apiKey IS NOT NULL AND apiKey <> '' AND apiKey NOT LIKE 'v1.%'",
+    )) as unknown;
+    for (const row of Array.isArray(keyRowList) ? (keyRowList as { id: number; apiKey: string }[]) : []) {
+      await conn.execute("UPDATE `aiProviders` SET apiKey = ? WHERE id = ?", [
+        encryptPlatformAiKeyAtRest(row.apiKey),
+        row.id,
+      ]);
+      keyRows++;
+    }
+  } catch (e) {
+    logger.warn("[DB] v24 provider-key backfill warning", { error: (e as Error).message });
+  }
+  if (totpRows > 0 || keyRows > 0) {
+    logger.info(`[DB] v24 secret-encryption backfill: ${totpRows} TOTP seed(s) + ${keyRows} provider key(s) encrypted at rest`);
+  } else {
+    logger.info("[DB] v24 secret-encryption backfill verified (all rows already carry the v1. wire format)");
+  }
+  return { totpRows, keyRows };
+}
+
+/**
  * v23 owner-account reinstatement (owner directive 2026-12-09) — the full
  * rationale lives at the MIGRATIONS ledger entry. Replays decideApproval's
  * APPROVE write semantics for exactly one pinned row (id=5 +
@@ -627,41 +672,7 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
           id: "v24-secret-encryption-backfill",
           description: "re-encrypt legacy plaintext users.totpSecret and aiProviders.apiKey rows (AES-256-GCM, totp-v1 / aiplatform-v1 domains)",
           run: async (c) => {
-            let totpRows = 0;
-            try {
-              const rows = (await c.query(
-                "SELECT id, totpSecret FROM `users` WHERE totpSecret IS NOT NULL AND totpSecret NOT LIKE 'v1.%'",
-              )) as unknown as { id: number; totpSecret: string }[];
-              for (const row of Array.isArray(rows) ? rows : []) {
-                await c.execute("UPDATE `users` SET totpSecret = ? WHERE id = ?", [
-                  encryptTotpSecretAtRest(row.totpSecret),
-                  row.id,
-                ]);
-                totpRows++;
-              }
-            } catch (e) {
-              logger.warn("[DB] v24 totp backfill warning", { error: (e as Error).message });
-            }
-            let keyRows = 0;
-            try {
-              const keyRowList = (await c.query(
-                "SELECT id, apiKey FROM `aiProviders` WHERE apiKey IS NOT NULL AND apiKey <> '' AND apiKey NOT LIKE 'v1.%'",
-              )) as unknown as { id: number; apiKey: string }[];
-              for (const row of Array.isArray(keyRowList) ? keyRowList : []) {
-                await c.execute("UPDATE `aiProviders` SET apiKey = ? WHERE id = ?", [
-                  encryptPlatformAiKeyAtRest(row.apiKey),
-                  row.id,
-                ]);
-                keyRows++;
-              }
-            } catch (e) {
-              logger.warn("[DB] v24 provider-key backfill warning", { error: (e as Error).message });
-            }
-            if (totpRows > 0 || keyRows > 0) {
-              logger.info(`[DB] v24 secret-encryption backfill: ${totpRows} TOTP seed(s) + ${keyRows} provider key(s) encrypted at rest`);
-            } else {
-              logger.info("[DB] v24 secret-encryption backfill verified (all rows already carry the v1. wire format)");
-            }
+            await migrateV24SecretEncryptionBackfill(c);
           },
         },
       ];
