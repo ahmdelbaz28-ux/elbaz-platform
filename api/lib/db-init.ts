@@ -1757,6 +1757,44 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
         logger.warn("[DB] v18 approval backfill warning", { error: (err as Error).message });
       }
 
+      // ── v23 data repair: reinstate the owner's personal account (owner directive 2026-12-09) ──
+      // The owner's own account (id=5, AHMDELBAZ28@GMAIL.COM, username
+      // AHMEDBAZ) was swept into the 2026-12-01 10:06 bulk rejection of the
+      // test-account cleanup (approvalDecidedByUserId=6, same burst as the
+      // test accounts) and has been locked out with the "This account was not
+      // approved" panel ever since. The decision state machine (decideApproval)
+      // treats 'rejected' as terminal — approve only lifts pending rows — so
+      // the dashboard CANNOT un-reject this row; the documented remedy for a
+      // mistaken decision is a direct, one-time, auditable row bootstrap
+      // (db-init.admin-password-env-sync precedent). This is that bootstrap,
+      // codeified as an idempotent boot migration:
+      //   • pinned to id=5 AND the exact email AND role<>'admin' AND
+      //     approvalStatus='rejected' — no other row can ever match;
+      //   • replays decideApproval's APPROVE write semantics exactly
+      //     (approvalStatus/approvalDecidedAt/approvalDecidedByUserId +
+      //     the email-provenance stamps), without the reject-only
+      //     tokenVersion bump;
+      //   • after the flip the WHERE clause no longer matches → runs exactly
+      //     once, every later boot logs "verified".
+      // decidedBy stays 6 (the owner's own admin account) — the reinstatement
+      // is the owner's decision, carried out at their direction.
+      try {
+        const [reinstate] = await conn.query(
+          "UPDATE `users` SET `approvalStatus` = 'approved', `approvalDecidedAt` = NOW(), " +
+          "`approvalDecidedByUserId` = 6, `emailVerifiedAt` = COALESCE(`emailVerifiedAt`, NOW()), " +
+          "`emailVerificationSource` = COALESCE(`emailVerificationSource`, 'approval'), `updatedAt` = NOW() " +
+          "WHERE `id` = 5 AND `email` = 'AHMDELBAZ28@GMAIL.COM' AND `role` <> 'admin' AND `approvalStatus` = 'rejected'",
+        );
+        const reinstated = Number((reinstate as { affectedRows?: number }).affectedRows ?? 0);
+        if (reinstated > 0) {
+          logger.info(`[DB] v23 owner-account reinstatement: ${reinstated} row(s) rejected -> approved (owner directive 2026-12-09)`);
+        } else {
+          logger.info("[DB] v23 owner-account reinstatement verified (row already decided or absent)");
+        }
+      } catch (err) {
+        logger.warn("[DB] v23 owner-account reinstatement warning", { error: (err as Error).message });
+      }
+
       // ── Admin password sync (existing deployments) ──
       // ✅ SECURITY FIX (audit run-1, db-init.admin-password-env-sync):
       // ADMIN_PASSWORD is SEED-ONLY. Previously every boot re-synced the admin
