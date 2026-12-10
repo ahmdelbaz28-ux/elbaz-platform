@@ -61,6 +61,10 @@ const envSchema = z.object({
   // GROQ_API_KEY is the QUATERNARY provider (ultra-fast Llama/Qwen on Groq, free).
   KILOCODE_API_KEY: z.string().optional(),
   NVIDIA_API_KEY: z.string().optional(),
+  // BYNARA_API_KEY seeds the bynara router (priority 15, db-init env→DB
+  // sync) — GLM/Qwen/Kimi gateway whose "-free"-suffixed ids run without
+  // credits; synced to the Space via sync-hf-secrets.yml.
+  BYNARA_API_KEY: z.string().optional(),
   GROQ_API_KEY: z.string().optional(),
   OPENROUTER_API_KEY: z.string().optional(),
 

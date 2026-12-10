@@ -191,6 +191,14 @@ rows.push(
     hint: "free gateway key — kilo.ai (account → API keys)",
     discoverModel: true,
   }),
+  // ✅ OWNER REQUIREMENT (2026-12-11): bynara router joined the seeded
+  // platform providers (priority 15). Unlike kilo/nvidia, bynara's GET
+  // /models REQUIRES auth (fake-key 401 live-verified), so the read-only
+  // probe IS a real key check there — no token burn, no chat call needed.
+  await probeProvider("bynara", "BYNARA_API_KEY", "https://router.bynara.id/v1/models", {
+    hint: "router key — bynara.id (المجانية تنتهي بـ -free)",
+    describe: countModels,
+  }),
   await probeProvider("openrouter", "OPENROUTER_API_KEY", "https://openrouter.ai/api/v1/auth/key", {
     hint: "free key — openrouter.ai/keys",
     describe: (body) => {

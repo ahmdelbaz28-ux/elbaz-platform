@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterModelIds, isFreshCatalog, MAX_VISIBLE_MODELS } from "./byok-model-list";
+import { filterModelIds, isFreshCatalog, isFreeModelId, MAX_VISIBLE_MODELS, sortModelsFreeFirst } from "./byok-model-list";
 
 describe("filterModelIds", () => {
   it("returns the first models when the query is empty", () => {
@@ -36,5 +36,40 @@ describe("isFreshCatalog", () => {
   it("is false once the TTL expired", () => {
     const now = 1_000_000;
     expect(isFreshCatalog(now - 120_000, now, 60_000)).toBe(false);
+  });
+});
+
+// ── ✅ FREE-FIRST BROWSER ORDER (owner requirement 2026-12-11): a key with
+// an empty credit balance can only run the free lane, so the picker must
+// surface “-free”/“:free” ids first — picking from the top can no longer hit
+// the 402 credit wall that read as “التوكن مش شغال”.
+describe("isFreeModelId / sortModelsFreeFirst", () => {
+  it("detects the OpenRouter ':free' and router '-free' suffixes", () => {
+    expect(isFreeModelId("google/gemini-2.0-flash-exp:free")).toBe(true);
+    expect(isFreeModelId("glm-5.3-flash-free")).toBe(true);
+    expect(isFreeModelId("mistral-medium-free")).toBe(true);
+    expect(isFreeModelId("MUSE-EMBER-1.1-FREE")).toBe(true); // case-insensitive
+  });
+
+  it("never flags mid-string or unrelated ids", () => {
+    expect(isFreeModelId("freedom-7b")).toBe(false);
+    expect(isFreeModelId("free-tier-proxy")).toBe(false);
+    expect(isFreeModelId("glm-5.3-flash")).toBe(false);
+    expect(isFreeModelId("claude-opus-5")).toBe(false);
+  });
+
+  it("reorders free models first while keeping each group's order", () => {
+    const input = ["claude-opus-5", "glm-5.3-flash-free", "qwen3.8-flash", "mistral-medium-free"];
+    expect(sortModelsFreeFirst(input)).toEqual(["glm-5.3-flash-free", "mistral-medium-free", "claude-opus-5", "qwen3.8-flash"]);
+  });
+
+  it("does not mutate the input array", () => {
+    const input = ["b-free", "a"];
+    sortModelsFreeFirst(input);
+    expect(input).toEqual(["b-free", "a"]);
+  });
+
+  it("returns the same order when there are no free ids", () => {
+    expect(sortModelsFreeFirst(["a", "b"])).toEqual(["a", "b"]);
   });
 });

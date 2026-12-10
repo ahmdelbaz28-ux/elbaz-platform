@@ -61,6 +61,18 @@ export const USER_PROVIDER_CATALOG: UserProviderCatalogEntry[] = [
     exampleModels: ["deepseek/deepseek-chat", "meta-llama/llama-3.3-70b-instruct", "google/gemini-2.0-flash-exp:free"],
   },
   {
+    // ✅ OWNER REQUIREMENT (2026-12-11): bynara router joins the main BYOK
+    // providers (kilo/nvidia/groq/openrouter tier). Live-verified 2026-12-10
+    // with the owner's key: GET /models → 52 ids; ONLY the “-free”-suffixed
+    // models answer chat/completions without credits (paid ids → HTTP 402).
+    // The example list therefore LEADS with the verified free ids.
+    id: "bynara",
+    labelAr: "Bynara Router",
+    labelEn: "Bynara Router",
+    baseUrl: "https://router.bynara.id/v1",
+    exampleModels: ["glm-5.3-flash-free", "mistral-medium-free", "muse-ember-1.1-free", "glm-5.3-flash", "qwen3.8-flash"],
+  },
+  {
     id: "groq",
     labelAr: "Groq",
     labelEn: "Groq",
@@ -75,11 +87,16 @@ export const USER_PROVIDER_CATALOG: UserProviderCatalogEntry[] = [
     exampleModels: ["gpt-4o-mini", "gpt-4o"],
   },
   {
+    // ✅ LIVE-CATALOG FIX (2026-12-11): meta/llama-3.3-70b-instruct reached
+    // NVIDIA end-of-life (chat/completions → HTTP 410 “end of life on
+    // 2026-08-26”) — a dead example id made every NVIDIA BYOK test fail with
+    // “model not found”. Replaced with ids live-verified on the NVIDIA
+    // catalog the same day (both answer /models → 200).
     id: "nvidia",
     labelAr: "NVIDIA NIM",
     labelEn: "NVIDIA NIM",
     baseUrl: "https://integrate.api.nvidia.com/v1",
-    exampleModels: ["meta/llama-3.3-70b-instruct"],
+    exampleModels: ["nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nemotron-3.5-lightning-30b-a3b"],
   },
   {
     id: "cerebras",
@@ -305,10 +322,28 @@ function discardQuietly(response: Response): void {
   try { void response.body?.cancel(); } catch { /* socket already dead */ }
 }
 
-/** Localized one-line verdict for a rejected HTTP status from the user's provider. */
-function byokFailureMessage(status: number): string {
-  if (status === 401 || status === 403) return "المفتاح غير صالح أو غير مصرح به (401/403)";
-  if (status === 404) return "النموذج أو العنوان غير موجود (404) — تحقق من اسم النموذج والعنوان";
+/**
+ * Localized one-line verdict for a rejected HTTP status from the user's
+ * provider. `detail` (the provider's own bounded body) sharpens the verdict:
+ * live incidents (owner report 2026-12-10) that used to read as “التوكن مش
+ * شغال” were actually one of:
+ *   • NVIDIA personal-org key format → “Invalid JWT serialization: Missing
+ *     dot delimiter(s)” — the key belongs to NVIDIA (or the org must enable
+ *     Public API Endpoints), NOT a dead bynara/other key;
+ *   • 402 on a paid model — the key WORKS, the model is not free;
+ *   • 404 on a mistyped id (e.g. “z-ai/glm-5.3-flash” — the real bynara id
+ *     has no “z-ai/” prefix).
+ * Each now returns an actionable instruction instead of a dead end.
+ */
+function byokFailureMessage(status: number, detail = ""): string {
+  if (status === 401 || status === 403) {
+    if (/invalid jwt serialization|missing dot delimiter/i.test(detail)) {
+      return "المفتاح غير صالح للمزود (401) — يبدو أن المفتاح يخص مزوداً آخر (مثل NVIDIA) أو أن حسابك لدى المزود يحتاج تفعيل Public API Endpoints — تأكد أن العنوان والمفتاح من نفس المزود";
+    }
+    return "المفتاح غير صالح أو غير مصرح به (401/403)";
+  }
+  if (status === 402) return "المفتاح يعمل لكن رصيد الحساب لا يسمح بهذا النموذج (402) — اختر نموذجاً مجانياً من قائمة النماذج (غالباً ينتهي بـ -free أو :free)";
+  if (status === 404) return "النموذج غير موجود لدى المزود (404) — افتح قائمة النماذج واختر اسماً صحيحاً (انتبه للبادئات مثل z-ai/) أو تحقق من العنوان";
   if (status === 429) return "تجاوز حد الاستخدام لدى المزود (429) — المفتاح يعمل لكن الحصة منتهية";
   return `المزود رفض الطلب (HTTP ${status})`;
 }
@@ -316,7 +351,7 @@ function byokFailureMessage(status: number): string {
 /** Bounded rejection detail from the provider + the friendly verdict. */
 async function byokRejection(response: Response, latencyMs: number): Promise<{ ok: false; latencyMs: number; error: string }> {
   const detail = await response.text().catch(() => "").then((t) => t.slice(0, 200));
-  const friendly = byokFailureMessage(response.status);
+  const friendly = byokFailureMessage(response.status, detail);
   return { ok: false, latencyMs, error: detail ? `${friendly} — ${detail}` : friendly };
 }
 

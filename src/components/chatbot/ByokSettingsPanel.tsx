@@ -153,13 +153,21 @@ export default function ByokSettingsPanel({ lang, onClose, onActiveChange }: Pro
     setTesting(true);
     setTestResult(null);
     try {
+      // ✅ ROOT-CURE (owner report 2026-12-11): the body was dropped whenever
+      // the key field was empty, so a re-test of typed URL/model silently
+      // tested the STALE saved target (NVIDIA's "Invalid JWT serialization"
+      // appearing while the bynara URL was on screen). The panel now ALWAYS
+      // sends the typed baseUrl+modelId; the key rides along only when typed
+      // (the server runs the stored key against the typed target otherwise).
       const hasNewKey = apiKey.trim().length >= 8;
       const res = await fetch(`${API_BASE}/api/user-ai-provider/test`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: hasNewKey
-          ? JSON.stringify({ baseUrl: baseUrl.trim(), modelId: modelId.trim(), apiKey: apiKey.trim() })
-          : undefined,
+        body: JSON.stringify({
+          baseUrl: baseUrl.trim(),
+          modelId: modelId.trim(),
+          ...(hasNewKey ? { apiKey: apiKey.trim() } : {}),
+        }),
       });
       const data = await res.json() as { success: boolean; test?: { ok: boolean; latencyMs: number; error?: string }; error?: string };
       if (!data.success || !data.test) {
