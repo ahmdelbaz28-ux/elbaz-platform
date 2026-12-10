@@ -18,7 +18,7 @@
 
 import { AlertTriangle, ChevronDown, Loader2, RefreshCw, Search } from "lucide-react";
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { filterModelIds, isFreshCatalog } from "@/lib/byok-model-list";
+import { filterModelIds, isFreshCatalog, isFreeModelId, sortModelsFreeFirst } from "@/lib/byok-model-list";
 
 const API_BASE = globalThis.Capacitor?.isNativePlatform()
   ? (import.meta.env.VITE_API_URL || "https://ahmedelbaz.qzz.io")
@@ -78,12 +78,16 @@ export default function ByokModelPicker({
   const status = isStale ? "idle" : catalog.status;
   const error = isStale ? "" : catalog.error;
 
+  // FREE-FIRST BEFORE the row cap: sorting the FULL catalog then letting
+  // filterModelIds cap the output guarantees the free ids are always inside
+  // the visible window, even for providers whose alphabetical first 200 are
+  // all paid (the cap cannot amputate the free lane anymore).
   const visible = useMemo(
-    () => filterModelIds(isStale ? [] : catalog.models, query),
+    () => filterModelIds(sortModelsFreeFirst(isStale ? [] : catalog.models), query),
     [catalog.models, isStale, query],
   );
 
-  const fetchCatalog = useCallback(async (force = false) => {
+  const fetchCatalog = useCallback(async (force = false, via: "auto" | "user" = "user") => {
     const url = baseUrl.trim();
     const inlineKey = apiKey.trim().length >= 8 ? apiKey.trim() : "";
     if (!url) {
@@ -122,6 +126,11 @@ export default function ByokModelPicker({
       }
       setCatalog({ context, models: data.models ?? [], status: "ready", error: "", fetchedAt: Date.now() });
       setHighlight(0);
+      // ✅ AUTO-OPEN — the models must APPEAR without an extra click. Only the
+      // auto-triggered fetch opens the list (manual chevron/refresh clicks
+      // never hijack the user's open/closed choice). Effectively once per
+      // (provider, key) pair: the TTL guard suppresses re-fetches right after.
+      if (via === "auto" && Array.isArray(data.models) && data.models.length > 0) setOpen(true);
     } catch (err) {
       if ((err as Error)?.name === "AbortError") return;
       setCatalog({ context, models: [], status: "error", error: t("تعذر الاتصال بالخادم", "Couldn't reach the server"), fetchedAt: null });
@@ -130,6 +139,19 @@ export default function ByokModelPicker({
 
   // Abort an in-flight catalog request when the panel unmounts.
   useEffect(() => () => abortRef.current?.abort(), []);
+
+  // ✅ ROOT-CURE (owner requirement 2026-12-11, “محملش اتوماتيك كل الموديل”):
+  // the catalog used to load ONLY when the chevron was clicked, so entering a
+  // provider URL + key loaded NOTHING until an extra click nobody knew about.
+  // Now the browser AUTO-FETCHES (debounced) as soon as the (URL, key) pair
+  // becomes testable — typed key OR a saved key — and the successful fetch
+  // AUTO-OPENS the list, so every available model appears with zero clicks.
+  const canAutoLoad = baseUrl.trim().length > 0 && (apiKey.trim().length >= 8 || hasSavedKey);
+  useEffect(() => {
+    if (!canAutoLoad) return;
+    const timer = setTimeout(() => { void fetchCatalog(false, "auto"); }, 450);
+    return () => clearTimeout(timer);
+  }, [canAutoLoad, fetchCatalog]);
 
   // Click outside closes the dropdown.
   useEffect(() => {
@@ -265,15 +287,29 @@ export default function ByokModelPicker({
                 onClick={() => pick(model)}
                 onMouseEnter={() => setHighlight(index)}
                 className={
-                  "block w-full rounded px-2 py-1.5 text-start font-mono text-[12px] transition-colors " +
+                  "flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-start font-mono text-[12px] transition-colors " +
                   (index === highlight ? "bg-cyan-500/15 text-cyan-200" : "text-slate-300 hover:bg-cyan-500/10")
                 }
                 dir="ltr"
               >
-                {model}
+                <span className="min-w-0 truncate">{model}</span>
+                {isFreeModelId(model) && (
+                  <span
+                    className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300"
+                    dir={lang === "ar" ? "rtl" : "ltr"}
+                  >
+                    {t("مجاني", "free")}
+                  </span>
+                )}
               </button>
             ))}
           </div>
+
+          {status === "ready" && (
+            <p className="border-t border-[#1e2d3d] px-2 py-1.5 text-[11px] text-slate-500">
+              {t(`تم جلب ${catalog.models.length} نموذجاً من المزود — المجانية أولاً`, `Fetched ${catalog.models.length} models — free ones first`)}
+            </p>
+          )}
 
           {hintModels && hintModels.length > 0 && (
             <p className="border-t border-[#1e2d3d] px-2 py-1.5 text-[11px] text-slate-500">

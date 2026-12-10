@@ -62,6 +62,62 @@ describe("AI Router — classifyRawModel", () => {
     expect(cls!.isFree).toBe(false);
   });
 
+  // ── ✅ BYNARA FLAT-PRICE CLASSIFICATION (owner requirement 2026-12-11) ──
+  // router.bynara.id exposes flat per-token price fields instead of the
+  // OpenAI pricing object. A paid model there MUST NOT enter the onlyFree
+  // chat lanes (the 402 credit wall), while the “-free”-suffixed lane must.
+  it("classifies bynara-style flat-priced paid models as NOT free", () => {
+    const cls = classifyRawModel({
+      id: "claude-opus-5",
+      input_idr_per_1k: 26.532191,
+      output_idr_per_1k: 132.660953,
+      context_window: 1000000,
+    });
+    expect(cls!.isFree).toBe(false);
+  });
+
+  it("keeps the “-free” suffix lane free even when flat prices are non-zero", () => {
+    const cls = classifyRawModel({
+      id: "glm-5.3-flash-free",
+      input_idr_per_1k: 0.192822,
+      output_idr_per_1k: 0.624377,
+      context_window: 200000,
+    });
+    expect(cls!.isFree).toBe(true);
+    expect(cls!.tier).toBe(3); // “flash” → fastest tier
+  });
+
+  it("treats all-zero flat prices as free (genuinely zero-cost ids)", () => {
+    const cls = classifyRawModel({
+      id: "drex-max-v1.1",
+      input_idr_per_1k: 0,
+      output_idr_per_1k: 0,
+    });
+    expect(cls!.isFree).toBe(true);
+  });
+
+  it("keeps the default free rule for payloads without flat prices or pricing", () => {
+    expect(classifyRawModel({ id: "minimaxai/minimax-m3" })!.isFree).toBe(true);
+  });
+
+  it("never flags “freedom-7b”-style ids as free via the suffix rule", () => {
+    const cls = classifyRawModel({
+      id: "freedom-7b",
+      input_idr_per_1k: 1.5,
+      output_idr_per_1k: 3,
+    });
+    expect(cls!.isFree).toBe(false);
+  });
+
+  it("reads the provider-declared `vision` flag (bynara-style payloads)", () => {
+    const vision = classifyRawModel({ id: "glm-5.3-flash-free", vision: true });
+    expect(vision!.supportsVision).toBe(true);
+    expect(vision!.supportsChat).toBe(true);
+
+    const textOnly = classifyRawModel({ id: "jev-1.14.0", vision: false });
+    expect(textOnly!.supportsVision).toBe(false);
+  });
+
   it("returns null for entries without a usable id", () => {
     expect(classifyRawModel({} as { id?: unknown })).toBeNull();
     expect(classifyRawModel({ id: 42 })).toBeNull();

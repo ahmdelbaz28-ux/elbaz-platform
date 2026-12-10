@@ -102,12 +102,20 @@ export async function syncEnvProviderKeysIntoDb(conn: DbMigrationConn): Promise<
   const envDefaults: Record<string, [string, string, number]> = {
     kilocode: ["Kilo Code Gateway", "https://ai-gateway.kilo.ai/api/v1", 5],
     nvidia: ["NVIDIA NIM", "https://integrate.api.nvidia.com/v1", 10],
+    // ✅ OWNER REQUIREMENT (2026-12-11): the bynara router joins the seeded
+    // platform providers from the BYNARA_API_KEY Space secret — priority 15
+    // (between nvidia 10 and openrouter 20). Discovery classifies its flat
+    // priced catalog so only the “-free”-suffixed models enter the free-only
+    // chat lanes; token exhaustion walks onward automatically (402 →
+    // rate_limited cooldown → next candidate/provider).
+    bynara: ["Bynara Router", "https://router.bynara.id/v1", 15],
     openrouter: ["OpenRouter", "https://openrouter.ai/api/v1", 20],
     groq: ["Groq", "https://api.groq.com/openai/v1", 30],
   };
   const envKeys: [string, string][] = [
     ["kilocode", env.KILOCODE_API_KEY || process.env.KILOCODE_API_KEY || ""],
     ["nvidia", env.NVIDIA_API_KEY || process.env.NVIDIA_API_KEY || ""],
+    ["bynara", env.BYNARA_API_KEY || process.env.BYNARA_API_KEY || ""],
     ["openrouter", env.OPENROUTER_API_KEY || process.env.OPENROUTER_API_KEY || process.env.CHATBOT_API_KEY || ""],
     ["groq", env.GROQ_API_KEY || process.env.GROQ_API_KEY || ""],
   ];

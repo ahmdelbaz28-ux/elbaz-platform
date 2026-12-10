@@ -117,11 +117,44 @@ const toggleSchema = z.object({
   enabled: z.boolean(),
 });
 
-const testUnsavedSchema = z.object({
+const testInlineBodySchema = z.object({
   baseUrl: baseUrlSchema,
   modelId: z.string().trim().min(1).max(190),
-  apiKey: z.string().trim().min(8).max(512),
+  // ✅ ROOT-CURE (owner report 2026-12-11, “زرار التيست دايماً بيجيب إن
+  // التوكن مش شغال”): the panel used to send NO body whenever the key field
+  // was empty, so a re-test of NEWLY-TYPED baseUrl/modelId silently tested
+  // the STALE saved config (live incident: a stale NVIDIA target answered
+  // “Invalid JWT serialization” while the user was testing the bynara URL).
+  // The key is now OPTIONAL in the inline body: typed baseUrl/modelId run
+  // against the STORED key (write-only contract). A key typed inline always
+  // wins (test-before-save is unchanged and still persists nothing).
+  apiKey: z.string().trim().min(8, "مفتاح API قصير جداً — 8 أحرف على الأقل").max(512).optional(),
 });
+
+type ParsedTestBody =
+  | { kind: "empty" }
+  | { kind: "invalid"; error: string }
+  | { kind: "inline"; baseUrl: string; modelId: string; apiKey: string }
+  | { kind: "inlineSavedKey"; baseUrl: string; modelId: string };
+
+/** Parse the POST /test body into one of four shapes (pure, unit-tested). */
+function parseTestBody(raw: string): ParsedTestBody {
+  if (raw.trim().length === 0) return { kind: "empty" };
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return { kind: "invalid", error: "جسم الطلب غير صالح" };
+  }
+  const parsed = testInlineBodySchema.safeParse(body);
+  if (!parsed.success) {
+    return { kind: "invalid", error: parsed.error.issues[0]?.message ?? "مدخلات غير صالحة" };
+  }
+  const baseUrl = stripTrailingSlashes(parsed.data.baseUrl);
+  const { modelId, apiKey } = parsed.data;
+  if (apiKey) return { kind: "inline", baseUrl, modelId, apiKey };
+  return { kind: "inlineSavedKey", baseUrl, modelId };
+}
 
 function unauthorized(c: Context): Response {
   return c.json({ success: false, error: "سجّل الدخول أولاً لاستخدام إعدادات النموذج الخاص", code: "unauthorized" }, 401);
@@ -298,35 +331,37 @@ type TestTargetResolution =
   | { ok: true; target: TestTarget; isSavedTest: boolean }
   | { ok: false; status: 400 | 404; error: string };
 
-/** ✅ Sonar S3776: inline-config parsing extracted from the POST /test
- *  handler. Responses are identical to the previous inline branches. */
-function parseInlineTestTarget(raw: string): TestTargetResolution {
-  let body: unknown;
-  try {
-    body = JSON.parse(raw);
-  } catch {
-    return { ok: false, status: 400, error: "جسم الطلب غير صالح" };
-  }
-  const parsed = testUnsavedSchema.safeParse(body);
-  if (!parsed.success) {
-    return { ok: false, status: 400, error: parsed.error.issues[0]?.message ?? "مدخلات غير صالحة" };
-  }
-  return {
-    ok: true,
-    target: { baseUrl: stripTrailingSlashes(parsed.data.baseUrl), apiKey: parsed.data.apiKey, modelId: parsed.data.modelId },
-    isSavedTest: false,
-  };
-}
-
-/** ✅ Sonar S3776: saved-config fallback for POST /test (404 when nothing is
- *  stored). Behavior identical to the previous else-branch. */
+/** ✅ Sonar S3776: POST /test target resolution (extracted from the handler).
+ *  Four modes, in priority order:
+ *   • typed baseUrl+modelId+apiKey → full inline test (nothing persisted)
+ *   • typed baseUrl+modelId only  → STORED key against the typed target
+ *                                   (re-test without re-typing the key)
+ *   • empty body                  → the whole SAVED config
+ *   • anything unparseable        → 400 / no stored config → 404
+ *  Responses are identical to the previous inline branches. */
 async function resolveTestTarget(userId: number, raw: string): Promise<TestTargetResolution> {
-  if (raw.trim().length > 0) return parseInlineTestTarget(raw);
-  const config = await getUserByokConfig(userId);
-  if (!config) {
-    return { ok: false, status: 404, error: "لا يوجد إعداد محفوظ لاختباره — أدخل النموذج والمفتاح أولاً" };
+  const parsed = parseTestBody(raw);
+  if (parsed.kind === "invalid") {
+    return { ok: false, status: 400, error: parsed.error };
   }
-  return { ok: true, target: { baseUrl: config.baseUrl, apiKey: config.apiKey, modelId: config.modelId }, isSavedTest: true };
+  if (parsed.kind === "empty") {
+    const config = await getUserByokConfig(userId);
+    if (!config) {
+      return { ok: false, status: 404, error: "لا يوجد إعداد محفوظ لاختباره — أدخل النموذج والمفتاح أولاً" };
+    }
+    return { ok: true, target: { baseUrl: config.baseUrl, apiKey: config.apiKey, modelId: config.modelId }, isSavedTest: true };
+  }
+  if (parsed.kind === "inline") {
+    return { ok: true, target: { baseUrl: parsed.baseUrl, apiKey: parsed.apiKey, modelId: parsed.modelId }, isSavedTest: false };
+  }
+  // inlineSavedKey — the stored key never leaves the server. getUserByokTarget
+  // (not getUserByokConfig) so a DISABLED config stays testable: the kill
+  // switch pauses routing, it must not brick the test button.
+  const saved = await getUserByokTarget(userId);
+  if (!saved) {
+    return { ok: false, status: 404, error: "لا يوجد مفتاح محفوظ — أدخل مفتاح API أولاً لاختباره" };
+  }
+  return { ok: true, target: { baseUrl: parsed.baseUrl, apiKey: saved.apiKey, modelId: parsed.modelId }, isSavedTest: false };
 }
 
 userAiProviderRouter.post("/test", async (c) => {

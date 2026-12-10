@@ -133,6 +133,13 @@ export const PROVIDER_CATALOG: CatalogEntry[] = [
   { slug: "groq", displayName: "Groq", baseUrl: "https://api.groq.com/openai/v1", hint: "مجاني وسريع جداً — console.groq.com" },
   { slug: "openrouter", displayName: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", hint: "عشرات النماذج المجانية (:free) — openrouter.ai" },
   { slug: "nvidia", displayName: "NVIDIA NIM", baseUrl: "https://integrate.api.nvidia.com/v1", hint: "build.nvidia.com — نماذج ضخمة مجاناً" },
+  // ✅ OWNER REQUIREMENT (2026-12-11): the bynara router joins the platform
+  // cascade as a FIRST-CLASS provider — seeded by db-init from the
+  // BYNARA_API_KEY Space secret (priority 15, between nvidia and openrouter).
+  // Its catalog exposes flat per-token price fields (input_idr_per_1k …);
+  // discovery classifies ONLY the “-free”-suffixed ids as free so the
+  // onlyFree chat lanes never burn attempts on credit-gated paid models.
+  { slug: "bynara", displayName: "Bynara Router", baseUrl: "https://router.bynara.id/v1", hint: "router.bynara.id — GLM/Qwen/Kimi؛ المجانية تنتهي بـ -free" },
   { slug: "cerebras", displayName: "Cerebras", baseUrl: "https://api.cerebras.ai/v1", hint: "الأسرع عالمياً — cloud.cerebras.ai" },
   { slug: "mistral", displayName: "Mistral AI", baseUrl: "https://api.mistral.ai/v1", hint: "خطة مجانية محدودة — console.mistral.ai" },
   { slug: "together", displayName: "Together AI", baseUrl: "https://api.together.xyz/v1", hint: "رصيد مجاني مبدئي — api.together.xyz" },
@@ -268,6 +275,13 @@ interface RawProviderModel {
   context_length?: unknown;
   max_model_len?: unknown;
   context_window?: unknown;
+  /** Provider-declared vision capability flag (live case: router.bynara.id
+   *  marks each id `vision: true/false` on /models). */
+  vision?: unknown;
+  /** Flat per-token price fields exposed by routers that skip the OpenAI
+   *  `pricing` object (live case: router.bynara.id — input_idr_per_1k /
+   *  output_idr_per_1m …). Values are numbers in the provider's currency. */
+  [flatPriceField: `input_${string}_per_1k` | `input_${string}_per_1m` | `output_${string}_per_1k` | `output_${string}_per_1m` | `cache_read_${string}_per_1k` | `cache_read_${string}_per_1m`]: unknown;
 }
 
 function num(v: unknown): number {
@@ -280,6 +294,24 @@ function pricingIsZero(p: RawProviderModel["pricing"]): boolean {
   const prompt = num(p.prompt);
   const completion = num(p.completion);
   return prompt === 0 && completion === 0;
+}
+
+/** Model ids whose suffix marks a free tier — OpenRouter “:free” and routers
+ *  that name their free lane “-free” (live: bynara glm-5.3-flash-free).
+ *  The separator requirement keeps “freedom-7b”-style ids out. */
+const FREE_SUFFIX_RE = /(?:^|[-_])free$/i;
+
+/** Collect the model's EXPLICIT flat per-token prices (input/output), when the
+ *  payload carries them (bynara-style routers). Null when the payload exposes
+ *  no such field — the caller then falls back to the default rule. */
+function explicitFlatPrices(raw: RawProviderModel): number[] | null {
+  const out: number[] = [];
+  for (const [key, value] of Object.entries(raw)) {
+    if (/^(?:input|output)_[a-z0-9]+_per_1[km]$/.test(key) && typeof value === "number" && Number.isFinite(value)) {
+      out.push(value);
+    }
+  }
+  return out.length > 0 ? out : null;
 }
 
 /** Classify one raw /models entry into the router's model shape. */
@@ -297,10 +329,19 @@ export function classifyRawModel(raw: RawProviderModel): ClassifiedModel | null 
     supportsVision = /image/i.test(raw.architecture.modality) && /->|→/.test(raw.architecture.modality);
   }
   if (!supportsVision && (VISION_ID_RE.test(modelId) || VISION_ID_CONTEXT_RE.test(modelId))) supportsVision = true;
+  // Provider-declared capability flag wins as a last fallback (bynara-style
+  // /models payloads carry `vision: true/false` and no modality metadata).
+  if (!supportsVision && raw.vision === true) supportsVision = true;
 
-  // ── Free: OpenRouter pricing (0/0) or ":free" suffix; every other
-  //    provider's key tier is treated as free by default ──
-  const isFree = modelId.endsWith(":free") || pricingIsZero(raw.pricing) || !raw.pricing;
+  // ── Free: OpenRouter pricing (0/0) or ":free"/"-free" suffix; a router that
+  //    exposes EXPLICIT flat prices (bynara's input_idr_per_1k …) is only
+  //    free when they are all zero or the id carries the free suffix —
+  //    treating its paid models as free would route the onlyFree chat lanes
+  //    into credit-gated 402 walls. Every other provider's key tier is
+  //    treated as free by default.
+  const flatPrices = explicitFlatPrices(raw);
+  const isFree = modelId.endsWith(":free") || FREE_SUFFIX_RE.test(modelId)
+    || (flatPrices ? flatPrices.every((p) => p === 0) : pricingIsZero(raw.pricing) || !raw.pricing);
 
   // ── Tier: strongest / mid / smallest-fastest ──
   const ctx = num(raw.context_length) || num(raw.max_model_len) || num(raw.context_window);

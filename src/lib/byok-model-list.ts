@@ -29,3 +29,29 @@ export function isFreshCatalog(fetchedAt: number | null, now: number, ttlMs: num
   if (fetchedAt === null) return false;
   return now - fetchedAt < ttlMs;
 }
+
+/**
+ * FREE-FIRST MODEL LIST (owner requirement 2026-12-11): a key with an empty
+ * credit balance can only run the provider's free lane, so the browser must
+ * surface those ids FIRST — a user who picks from the top can no longer
+ * burn a "Test connection" click on a credit-gated model (the 402 wall that
+ * read as "التوكن مش شغال").
+ *
+ * Detection is the provider-agnostic suffix rule the platform router also
+ * uses: OpenRouter's ":free" and routers that name their lane "-free"
+ * (live: bynara → glm-5.3-flash-free). Within each group the original order
+ * (server-side alphabetical) is kept — sort is stable.
+ */
+export function isFreeModelId(modelId: string): boolean {
+  return /(:free|[-_]free)$/i.test(modelId.trim());
+}
+
+/** Stable free-first reorder (non-mutating). */
+export function sortModelsFreeFirst(models: string[]): string[] {
+  const free: string[] = [];
+  const rest: string[] = [];
+  for (const model of models) {
+    (isFreeModelId(model) ? free : rest).push(model);
+  }
+  return [...free, ...rest];
+}

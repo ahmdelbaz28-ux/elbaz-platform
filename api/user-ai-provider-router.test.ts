@@ -8,6 +8,7 @@ const getDb = vi.hoisted(() => vi.fn());
 vi.mock("./queries/connection", () => ({ getDb }));
 
 const getUserByokConfig = vi.hoisted(() => vi.fn());
+const getUserByokTarget = vi.hoisted(() => vi.fn());
 const testByokProvider = vi.hoisted(() => vi.fn());
 // Keep the REAL catalog + isKnownUserProvider; mock only the network/db lane.
 vi.mock("./lib/chatbot-byok", async (importOriginal) => {
@@ -16,6 +17,13 @@ vi.mock("./lib/chatbot-byok", async (importOriginal) => {
     ...actual,
     getUserByokConfig,
     testByokProvider,
+  };
+});
+vi.mock("./lib/byok-model-catalog", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./lib/byok-model-catalog")>();
+  return {
+    ...actual,
+    getUserByokTarget,
   };
 });
 
@@ -102,6 +110,7 @@ function fakeDb(selectResults: unknown[][], affectedRows = 1) {
 beforeEach(() => {
   resolveOptionalUser.mockReset().mockResolvedValue(null);
   getUserByokConfig.mockReset();
+  getUserByokTarget.mockReset();
   testByokProvider.mockReset();
 });
 
@@ -319,6 +328,62 @@ describe("POST /test", () => {
       headers: { "Content-Type": "application/json" },
     });
     expect(res.status).toBe(400);
+  });
+
+  // ── ✅ ROOT-CURE (owner report 2026-12-11): re-testing typed URL/model
+  // with an EMPTY key field must use the STORED key against the typed
+  // target — never the stale saved baseUrl/modelId (the NVIDIA “Invalid JWT
+  // serialization” incident happened while the bynara URL was on screen).
+  it("inline baseUrl+modelId WITHOUT a key runs against the STORED key", async () => {
+    fakeDb([]);
+    getUserByokTarget.mockResolvedValue({ baseUrl: "https://router.bynara.id/v1", apiKey: "stored-decrypted-key", modelId: "glm-5.3-flash-free" });
+    testByokProvider.mockResolvedValue({ ok: true, latencyMs: 500 });
+    const res = await userAiProviderRouter.request("/test", {
+      method: "POST",
+      body: JSON.stringify({ baseUrl: "https://router.bynara.id/v1/", modelId: "glm-5.3-flash-free" }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json() as { success: boolean; test: { ok: boolean } };
+    expect(body.test.ok).toBe(true);
+    expect(testByokProvider).toHaveBeenCalledWith(expect.objectContaining({
+      baseUrl: "https://router.bynara.id/v1",
+      modelId: "glm-5.3-flash-free",
+      apiKey: "stored-decrypted-key",
+    }));
+  });
+
+  it("inline test WITHOUT a key and NO stored config → 404 (nothing to run)", async () => {
+    getUserByokTarget.mockResolvedValue(null);
+    const res = await userAiProviderRouter.request("/test", {
+      method: "POST",
+      body: JSON.stringify({ baseUrl: "https://router.bynara.id/v1", modelId: "glm-5.3-flash-free" }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(res.status).toBe(404);
+    expect(testByokProvider).not.toHaveBeenCalled();
+  });
+
+  it("inline-without-key still rejects an internal baseUrl (SSRF, schema-first)", async () => {
+    const res = await userAiProviderRouter.request("/test", {
+      method: "POST",
+      body: JSON.stringify({ baseUrl: "http://127.0.0.1:9000/v1", modelId: "m" }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(res.status).toBe(400);
+    expect(getUserByokTarget).not.toHaveBeenCalled();
+  });
+
+  it("typed INLINE key wins over the stored key (test-before-save unchanged)", async () => {
+    getUserByokTarget.mockResolvedValue({ baseUrl: "https://old.example.com/v1", apiKey: "stored-decrypted-key", modelId: "m" });
+    testByokProvider.mockResolvedValue({ ok: true, latencyMs: 120 });
+    const res = await userAiProviderRouter.request("/test", {
+      method: "POST",
+      body: JSON.stringify({ baseUrl: "https://router.bynara.id/v1", modelId: "glm-5.3-flash-free", apiKey: "sk-fresh-typed-key-999" }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(res.status).toBe(200);
+    expect(testByokProvider).toHaveBeenCalledWith(expect.objectContaining({ apiKey: "sk-fresh-typed-key-999" }));
   });
 });
 
