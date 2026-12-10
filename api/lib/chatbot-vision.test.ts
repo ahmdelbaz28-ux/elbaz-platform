@@ -196,4 +196,88 @@ describe("chatbot-vision (two-pass read)", () => {
     await mod.readImageViaVisionModels(other as typeof MULTIMODAL_MESSAGES, "ar");
     expect(routed).toHaveBeenCalledTimes(2);
   });
+
+  // ✅ ROOT-CURE (2026-12-11) — the screen-share classification gate
+  describe("classifyScreenContent (screen gate)", () => {
+    it("fail-open: a failed vision read NEVER rejects the frame (isElectrical=true)", async () => {
+      vi.doMock("./chatbot.js", () => ({
+        GROQ_API_KEY: "", GROQ_VISION_MODEL: "meta-llama/llama-4-scout-17b-16e-instruct",
+        OPENROUTER_API_KEY: "",
+        OPENROUTER_VISION_MODELS: [],
+        tryGroq: vi.fn(async () => null),
+        tryOpenRouterVision: vi.fn(async () => null),
+      }));
+      vi.doMock("./ai-router.js", () => ({
+        isDiscoveredModelId: () => true,
+        routeChatCompletion: vi.fn(async () => ({ ok: false })),
+      }));
+      const mod = await import("./chatbot-vision.js");
+      // The reader returns { ok: false } on a vision outage — NEVER null —
+      // so the gate must pass the frame (the old code dead-branched on
+      // `!result` and keyword-fell-back over "" into isElectrical=false,
+      // rejecting live screen shares whenever the vision providers 429ed).
+      const cls = await mod.classifyScreenContent(MULTIMODAL_MESSAGES, "session-1");
+      expect(cls.isElectrical).toBe(true);
+      expect(cls.evidence.join(" ")).toContain("fail open");
+    });
+
+    it("classifies from the shared read — gate + PASS 1 make ONE vision sweep per request", async () => {
+      const routed = vi.fn(async () => GOOD_ROUTED);
+      vi.doMock("./chatbot.js", () => ({
+        GROQ_API_KEY: "", GROQ_VISION_MODEL: "meta-llama/llama-4-scout-17b-16e-instruct",
+        OPENROUTER_API_KEY: "",
+        OPENROUTER_VISION_MODELS: [],
+        tryGroq: vi.fn(async () => null),
+        tryOpenRouterVision: vi.fn(async () => null),
+      }));
+      vi.doMock("./ai-router.js", () => ({
+        isDiscoveredModelId: () => true,
+        routeChatCompletion: routed,
+      }));
+      const mod = await import("./chatbot-vision.js");
+
+      // The gate's classification call rides the request's messages array…
+      const cls = await mod.classifyScreenContent(MULTIMODAL_MESSAGES, "session-1");
+      expect(cls.isElectrical).toBe(true); // "ETAP" verbatim in the description → keyword hit
+      expect(cls.program).toBe("Other");   // keyword fallback (no JSON) — program stays Other
+      // …and the answer walk's PASS 1 reuses the SAME memoized read.
+      const read = await mod.readImageViaVisionModels(MULTIMODAL_MESSAGES, "ar", true);
+      expect(read.ok).toBe(true);
+      // ONE sweep total — the pre-fix gate ran a second full sweep per frame.
+      expect(routed).toHaveBeenCalledTimes(1);
+    });
+
+    it("hard-bounded: a hanging legacy reader cannot outlive the read budget", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.doMock("./chatbot.js", () => ({
+          GROQ_API_KEY: "gsk", GROQ_VISION_MODEL: "meta-llama/llama-4-scout-17b-16e-instruct",
+          OPENROUTER_API_KEY: "",
+          OPENROUTER_VISION_MODELS: ["nvidia/nemotron-3.5-super-vl:free"],
+          // Hangs forever until its abort signal fires — the deadline race
+          // must abort it (a fast-failing pool used to hand the legacy chain
+          // a stage that could run past the whole read budget).
+          tryGroq: vi.fn((...args: unknown[]) =>
+            new Promise<never>((_resolve, reject) => {
+              const signal = args[5] as AbortSignal | undefined;
+              signal?.addEventListener("abort", () => reject(new Error("stage aborted")), { once: true });
+            })),
+          tryOpenRouterVision: vi.fn(async () => null),
+        }));
+        vi.doMock("./ai-router.js", () => ({
+          isDiscoveredModelId: () => true,
+          routeChatCompletion: vi.fn(async () => ({ ok: false })),
+        }));
+        const mod = await import("./chatbot-vision.js");
+        const pending = mod.readImageViaVisionModels(MULTIMODAL_MESSAGES, "ar");
+        // Drive past the 40s read budget — the deadline must abort the stage
+        // and degrade to the honesty-note path instead of hanging the request.
+        await vi.advanceTimersByTimeAsync(45_000);
+        const read = await pending;
+        expect(read.ok).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
 });

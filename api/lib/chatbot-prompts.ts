@@ -216,12 +216,13 @@ export const MODE_TUNING: Record<ChatbotMode, ModeTuning> = {
     // If it cannot in 10s, instant must move on — no retry burns.
     groqStreamTimeouts: [10000],
     groqTierBudgetMs: 60_000,
-    // Strong-Arabic fast model (MoE, ~5B active params, reasoning-capable).
-    // WAS google/gemma-4-26b-a4b-it:free — LIVE INCIDENT 2026-10-23: Gemma's
-    // Arabic spelling is broken (verbatim رايت/التعاياث in a prod reply) and
-    // it ignored the language-mirror rules. gpt-oss-120b is the same family
-    // already proven in production (8.4s, expert-quality Arabic answer).
-    openRouterPreferredModel: "openai/gpt-oss-120b:free",
+    // Strong-Arabic fast model — hoisted on the dynamic walk AND the legacy
+    // OpenRouter lane for instant. WAS openai/gpt-oss-120b:free — RETIRED
+    // from the OpenRouter live catalog (verified dead 2026-12-11; the old
+    // preference dialed a 404 on every instant request before failover).
+    // nvidia/nemotron-3.5-lightning:free is the same lane's proven fast
+    // reasoning tier (live catalog, 1M ctx).
+    openRouterPreferredModel: "nvidia/nemotron-3.5-lightning:free",
   },
 };
 

@@ -67,7 +67,7 @@ describe("Chatbot Module", () => {
 
       // Tier 2 (OpenRouter) defaults
       expect(stats.tier2.provider).toBe("openrouter");
-      expect(stats.tier2.totalModels).toBe(17);
+      expect(stats.tier2.totalModels).toBe(6); // ✅ 2026-12-11 catalog refresh (11 dead ids retired)
       expect(stats.tier2.lastWorkingModel).toBe("");
       expect(stats.tier2.lastWorkingTimeAgo).toBe("never");
       expect(stats.tier2.modelSuccessCounts).toEqual({});
@@ -82,9 +82,9 @@ describe("Chatbot Module", () => {
   // ─── Model pool ────────────────────────────────────────────────────────
 
   describe("model pool", () => {
-    it("has 17 models", async () => {
+    it("has 6 models", async () => {
       const { getChatbotStats } = await importChatbot();
-      expect(getChatbotStats().tier2.totalModels).toBe(17);
+      expect(getChatbotStats().tier2.totalModels).toBe(6);
     });
 
     it("models are ordered by tier (all tier 1 before tier 2, etc.)", async () => {
@@ -114,22 +114,22 @@ describe("Chatbot Module", () => {
         (args: any[]) => JSON.parse((args[1] as any).body).model
       );
 
-      // First pass tries models tier by tier — first 16 calls should be all 16
-      // models in tier order. Collect the first 16 model IDs.
-      const firstPass = modelIds.slice(0, 16);
-      expect(firstPass).toHaveLength(16);
+      // First pass tries models tier by tier — first 6 calls should be all 6
+      // models in tier order. Collect the first 6 model IDs.
+      const firstPass = modelIds.slice(0, 6);
+      expect(firstPass).toHaveLength(6);
 
       // Known tier 1 model IDs (first two of the tier-1 block)
       const tier1Ids = [
         "nvidia/nemotron-3-ultra-550b-a55b:free",
-        "nvidia/nemotron-3-super-120b-a12b:free",
+        "nvidia/nemotron-3.5-lightning:free",
       ];
 
       // Verify all tier 1 models appear before any tier 2 model
       const tier1Indices = tier1Ids
         .map((id) => firstPass.indexOf(id))
         .filter((i) => i >= 0);
-      const tier2FirstIndex = 16; // tier 2 starts after tier 1
+      const tier2FirstIndex = 3; // tier 2 starts after tier 1 (3 tier-1 ids)
 
       // Tier 1 models should be at positions 0 and 1 (first two)
       expect(tier1Indices).toHaveLength(2);
@@ -654,13 +654,13 @@ describe("Chatbot Module", () => {
         messages: [{ role: "user", content: "quick question" }],
         mode: "instant",
       });
-      expect(instantRes.model).toBe("openai/gpt-oss-120b:free");
+      expect(instantRes.model).toBe("nvidia/nemotron-3.5-lightning:free");
       expect(instantRes.model).not.toBe(thinkRes.model);
 
       // 4) streaming picker agrees: instant stays on its fast model
       const instantPick = await mod.pickWorkingModel({ messages: [{ role: "user", content: "hi" }], language: "en", mode: "instant" });
       expect(instantPick?.provider).toBe("openrouter");
-      expect(instantPick?.modelId).toBe("openai/gpt-oss-120b:free");
+      expect(instantPick?.modelId).toBe("nvidia/nemotron-3.5-lightning:free");
     });
 
     it("instant fast lane: skips dead fast models and never falls straight to thinking's tier-1", async () => {
@@ -669,11 +669,11 @@ describe("Chatbot Module", () => {
         if (url.includes("/auth/key")) return { ok: true, json: async () => ({}) };
         const model = JSON.parse(options.body).model;
         calledModels.push(model);
-        // gpt-oss (preferred) is dead, minimax-m3.1-flash (2nd fast) works,
+        // lightning (preferred, 1st fast) is dead, nano-omni (2nd fast) works,
         // nemotron-ultra (thinking tier-1) would also work but must not be reached first.
-        // (xingchen was the old 2nd-fast fixture — now banned from the chat
-        // lane after the live kilo probe: it 429s upstream on every call.)
-        if (model === "openai/gpt-oss-120b:free") {
+        // (The old fixture pinned gpt-oss-120b:free + minimax-flash — both were
+        // retired from the OpenRouter live catalog; verified 2026-12-11.)
+        if (model === "nvidia/nemotron-3.5-lightning:free") {
           return { ok: false, status: 429, json: async () => ({ error: "rate limited" }) };
         }
         return { ok: true, json: async () => ({ choices: [{ message: { content: `reply from ${model}` } }] }) };
@@ -685,7 +685,7 @@ describe("Chatbot Module", () => {
         mode: "instant",
       });
 
-      expect(res.model).toBe("minimax/minimax-m3.1-flash:free");
+      expect(res.model).toBe("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free");
       // The thinking tier-1 model was never attempted — the fast lane caught it
       expect(calledModels).not.toContain("nvidia/nemotron-3-ultra-550b-a55b:free");
     });
@@ -698,12 +698,12 @@ describe("Chatbot Module", () => {
 
       const mod = await importChatbot();
 
-      // 1) instant succeeds first → instant-lane lastWorking = fast gpt-oss
+      // 1) instant succeeds first → instant-lane lastWorking = fast lightning
       const instantRes = await mod.getChatResponse({
         messages: [{ role: "user", content: "quick" }],
         mode: "instant",
       });
-      expect(instantRes.model).toBe("openai/gpt-oss-120b:free");
+      expect(instantRes.model).toBe("nvidia/nemotron-3.5-lightning:free");
 
       // 2) thinking must NOT reuse the fast-lane model — it goes to tier-1
       const thinkRes = await mod.getChatResponse({

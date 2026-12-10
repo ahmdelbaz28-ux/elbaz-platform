@@ -28,9 +28,13 @@ import { classifyScreenContent } from "./lib/chatbot-vision.js";
 import {
   checkElectricalQuestion,
   coerceElectricalProgram,
-  extractLastFrameUrl,
   lastUserTextOf,
 } from "./lib/electrical-gate.js";
+import {
+  nonStreamPersistDeadlineMs,
+  streamPersistDeadlineMs,
+  streamRoundGapMs,
+} from "./lib/chatbot-deadlines.js";
 import { getClientIpFromHono as getChatbotIp } from "./lib/client-ip";
 import { getCourseCatalogLiteText, getCourseCatalogText } from "./lib/course-catalog.js";
 import { type FinalizedReply, finalizeReply, opaqueModelKey } from "./lib/finalize-reply.js";
@@ -399,12 +403,15 @@ async function screenElectricalGate(c: Context, pre: ChatPreflight): Promise<Res
   const { body, messages, screenCapture, quotaLane, imageCount, visionReserved, dailyLang, chatUser } = pre;
   if (!screenCapture || messages.length === 0) return null;
   if (!chatUser) return null;
-  const frameDataUrl = extractLastFrameUrl(messages);
-  if (!frameDataUrl) return null;
 
-  // sessionId is logging-only here — the classification cache is keyed by a
-  // hash of the frame content (see chatbot-vision.classificationCacheKey).
-  const classification = await classifyScreenContent(frameDataUrl, String(chatUser.id));
+  // ✅ ROOT-CURE (2026-12-11): the classification rides the SAME two-pass
+  // read as the answer pass, ON THE REQUEST'S messages array — ONE vision
+  // sweep per frame (the old private-array sweep doubled the vision load and
+  // the pre-stream wait), memoized for PASS 1 through the reader's WeakMap.
+  // The caller's disconnect signal reaches the read too. A failed read
+  // FAILS OPEN inside classifyScreenContent — a vision outage must never
+  // reject a live screen-share frame.
+  const classification = await classifyScreenContent(messages, String(chatUser.id), c.req.raw.signal);
   const isElectricalQuestion = checkElectricalQuestion(lastUserTextOf(messages));
 
   if (classification.isElectrical && isElectricalQuestion) {
@@ -611,13 +618,6 @@ function logFinalizeNotes(final: FinalizedReply): void {
   if (final.truncated) logger.info("[Chatbot] truncation policy trimmed a mid-sentence cutoff");
 }
 
-/** Non-stream persistence deadline (ms) — env-overridable for tests. */
-function nonStreamPersistDeadlineMs(): number {
-  const override = Number(process.env.CHATBOT_NONSTREAM_PERSIST_MS || 0);
-  if (Number.isFinite(override) && override > 0) return override;
-  return 30_000;
-}
-
 // ── GET /api/chatbot/history — last 50 rounds + rolling summary (auth required) ──
 chatbotRouter.get("/history", async (c) => {
   const user = await resolveOptionalUser(c.req.raw);
@@ -670,7 +670,7 @@ chatbotRouter.post("/", async (c) => {
     if (gateError) return gateError;
     const { body, messages, vision, imageCount, screenCapture, quotaLane, visionReserved, dailyLang, language, courseIntent, catalog, chatUser, historySummary } = pre;
     if (visionReserved) heldReservation = { key: quotaLane.key, n: imageCount };
-    const nonStreamPersistDeadline = Date.now() + nonStreamPersistDeadlineMs();
+    const nonStreamPersistDeadline = Date.now() + nonStreamPersistDeadlineMs(vision);
     const chatRequest = {
       messages,
       language,
@@ -795,16 +795,10 @@ const SSE_PING_INTERVAL_MS = 4_000;
 /** Hard cap for the whole request (walk rounds + generation). */
 const SSE_ENDPOINT_HARD_CAP_MS = 180_000;
 
-/** How long the endpoint keeps re-walking before it admits failure. */
-function streamPersistDeadlineMs(mode: "thinking" | "instant"): number {
-  const override = Number(process.env.CHATBOT_STREAM_PERSIST_MS || 0);
-  if (Number.isFinite(override) && override > 0) return override;
-  return mode === "instant" ? 55_000 : 100_000;
-}
-
-function streamRoundGapMs(mode: "thinking" | "instant"): number {
-  return mode === "instant" ? 2_000 : 3_000;
-}
+// Persistence deadlines + round gap live in api/lib/chatbot-deadlines.ts
+// (pure + unit-tested; ✅ 2026-12-11 vision requests extend the window by
+// the PASS-1 read budget — the old mode-only deadline let a vision round
+// burn the whole budget inside round 1 and soft-busy with no round 2).
 
 /** Soft busy copy — reads like a busy assistant, never like a failure. */
 function softBusyText(language?: string): string {
@@ -1054,15 +1048,21 @@ chatbotRouter.post("/stream", async (c) => {
         // peeked alive then died silently). The user waits behind the calm
         // "thinking" indicator until real text flows or the mode deadline
         // expires — a silent empty reply must NEVER reach the client.
-        // Vision requests carry a two-pass pipeline (image read ≤45s worst
-        // case + reasoning walk ~22s) whose healthy path completes in
-        // ~30-45s and whose worst HEALTHY case is ~70s. An 80s vision
-        // deadline (a) covers every healthy path end-to-end and (b) turns
-        // the client's silent retry loop around faster when the vision lane
-        // is saturated — the user's total worst-case wait drops from
-        // ~5min (3 × 100s rounds) to ~4min while healthy answers are
-        // never cut mid-walk.
-        const deadline = startedAt + (vision ? Math.min(streamPersistDeadlineMs(mode), 80_000) : streamPersistDeadlineMs(mode));
+        //
+        // ✅ ROOT-CURE (2026-12-11): the vision deadline is now the mode base
+        // + the PASS-1 read budget (streamPersistDeadlineMs(mode, vision)).
+        // The old Math.min(…, 80s) cap existed because every vision round
+        // paid TWO image reads (gate sweep + answer read) — with the
+        // single-sweep dedup the read is paid ONCE per request and memoized
+        // for every retry round, so the endpoint can afford the full
+        // extended window: instant+vision 95s / thinking+vision 140s, still
+        // inside the 180s hard cap. Healthy vision paths complete in
+        // ~15-70s; the extra window only buys real retry rounds when the
+        // walk fails, instead of bouncing whole requests (each client retry
+        // re-parses the body into a NEW messages array — a fresh vision
+        // read — so server-side rounds are strictly cheaper for the
+        // provider pool than client-side retries).
+        const deadline = startedAt + streamPersistDeadlineMs(mode, vision);
         let rounds = 0;
         const deadlineReached = (): boolean => timeoutController.signal.aborted || Date.now() >= deadline;
         // A fresh round starts only while the stream is alive, nothing was

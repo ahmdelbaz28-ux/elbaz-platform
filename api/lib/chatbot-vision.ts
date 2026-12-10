@@ -22,6 +22,7 @@
  */
 
 import { isDiscoveredModelId, routeChatCompletion } from "./ai-router.js";
+import { VISION_READ_BUDGET_MS } from "./chatbot-deadlines.js";
 import {
   type ChatApiMessage,
   type ContentPart,
@@ -35,16 +36,17 @@ import {
   ELECTRICAL_KEYWORDS,
   type ElectricalClassification,
 } from "./electrical-gate.js";
-import {
-  classificationCacheGet,
-  classificationCacheKey,
-  classificationCacheSet,
-} from "./classification-cache.js";
 import { logger } from "./logger.js";
 import { stripThinkBlocks } from "./think-filter.js";
 
-/** Overall PASS-1 budget — must leave room for the reasoning cascade. */
-const VISION_READ_BUDGET_MS = 45_000;
+/** Overall PASS-1 budget — must leave room for the reasoning cascade.
+ *  ✅ ROOT-CURE (2026-12-11): 45s → 40s. The classification gate runs this
+ *  read BEFORE the SSE response is even returned; the client's silence
+ *  watchdog aborts at 45s of no bytes, so the worst-case pre-stream window
+ *  must stay safely below it (the deadline race below now hard-bounds the
+ *  legacy chain to the same budget — a fast-failing pool used to hand the
+ *  VL sweep a stage that could run past the budget). */
+// (single source of truth: api/lib/chatbot-deadlines.ts)
 const VISION_READ_TIMEOUT_MS = 30_000;
 /** Minimum description chars before another reader stage — a stage
  *  started with less left is guaranteed to blow the request deadline. */
@@ -274,8 +276,30 @@ async function performVisionRead(
   //    (The second Scout attempt doubled the worst-case read to ~50s and blew
   //    the instant persistence deadline — removed: one scout + VL sweep is
   //    enough redundancy alongside the dynamic pool.)
-  const legacy = await tryLegacyVisionChain(messages, systemPrompt, abortSignal, stageFits);
-  if (legacy) return legacy;
+  //
+  //    ✅ ROOT-CURE (2026-12-11): the legacy stage is now HARD-bounded by the
+  //    read budget. stageFits() only guards the stage ENTRY — a pool that
+  //    failed fast used to hand the VL sweep a stage that could run 4 × 15s
+  //    PAST the budget, stretching the gate's pre-stream window (and the
+  //    user's "thinking" wait) far beyond the plan. The stage now runs on a
+  //    dedicated signal that aborts at the deadline (and on caller abort),
+  //    so every reader fetch underneath honors it too.
+  if (stageFits()) {
+    const stageCtrl = new AbortController();
+    const onCallerAbort = () => stageCtrl.abort();
+    abortSignal?.addEventListener("abort", onCallerAbort, { once: true });
+    const stageTimer = setTimeout(
+      () => stageCtrl.abort(new Error("vision read budget exhausted")),
+      Math.max(0, startedAt + VISION_READ_BUDGET_MS - Date.now()),
+    );
+    try {
+      const legacy = await tryLegacyVisionChain(messages, systemPrompt, stageCtrl.signal, stageFits);
+      if (legacy) return legacy;
+    } finally {
+      clearTimeout(stageTimer);
+      abortSignal?.removeEventListener("abort", onCallerAbort);
+    }
+  }
 
   logger.error("[Chatbot/Vision] ALL vision readers failed — continuing with the honesty note");
   return { ok: false };
@@ -297,7 +321,7 @@ async function tryDynamicVisionPool(
       vision: true,
       preferredModelId: VISION_PRIMARY_READER,
       allowReasoningText: true,
-      gen: { temperature: 0.1, maxTokens: 1500, attemptTimeoutMs: VISION_READ_TIMEOUT_MS, globalBudgetMs: 35_000 },
+      gen: { temperature: 0.1, maxTokens: 1500, attemptTimeoutMs: VISION_READ_TIMEOUT_MS, globalBudgetMs: 30_000 },
       // ✅ ROOT-CURE (2026-11-13): PASS-1 honors the caller's disconnect —
       // a gone client (or hard-cap abort) must not keep burning vision
       // provider quota for up to 45s (same contract as PASS 2).
@@ -355,37 +379,12 @@ async function tryLegacyVisionChain(
   return null;
 }
 
-/** Cache for screen classification results — see api/lib/classification-cache.ts
- * (✅ review fix 2026-12-09: extracted + made pure/unit-testable; keyed by
- * frame-content hash, 10-min TTL, size-capped with sweep). The contract
- * `ElectricalClassification` now lives in electrical-gate.ts (re-exported
- * below for back-compat). */
+/** The contract `ElectricalClassification` lives in electrical-gate.ts
+ *  (re-exported below for back-compat). The per-frame classification cache
+ *  module was removed (2026-12-11): classification now rides the per-request
+ *  memoized two-pass read, so a cross-request frame cache could never skip
+ *  the read it depended on — dead weight. */
 export type { ElectricalClassification };
-
-/** Classification prompt for detecting electrical engineering programs. */
-const ELECTRICAL_CLASSIFICATION_PROMPT = `Analyze this screen image. Is it showing an ELECTRICAL ENGINEERING PROGRAM?
-
-Look for these specific indicators:
-- ETAP (load flow, short circuit, motor starting, transient stability modules)
-- SKM PowerTools (PTW, DAPPER, CAPTOR, Arc Flash modules)
-- DIgSILENT PowerFactory (load flow, short circuit, protection, RMS simulation)
-- PowerWorld Simulator (contingency analysis, voltage stability)
-- Single-line diagrams (SLD) with buses, breakers, transformers, generators
-- Relay coordination screens (TCC curves, relay settings)
-- Cable sizing / voltage drop calculation screens
-- Arc flash analysis / PPE category screens
-- Motor starting / transient stability screens
-- Protection settings (overcurrent, distance, differential)
-- Bus/breaker/transformer data entry forms
-- Load flow result windows (voltage profiles, line loading)
-
-Return ONLY valid JSON:
-{
-  "isElectrical": true/false,
-  "program": "ETAP|SKM|PowerFactory|DIgSILENT|PowerWorld|Other",
-  "confidence": 0.0-1.0,
-  "evidence": ["specific UI elements seen"]
-}`;
 
 /**
  * ✅ Review fix (2026-12-09, sonar S6594/S8786): pure parser for the vision
@@ -428,50 +427,51 @@ export function parseClassification(description: string): ElectricalClassificati
 
 /**
  * Classify a screen image to detect if it's an electrical engineering program.
- * Uses vision model with caching per frame (10-minute TTL, size-capped).
+ *
+ * ✅ ROOT-CURE (2026-12-11, owner report "مشاركة الشاشة لا يرد تحت الضغط"):
+ * the gate used to run its OWN vision sweep on a PRIVATE messages array —
+ * a second full pass over the vision providers for every frame, on top of
+ * the answer pass's own read (the per-request WeakMap could not help: a
+ * different array = different cache key). Every screen-share message paid
+ * TWO vision sweeps, which is exactly what drowned the free vision providers
+ * (429 storms → "busy") and stretched the pre-stream window past the client
+ * watchdog. The classification now rides the SAME two-pass read as the
+ * answer pass, ON THE CALLER'S messages array — ONE vision sweep per request,
+ * memoized for the walk's PASS 1 through the existing WeakMap.
+ *
+ * ✅ TRUE FAIL-OPEN (the comment always promised this, the code never did):
+ * the reader NEVER returns null — a failed read is `{ ok: false }` — so the
+ * old `if (!result)` guard was dead code and an empty description fell
+ * through parseClassification's keyword fallback over `""` →
+ * `isElectrical: false` → the gate REJECTED live frames with NOT_ELECTRICAL
+ * whenever the vision providers were down. A failed read must never reject:
+ * the request passes and the answer pass injects the honesty note instead.
+ *
+ * `messages` is the REQUEST's message array (last user message carries the
+ * frame); `abortSignal` is the caller's disconnect signal — an abandoned
+ * request stops burning vision quota mid-classification.
  */
 export async function classifyScreenContent(
-  dataUrl: string,
-  sessionId: string
+  messages: ChatApiMessage[],
+  sessionId: string,
+  abortSignal?: AbortSignal,
 ): Promise<ElectricalClassification> {
-  const cacheKey = classificationCacheKey(dataUrl);
-  const cached = classificationCacheGet(cacheKey);
-  if (cached) return cached;
-
   try {
-    // Use the existing vision reading function with classification prompt
-    const messages: ChatApiMessage[] = [
-      {
-        role: "user",
-        content: [
-          { type: "text", text: ELECTRICAL_CLASSIFICATION_PROMPT },
-          { type: "image_url", image_url: { url: dataUrl } },
-        ],
-      },
-    ];
-
-    // Use the vision reading pipeline (Groq Scout → OpenRouter VL)
-    const result = await readImageViaVisionModels(messages, "");
-
-    if (!result) {
-      // Fail-open: if vision model returns no result, allow through
-      return { isElectrical: true, program: "Other", confidence: 0.1, evidence: ["no vision result - fail open"] };
+    // The SAME reader the answer pass uses (extraction prompt, screen-capture
+    // variant) — the memoized read is consumed verbatim by PASS 1 afterwards.
+    const read = await readImageViaVisionModels(messages, undefined, true, abortSignal);
+    if (!read.ok) {
+      // Fail-open: a vision outage must NEVER block a screen-share request.
+      return { isElectrical: true, program: "Other", confidence: 0.1, evidence: ["vision read unavailable - fail open"] };
     }
 
-    // ✅ Review fix (2026-12-09): description is optional in the reader result —
-    // guard it before parsing (tsc strict flagged the bare access).
-    const classification = parseClassification(result.description ?? "");
-
-    // Cache for 10 minutes (size-capped — see classification-cache.ts).
-    classificationCacheSet(cacheKey, classification);
-
+    const classification = parseClassification(read.description ?? "");
     logger.info("[Vision] Screen classification", {
       sessionId,
       isElectrical: classification.isElectrical,
       program: classification.program,
       confidence: classification.confidence,
     });
-
     return classification;
   } catch (err) {
     logger.warn("[Vision] Classification failed — fail-open to allow request", { sessionId, error: String(err) });

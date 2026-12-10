@@ -140,10 +140,12 @@ export function liveGroqModels(): string[] {
 // they would either reject the image parts or hallucinate around them.
 export const GROQ_VISION_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct"; // multimodal Llama 4 Scout
 export const OPENROUTER_VISION_MODELS = [
-  "nvidia/nemotron-3.5-super-vl:free",                       // VL = vision-language (1M ctx, free)
-  "google/gemma-4-31b-it:free",                              // multimodal Gemma (vision input)
-  "thinkingmachines/inkling:free",                           // vision + reasoning (1M ctx)
-  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",      // omni (vision input)
+  "nvidia/nemotron-3.5-super-vl:free",                       // VL = vision-language (1M ctx, free) — verified live 2026-12-11
+  "google/gemma-4-31b-it:free",                              // multimodal Gemma (vision input) — verified live 2026-12-11
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",      // omni (vision input) — verified live 2026-12-11
+  // thinkingmachines/inkling:free REMOVED (2026-12-11): retired from the
+  // OpenRouter live catalog — every read burned a dead-id 404 before the
+  // live VL ids were tried.
 ];
 
 // ── TIER 1.5: OpenRouter — Secondary (22-model free cascade) ───────────
@@ -197,32 +199,29 @@ export const NVIDIA_COOLDOWN_MS = 2 * 60_000;
 export const MAX_CONSEC_NVIDIA_FAILS = 5;
 
 // ════════════════════════════════════════════════════════════════════════
-// OPENROUTER MODEL POOL — 22 free models, strongest -> weakest
-// ════════════════════════════════════════════════════════════════════════
-
+// OPENROUTER MODEL POOL — free models, strongest -> weakest
+// ✅ CATALOG REFRESH (2026-12-11, live https://openrouter.ai/api/v1/models):
+// the old static list carried ELEVEN ids OpenRouter has since retired
+// (gpt-oss-120b:free, nemotron-3-super-120b, inkling, inkling-small,
+// minimax-m3.1-flash, dots-3-note, xingchen-xing4.0, laguna-s/xs,
+// north-mini-code, lfm-2.5) — every sweep burned silent 404/410 failures
+// before reaching a live id, and the instant lane's PREFERRED model was
+// among the dead (a wasted 404 on every instant request). Now the pool
+// carries ONLY ids verified alive today; discovery gating prunes any
+// future drift the same way.
 export const AI_MODELS = [
-  // tier 1: strongest free reasoning models first (verified live 2026-10-21)
+  // tier 1: strongest free reasoning models first
   { id: "nvidia/nemotron-3-ultra-550b-a55b:free",           ctx: 1000000, tier: 1 },
-  { id: "nvidia/nemotron-3-super-120b-a12b:free",           ctx: 262144,  tier: 1 },
-  // gpt-oss-120b: strong-Arabic reasoning MoE — the instant lane's preferred
-  // OpenRouter model (must stay in this list for the preferred-branch check;
-  // positioned after nemotron-ultra so the thinking lane keeps its head).
-  { id: "openai/gpt-oss-120b:free",                         ctx: 262144,  tier: 1 },
+  // lightning: nemotron-3.5 fast tier — the instant lane's preferred
+  // OpenRouter model (must stay in this list for the preferred-branch
+  // check; gpt-oss-120b:free — the previous instant preferred — was
+  // retired from the live catalog, see the CATALOG REFRESH note above).
   { id: "nvidia/nemotron-3.5-lightning:free",               ctx: 1000000, tier: 1 },
   { id: "google/gemma-4-31b-it:free",                       ctx: 262144,  tier: 1 },
-  { id: "thinkingmachines/inkling:free",                    ctx: 1048576, tier: 1 },
-  { id: "minimax/minimax-m3.1-flash:free",                  ctx: 1000000, tier: 1 },
 
   { id: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", ctx: 256000, tier: 2 },
-  { id: "thinkingmachines/inkling-small:free",               ctx: 1048576, tier: 2 },
-  { id: "dots-studio/dots-3-note-preview:free",              ctx: 512000,  tier: 2 },
-  { id: "xingchen-agi/xing4.0-29b-a4b:free",                 ctx: 262144,  tier: 2 },
   { id: "nvidia/nemotron-3.5-super-vl:free",                 ctx: 1000000, tier: 2 },
   { id: "google/gemma-4-26b-a4b-it:free",                    ctx: 262144,  tier: 2 },
-  { id: "poolside/laguna-s-2.1:free",                        ctx: 262144,  tier: 2 },
-  { id: "poolside/laguna-xs-2.1:free",                       ctx: 262144,  tier: 2 },
-  { id: "cohere/north-mini-code:free",                       ctx: 256000,  tier: 2 },
-  { id: "liquid/lfm-2.5-2.6b:free",                          ctx: 65536,   tier: 2 },
 ];
 
 // ════════════════════════════════════════════════════════════════════════
@@ -506,14 +505,16 @@ export async function nvidiaFallback(
 // ════════════════════════════════════════════════════════════════════════
 
 export const INSTANT_FAST_MODELS = [
-  "openai/gpt-oss-120b:free",                            // MoE ~5B active — strong Arabic (gemma incident replacement)
-  "xingchen-agi/xing4.0-29b-a4b:free",                   // MoE A4B (live)
-  "minimax/minimax-m3.1-flash:free",                     // flash — built for speed (live)
+  "nvidia/nemotron-3.5-lightning:free",                  // lightning tier — fast (verified live 2026-12-11)
   "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",  // MoE A3B — proven live in prod 2026-10-21
-  "nvidia/nemotron-3.5-lightning:free",                  // lightning tier — fast (live)
-  "thinkingmachines/inkling-small:free",                 // small variant, 1M ctx (live)
-  // NOTE: models are verified against OpenRouter's live free catalog; ids
-  // that drift away now hard-skip (HTTP 404) without burning sweep budget.
+  // ✅ CATALOG REFRESH (2026-12-11, live https://openrouter.ai/api/v1/models):
+  // openai/gpt-oss-120b:free (the old head — strong-Arabic MoE),
+  // xingchen-agi/xing4.0-29b-a4b:free, minimax/minimax-m3.1-flash:free and
+  // thinkingmachines/inkling-small:free were all RETIRED from the live free
+  // catalog — the fast lane led with three consecutive dead-id 404s before
+  // reaching a live model. Google/Gemma ids stay banned from this lane
+  // (2026-10-23 Arabic-spelling incident). Ids that drift away in the
+  // future still hard-skip (HTTP 404) without burning sweep budget.
 ];
 
 // ════════════════════════════════════════════════════════════════════════
