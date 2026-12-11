@@ -1333,6 +1333,13 @@ export function buildUpstreamSSETransform(encoder: TextEncoder, onUsage?: (usage
   const think = new ThinkStreamFilter();
   let buffer = "";
   let usageSeen = false;
+  // ✅ LENGTH-CUT CONTINUATION (owner report 2026-12-11): the terminal
+  // finish_reason is now CAPTURED instead of dropped — every consumer of this
+  // normalized protocol emits `data: {"finish":"length"}` right before its
+  // [DONE], so the stream endpoint can run a bounded continuation chain when
+  // the token cap cut the answer mid-sentence. The event stays internal:
+  // the endpoint's forwarder swallows it, clients never see it.
+  let finishSeen: string | null = null;
   const checkUsage = (parsed: { usage?: unknown }): void => {
     if (usageSeen || !onUsage) return;
     const u = parsed.usage;
@@ -1347,8 +1354,10 @@ export function buildUpstreamSSETransform(encoder: TextEncoder, onUsage?: (usage
   /** Parse one upstream data: line payload and forward its content delta
    *  through the think filter + sanitizer (shared by transform and flush). */
   const forwardDelta = (controller: TransformStreamDefaultController<Uint8Array>, raw: string): void => {
-    const parsed = JSON.parse(raw) as { choices?: { delta?: { content?: string } }[]; usage?: unknown };
+    const parsed = JSON.parse(raw) as { choices?: { delta?: { content?: string }; finish_reason?: unknown }[]; usage?: unknown };
     checkUsage(parsed);
+    const fr = parsed.choices?.[0]?.finish_reason;
+    if (typeof fr === "string" && fr && !finishSeen) finishSeen = fr;
     const content = parsed.choices?.[0]?.delta?.content;
     if (!content) return;
     const safe = think.push(content);
@@ -1379,6 +1388,11 @@ export function buildUpstreamSSETransform(encoder: TextEncoder, onUsage?: (usage
       const tail = think.flush();
       if (tail) {
         try { controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: sanitizeReplyOutput(tail) })}\n\n`)); } catch { /* closed */ }
+      }
+      // ✅ LENGTH-CUT CONTINUATION: surface the captured length-family finish
+      // marker so the endpoint can continue the answer (see isLengthFinish).
+      if (isLengthFinish(finishSeen)) {
+        try { controller.enqueue(encoder.encode(`data: ${JSON.stringify({ finish: "length" })}\n\n`)); } catch { /* closed */ }
       }
       try { controller.enqueue(encoder.encode("data: [DONE]\n\n")); } catch { /* closed */ }
       try { controller.terminate(); } catch { /* terminated */ }
@@ -1685,7 +1699,28 @@ async function peekUpstreamLiveness(body: ReadableStream<Uint8Array>, timeoutMs:
 // looksComplete now lives in finalize-reply.ts (re-exported above) — single
 // source of truth shared with the deterministic truncation policy.
 
-function continuationInstruction(language?: string): string {
+/**
+ * ✅ LENGTH-CUT CONTINUATION (owner report 2026-12-11): a winner stream that
+ * ends with finish_reason = "length" (the OpenAI-compatible max_tokens cap,
+ * plus provider spellings) is PROTOCOL-clean but TEXTUALLY incomplete — the
+ * answer ships mid-sentence and the user had to type "أكمل" to get the rest.
+ * Upstream spellings observed in the wild: "length" (OpenAI/OpenRouter/bynara),
+ * "max_tokens" (some gateways), "max_output_tokens" (Anthropic-style bridges).
+ * The regex deliberately matches ONLY the length family — "stop" / "tool_calls"
+ * / content-filter markers mean something else entirely and must never trigger
+ * a continuation.
+ */
+export const LENGTH_FINISH_RE = /^(length|max_tokens|max_output_tokens)$/i;
+
+/** True when a terminal finish marker means the token cap cut the answer. */
+export function isLengthFinish(finish: string | null | undefined): boolean {
+  return typeof finish === "string" && LENGTH_FINISH_RE.test(finish);
+}
+
+/** Bilingual continuation instruction — the SAME text the internal rescue
+ *  rounds use, exported so the stream endpoint's length-cut continuation
+ *  chain can never drift from the rescue wording. */
+export function continuationInstruction(language?: string): string {
   return language === "en"
     ? "Continue your previous answer EXACTLY from where it stopped — no repetition of anything already written, no preamble, no apologies. Resume mid-sentence if needed."
     : "أكمل إجابتك السابقة من حيث توقفت تماماً — دون تكرار أي كلمة سبق كتابتها، ودون مقدمات أو اعتذارات. تابع من منتصف الجملة إن لزم.";
@@ -2004,6 +2039,13 @@ function buildResilientUpstreamStream(params: {
           await repairPrematureStream(params.req, key, visible, emit);
         }
 
+        // ✅ LENGTH-CUT CONTINUATION: the dynamic-router winner carries its
+        // terminal finish marker to the endpoint seam too — a "length" cut is
+        // protocol-clean (premature=false) so only the endpoint sees it and
+        // runs the bounded continuation chain there (all lanes share that seam).
+        if (isLengthFinish(finish)) {
+          try { controller.enqueue(params.encoder.encode(`data: ${JSON.stringify({ finish: "length" })}\n\n`)); } catch { /* client gone */ }
+        }
         try { controller.enqueue(params.encoder.encode("data: [DONE]\n\n")); } catch { /* client gone */ }
         try { controller.close(); } catch { /* already closed */ }
       })();
