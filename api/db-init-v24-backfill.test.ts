@@ -185,6 +185,20 @@ describe("audit run-4 — env→DB provider key sync (executed)", () => {
     expect(calls).toHaveLength(0); // the randomized-ciphertext bug would UPDATE here
   });
 
+  // ✅ OWNER DIRECTIVE (2026-12-11): a built-in env-seeded provider whose key
+  // matches env but whose row sat DISABLED (the owner's early bynara dashboard
+  // row from the "token not working" saga) must rejoin the cascade.
+  it("re-enables a DISABLED built-in row whose key already matches env", async () => {
+    const current = encryptPlatformAiKeyAtRest("sk-env-groq-99");
+    const { conn, calls } = syncConn([[{ id: 11, apiKey: current, enabled: 0 }]]);
+    await syncEnvProviderKeysIntoDb(conn);
+    const reenable = calls.find((c) => c.sql.includes("SET enabled = TRUE"));
+    expect(reenable).toBeTruthy();
+    expect(reenable?.params?.[0]).toBe(11);
+    // no key rewrite — the stored key already matches env
+    expect(calls.some((c) => c.sql.includes("apiKey = ?"))).toBe(false);
+  });
+
   it("skips providers whose env key is empty (no insert, no update)", async () => {
     // only GROQ_API_KEY is set in the env mock — kilocode/nvidia/openrouter skipped
     const { conn, calls } = syncConn([]);
