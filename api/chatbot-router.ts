@@ -25,6 +25,11 @@ import { containsPromptLeak, promptLeakRefusal } from "./lib/chatbot-prompts.js"
 import { parseScreenContext } from "./lib/chatbot-screen.js";
 import { extractRoutingSignal } from "./lib/chatbot-skillnet.js";
 import { classifyScreenContent } from "./lib/chatbot-vision.js";
+// ✅ LENGTH-CUT CONTINUATION (owner report 2026-12-11): the endpoint seam runs
+// a bounded continuation chain when a winner's upstream hit the token cap
+// (finish_reason "length") mid-answer — the owner no longer has to type
+// "أكمل" to get the rest of a long reply.
+import { continuationInstruction, isLengthFinish } from "./lib/ai-router.js";
 import {
   checkElectricalQuestion,
   coerceElectricalProgram,
@@ -37,7 +42,9 @@ import {
 } from "./lib/chatbot-deadlines.js";
 import { getClientIpFromHono as getChatbotIp } from "./lib/client-ip";
 import { getCourseCatalogLiteText, getCourseCatalogText } from "./lib/course-catalog.js";
-import { type FinalizedReply, finalizeReply, opaqueModelKey } from "./lib/finalize-reply.js";
+// ✅ LENGTH-CUT CONTINUATION: looksComplete gates the chain — a reply that
+// already ends like a finished sentence is never force-continued (junk guard).
+import { type FinalizedReply, finalizeReply, looksComplete, opaqueModelKey } from "./lib/finalize-reply.js";
 import {
   DAILY_IMAGE_LIMIT,
   DAILY_SCREEN_FRAME_LIMIT,
@@ -868,6 +875,10 @@ chatbotRouter.post("/stream", async (c) => {
   let sseCarry = "";
   const decoder = new TextDecoder();
   const forwardEncoder = new TextEncoder();
+  // ✅ LENGTH-CUT CONTINUATION: the winner's terminal finish marker — captured
+  // from the internal `data: {"finish":"length"}` event and NEVER forwarded
+  // to the client (the endpoint owns the only events the client may see).
+  let winnerFinish: string | null = null;
   // ✅ SECURITY FIX (pre-launch audit run-2, chatbot.prompt-leak) + ✅
   // ARCH-AUDIT FIX (stream leak gate could not retract streamed fragments):
   // the forwarder now holds back the last LEAK_TAIL_CHARS chars and only
@@ -931,8 +942,12 @@ chatbotRouter.post("/stream", async (c) => {
         const trimmed = line.trim();
         if (!trimmed.startsWith("data: ") || trimmed === "data: [DONE]") continue;
         try {
-          const parsed = JSON.parse(trimmed.slice(6)) as { text?: string; error?: string };
+          const parsed = JSON.parse(trimmed.slice(6)) as { text?: string; error?: string; finish?: string };
           if (typeof parsed.text === "string") out += handleWinnerTextEvent(parsed.text);
+          // ✅ LENGTH-CUT CONTINUATION: the terminal finish marker is recorded
+          // (for the endpoint's continuation chain) and swallowed — it must
+          // never reach the client, which only ever sees text/model/error.
+          if (typeof parsed.finish === "string" && parsed.finish) winnerFinish = parsed.finish;
           // parsed.error events are NOT forwarded: the endpoint decides when
           // (and whether) to surface a soft-busy note after its own retries.
         } catch { /* malformed line — skip */ }
@@ -1070,13 +1085,16 @@ chatbotRouter.post("/stream", async (c) => {
         const keepWalking = (): boolean => !timeoutController.signal.aborted && !served && Date.now() < deadline;
 
         /** One persistence round: race the walk against the remaining-time
-         * timer; the losing branch (timer + abort listener) is cleaned up. */
-        const raceWalkRound = async (round: number, remaining: number): Promise<StreamResult | null> => {
+         * timer; the losing branch (timer + abort listener) is cleaned up.
+         * ✅ LENGTH-CUT CONTINUATION: generalized to race ANY walk promise —
+         * continuation rounds share the exact deadline/abort semantics of the
+         * persistence rounds (S3776: one race implementation, two callers). */
+        const raceWithDeadline = async (task: Promise<StreamResult | null>, remaining: number): Promise<StreamResult | null> => {
           let timerId: ReturnType<typeof setTimeout> | null = null;
           let onAbort: (() => void) | null = null;
           try {
             return await Promise.race<StreamResult | null>([
-              runWalk(round),
+              task,
               new Promise<null>((resolve) => {
                 timerId = setTimeout(() => resolve(null), remaining);
                 onAbort = () => resolve(null);
@@ -1090,6 +1108,8 @@ chatbotRouter.post("/stream", async (c) => {
             if (onAbort) timeoutController.signal.removeEventListener("abort", onAbort);
           }
         };
+        const raceWalkRound = (round: number, remaining: number): Promise<StreamResult | null> =>
+          raceWithDeadline(runWalk(round), remaining);
 
         /** Pump the winner's content stream through the leak-gated forwarder
          * (S3776: extracted from start — identical read loop and teardown). */
@@ -1158,6 +1178,61 @@ chatbotRouter.post("/stream", async (c) => {
           if (chatUser) persistRoundSafe(chatUser.id, messages, vision, accumulatedReply.trim(), opaqueModelKey(model), mode);
         };
 
+        /** ── ✅ LENGTH-CUT CONTINUATION CHAIN (owner report 2026-12-11) ──
+         *  A winner whose upstream hit the max_tokens cap ships a
+         *  PROTOCOL-clean but TEXTUALLY incomplete answer (mid-sentence cut —
+         *  the owner had to type "أكمل" to get the rest). The endpoint owns
+         *  the client terminator, so THIS seam continues the answer: the
+         *  accumulated partial goes back as an assistant prefill with the
+         *  bilingual continue-instruction, re-walked through getStreamResponse
+         *  (BYOK winners keep the user's own model; platform winners re-walk
+         *  the cascade whose lastWorking pin re-picks the proven model first).
+         *  Every continuation streams through the SAME leak-gated forwarder —
+         *  the repair types itself out live, and citations + persistence see
+         *  the FULL reply. Guards: bounded rounds (2), mode deadline + the
+         *  endpoint hard cap, leak tripwire, no-progress stop, and
+         *  looksComplete (a reply that already ends like a finished sentence
+         *  is never force-continued — junk guard). */
+        const MAX_LENGTH_CONTINUATIONS = 2;
+        const runLengthContinuation = async (winnerModel: string): Promise<void> => {
+          for (let cont = 0; cont < MAX_LENGTH_CONTINUATIONS; cont++) {
+            if (leakDetected || closed || timeoutController.signal.aborted || Date.now() >= deadline) return;
+            if (!isLengthFinish(winnerFinish)) return;
+            const reply = accumulatedReply.trim();
+            if (!reply || looksComplete(reply)) return;
+            winnerFinish = null; // re-armed per continuation pump
+            const contMessages: ChatApiMessage[] = [
+              ...messages,
+              { role: "assistant", content: reply },
+              { role: "user", content: continuationInstruction(language) },
+            ];
+            const contResult = await raceWithDeadline(
+              getStreamResponse({
+                messages: contMessages,
+                language,
+                mode,
+                catalog,
+                catalogMode: courseIntent ? ("full" as const) : ("lite" as const),
+                // Continuation is TEXT-only: the answer already carries the
+                // image/screen analysis — re-arming vision would re-read it.
+                vision: false,
+                historySummary: historySummary ?? undefined,
+                preferLegacy: false,
+                abortSignal: timeoutController.signal,
+                byok: winnerModel.startsWith("byok:") ? userByok : null,
+              }),
+              deadline - Date.now(),
+            );
+            if (!contResult || "error" in contResult || closed || timeoutController.signal.aborted) return;
+            const before = accumulatedReply;
+            await pumpWinnerStream(contResult.stream);
+            flushAndEmitWinnerTail();
+            // No visible progress (empty/failed continuation) — stop the chain;
+            // what was already delivered stays on screen (never worse).
+            if (accumulatedReply.trim().length <= before.trim().length) return;
+          }
+        };
+
         /** ── Winner — model event first, then pump the content stream ──
          * ✅ ARCH-AUDIT FIX: the wire model field is an opaque key — the
          * never-name-providers contract is enforced in code, not just in the
@@ -1165,9 +1240,14 @@ chatbotRouter.post("/stream", async (c) => {
         const serveWinner = async (winner: Extract<StreamResult, { stream: ReadableStream<Uint8Array> }>): Promise<boolean> => {
           safeEnqueue(encoder.encode(`data: ${JSON.stringify({ model: opaqueModelKey(winner.model) })}\n\n`));
           leakTail = ""; // per-round hold-back state (defensive reset)
+          winnerFinish = null; // per-winner finish marker (defensive reset)
 
           await pumpWinnerStream(winner.stream);
           flushAndEmitWinnerTail();
+          // ✅ LENGTH-CUT CONTINUATION: finish the answer BEFORE citations /
+          // persistence — the enforced citations and the persisted history
+          // must describe the COMPLETE reply, not the token-capped fragment.
+          await runLengthContinuation(winner.model);
           emitEnforcedCitations();
 
           const reply = accumulatedReply.trim();
