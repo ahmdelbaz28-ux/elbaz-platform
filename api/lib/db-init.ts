@@ -122,8 +122,21 @@ export async function syncEnvProviderKeysIntoDb(conn: DbMigrationConn): Promise<
   for (const [slug, key] of envKeys) {
     if (!key) continue;
     try {
-      const rows = (await conn.query("SELECT id, apiKey, enabled FROM `aiProviders` WHERE slug = ? LIMIT 1", [slug])) as unknown; // NOSONAR: intentional sequential/throttled processing — probe-then-act per provider on a shared connection
-      const row = (Array.isArray(rows) ? (rows as { id: number; apiKey: string; enabled: number }[]) : [])[0];
+      // ✅ ROOT-CURE (2026-12-11 production boot log): mysql2 resolves
+      // conn.query to a [rows, fieldPackets] TUPLE. The old naive cast
+      // (`Array.isArray(rows) ? rows as Row[] : []`) read the ROWS ARRAY as a
+      // single row, so `row.id`/`row.apiKey` were undefined on every boot:
+      // existing rows took the rotate branch and bound `undefined` (mysql2
+      // "Bind parameters must not contain undefined" — the per-slug warning in
+      // every Space boot log), and a MISSING provider (first seed) skipped the
+      // INSERT and crashed the same way — the bynara row could never land.
+      // The mock-conn tests hid this because they returned bare rows arrays;
+      // they now mirror the real tuple shape (db-init-v24-backfill.test.ts).
+      const raw = (await conn.query("SELECT id, apiKey, enabled FROM `aiProviders` WHERE slug = ? LIMIT 1", [slug])) as unknown; // NOSONAR: intentional sequential/throttled processing — probe-then-act per provider on a shared connection
+      const list = (Array.isArray(raw) && raw.length === 2 && Array.isArray(raw[0]) && Array.isArray(raw[1]))
+        ? (raw[0] as { id: number; apiKey: string; enabled: number }[])
+        : ((Array.isArray(raw) ? raw : []) as { id: number; apiKey: string; enabled: number }[]);
+      const row = list[0];
       if (!row) {
         // Existing deployment that never had this provider (first-run
         // seeding only fires on an EMPTY table): create it now from the
@@ -161,12 +174,24 @@ export async function syncEnvProviderKeysIntoDb(conn: DbMigrationConn): Promise<
  * tolerate-and-continue error behavior with a fake conn.
  */
 export async function migrateV24SecretEncryptionBackfill(conn: DbMigrationConn): Promise<{ totpRows: number; keyRows: number }> {
+  // ✅ ROOT-CURE (2026-12-11, same tuple bug as syncEnvProviderKeysIntoDb):
+  // mysql2 resolves query() to a [rows, fieldPackets] TUPLE — the naive cast
+  // iterated the rows ARRAY and the fields array as if they were rows, so
+  // row.id was undefined and every UPDATE bound `undefined` (mysql2 throw) →
+  // the backfill silently migrated ZERO rows on every production boot. Parse
+  // the tuple first (same contract as rowsOf / firstResultRow).
+  const queryRows = (raw: unknown): { id: number }[] => {
+    if (Array.isArray(raw) && raw.length === 2 && Array.isArray(raw[0]) && Array.isArray(raw[1])) {
+      return raw[0] as { id: number }[];
+    }
+    return (Array.isArray(raw) ? raw : []) as { id: number }[];
+  };
   let totpRows = 0;
   try {
     const rows = (await conn.query(
       "SELECT id, totpSecret FROM `users` WHERE totpSecret IS NOT NULL AND totpSecret NOT LIKE 'v1.%'",
     )) as unknown;
-    for (const row of Array.isArray(rows) ? (rows as { id: number; totpSecret: string }[]) : []) {
+    for (const row of queryRows(rows) as { id: number; totpSecret: string }[]) {
       await conn.execute("UPDATE `users` SET totpSecret = ? WHERE id = ?", [
         encryptTotpSecretAtRest(row.totpSecret),
         row.id,
@@ -181,7 +206,7 @@ export async function migrateV24SecretEncryptionBackfill(conn: DbMigrationConn):
     const keyRowList = (await conn.query(
       "SELECT id, apiKey FROM `aiProviders` WHERE apiKey IS NOT NULL AND apiKey <> '' AND apiKey NOT LIKE 'v1.%'",
     )) as unknown;
-    for (const row of Array.isArray(keyRowList) ? (keyRowList as { id: number; apiKey: string }[]) : []) {
+    for (const row of queryRows(keyRowList) as { id: number; apiKey: string }[]) {
       await conn.execute("UPDATE `aiProviders` SET apiKey = ? WHERE id = ?", [
         encryptPlatformAiKeyAtRest(row.apiKey),
         row.id,
