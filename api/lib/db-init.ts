@@ -119,6 +119,14 @@ export async function syncEnvProviderKeysIntoDb(conn: DbMigrationConn): Promise<
     ["openrouter", env.OPENROUTER_API_KEY || process.env.OPENROUTER_API_KEY || process.env.CHATBOT_API_KEY || ""],
     ["groq", env.GROQ_API_KEY || process.env.GROQ_API_KEY || ""],
   ];
+  // ✅ BOOT DIAGNOSTIC (owner incident 2026-12-11: the sync produced NO log
+  // lines at all on one boot and a missing provider could not be told apart
+  // from an empty env key). Logs the PRESENCE of each env key — names and
+  // set/empty only, NEVER a value — so the next boot is self-explaining.
+  logger.info(
+    "[DB] env→DB key sync sources",
+    { keys: envKeys.map(([slug, key]) => `${slug}:${key ? "set" : "EMPTY"}`).join(",") },
+  );
   for (const [slug, key] of envKeys) {
     if (!key) continue;
     try {
