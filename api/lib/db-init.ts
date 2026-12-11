@@ -166,12 +166,43 @@ export async function syncEnvProviderKeysIntoDb(conn: DbMigrationConn): Promise<
         await conn.execute("UPDATE `aiProviders` SET apiKey = ?, enabled = TRUE, status = 'unknown', lastError = NULL WHERE id = ?", [encryptPlatformAiKeyAtRest(key), row.id]); // NOSONAR: intentional sequential/throttled processing — per-provider key sync on a shared connection
         logger.info(`[DB] env key synced into aiProviders row "${slug}" (key rotated at the provider source)`);
       } else if (!row.enabled) {
-        // Key matches but the row was left disabled — keep the owner's
-        // explicit toggle (do NOT re-enable silently).
+        // ✅ OWNER DIRECTIVE (2026-12-11): a built-in env-seeded provider with
+        // a MATCHING key is owner-intent ACTIVE. Live incident: the owner's
+        // earlier bynara dashboard row (created during the "token not working"
+        // saga) sat DISABLED, so the env→DB sync stayed silent forever, bynara
+        // never joined the cascade and discovery never ran for it. Built-in
+        // slugs (envDefaults) are re-enabled — custom admin-only providers are
+        // still never touched — and every re-enable is logged loudly so the
+        // owner keeps full visibility.
+        if (envDefaults[slug]) {
+          await conn.execute("UPDATE `aiProviders` SET enabled = TRUE WHERE id = ?", [row.id]); // NOSONAR: intentional sequential/throttled processing — per-provider re-enable on a shared connection
+          logger.info(`[DB] env-seeded provider "${slug}" re-enabled (key matches env, row was disabled — owner directive 2026-12-11)`);
+        }
       }
     } catch (syncErr) {
       logger.warn("[DB] env key sync warning", { slug, error: (syncErr as Error).message });
     }
+  }
+
+  // ✅ BOOT DIAGNOSTIC (owner incident 2026-12-11): pin the post-sync state of
+  // every provider row — slug / enabled / priority / hasKey / status. Values
+  // (keys, baseUrls) are NEVER logged; this makes "why is provider X not in
+  // the cascade" answerable from the Space log alone.
+  try {
+    const stateRows = (await conn.query(
+      "SELECT slug, enabled, priority, status, (apiKey IS NOT NULL AND apiKey <> '') AS hasKey FROM `aiProviders` ORDER BY priority ASC, id ASC",
+    )) as unknown;
+    const list = (Array.isArray(stateRows) && stateRows.length === 2 && Array.isArray(stateRows[0]) && Array.isArray(stateRows[1]))
+      ? (stateRows[0] as Record<string, unknown>[])
+      : ((Array.isArray(stateRows) ? stateRows : []) as Record<string, unknown>[]);
+    if (list.length > 0) {
+      const summary = list
+        .map((r) => `${String(r.slug)}[${String(r.enabled) === "1" || r.enabled === 1 || r.enabled === true ? "ON" : "OFF"} p${String(r.priority)} k${Number(r.hasKey) ? "Y" : "N"} ${String(r.status ?? "?")}]`)
+        .join(" ");
+      logger.info("[DB] provider rows after env sync", { providers: summary });
+    }
+  } catch (diagErr) {
+    logger.warn("[DB] provider-rows diagnostic warning", { error: (diagErr as Error).message });
   }
 }
 
