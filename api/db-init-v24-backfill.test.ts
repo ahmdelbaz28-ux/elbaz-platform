@@ -23,7 +23,7 @@ import { describe, expect, it, vi } from "vitest";
 // the sync function falls back to process.env when the validated env field is
 // empty — zero the CI-injected keys so the mock env is the sole source
 vi.hoisted(() => {
-  for (const k of ["KILOCODE_API_KEY", "NVIDIA_API_KEY", "OPENROUTER_API_KEY", "CHATBOT_API_KEY"]) {
+  for (const k of ["KILOCODE_API_KEY", "NVIDIA_API_KEY", "OPENROUTER_API_KEY", "CHATBOT_API_KEY", "BYNARA_API_KEY"]) {
     delete process.env[k];
   }
 });
@@ -38,6 +38,7 @@ vi.mock("./lib/env.js", () => ({
     isProduction: false,
     KILOCODE_API_KEY: "",
     NVIDIA_API_KEY: "",
+    BYNARA_API_KEY: "",
     OPENROUTER_API_KEY: "",
     GROQ_API_KEY: "sk-env-groq-99",
   },
@@ -49,18 +50,21 @@ type Row = Record<string, unknown>;
 function fakeConn(totpRows: Row[], keyRows: Row[], failTable?: "totp" | "keys") {
   const updates: { sql: string; params: unknown[] }[] = [];
   const conn = {
-    // migrateV24 treats the query result as the rows array itself
-    // (Array.isArray(rows) ? rows : []).
+    // ✅ Production parity (root-cure 2026-12-11): mysql2 resolves query()
+    // to a [rows, fieldPackets] TUPLE. The previous mock returned bare rows
+    // arrays, which hid the tuple-shape bug (the backfill iterated the rows
+    // array itself as a "row" and bound `undefined` on every production boot,
+    // silently migrating ZERO rows). The mock now mirrors the real shape.
     async query(sql: string) {
       if (sql.includes("totpSecret")) {
         if (failTable === "totp") throw new Error("totp table missing");
-        return totpRows;
+        return [totpRows, []];
       }
       if (sql.includes("aiProviders")) {
         if (failTable === "keys") throw new Error("aiProviders missing");
-        return keyRows;
+        return [keyRows, []];
       }
-      return [];
+      return [[], []];
     },
     async execute(sql: string, params: unknown[]) {
       updates.push({ sql, params });
@@ -128,7 +132,12 @@ function syncConn(rowsByCall: SyncRow[][]) {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars -- fake conn signature parity
     async query(_sql: string, _params?: unknown[]) {
       const rows = rowsByCall[i++] ?? [];
-      return rows;
+      // ✅ Production parity (root-cure 2026-12-11): mysql2 resolves query()
+      // to a [rows, fieldPackets] TUPLE. The previous mock returned bare rows
+      // arrays, which hid the tuple-shape bug that made row.id undefined and
+      // bound `undefined` into the UPDATE on every production boot (and
+      // blocked the missing-provider INSERT — bynara could never land).
+      return [rows, []];
     },
     async execute(sql: string, params?: unknown[]) {
       calls.push({ sql, params });
