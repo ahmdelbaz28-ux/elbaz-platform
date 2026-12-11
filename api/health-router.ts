@@ -242,6 +242,7 @@ async function checkEmail(): Promise<HealthCheckSnapshot> {
 function checkAi(): HealthCheckSnapshot {
   const providerMap: Array<[string, string | undefined]> = [
     ["kilo", env.KILOCODE_API_KEY],
+    ["bynara", env.BYNARA_API_KEY],
     ["openrouter", env.OPENROUTER_API_KEY],
     ["nvidia", env.NVIDIA_API_KEY],
     ["groq", env.GROQ_API_KEY],
@@ -528,6 +529,12 @@ healthRouter.get("/health/providers", async (c) => {
 
   const rows: ProviderProbeRow[] = await Promise.all([
     probeAuthChat("kilo", env.KILOCODE_API_KEY, "https://ai-gateway.kilo.ai/api/v1", "Qwen/Qwen3-235B-A22B-Instruct"),
+    // ✅ OWNER REQUIREMENT (2026-12-11): bynara joined the seeded cascade —
+    // its /models REQUIRES auth, so the read-only GET is a REAL key check.
+    probeAuthGet("bynara", env.BYNARA_API_KEY, "https://router.bynara.id/v1/models", (body) => {
+      const n = Array.isArray((body as { data?: unknown[] } | null)?.data) ? (body as { data: unknown[] }).data.length : 0;
+      return n ? `${n} models visible` : "key accepted";
+    }),
     probeAuthGet("openrouter", env.OPENROUTER_API_KEY, "https://openrouter.ai/api/v1/auth/key"),
     probeAuthChat("nvidia", env.NVIDIA_API_KEY, "https://integrate.api.nvidia.com/v1", "ibm/granite-3.0-8b-instruct"),
     probeAuthGet("groq", env.GROQ_API_KEY, "https://api.groq.com/openai/v1/models", (body) => {
