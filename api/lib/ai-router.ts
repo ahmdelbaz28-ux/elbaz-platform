@@ -533,6 +533,10 @@ export async function discoverProviderModels(provider: Pick<AiProvider, "id" | "
 
     if (resp.status === 401 || resp.status === 403) {
       await markProviderAuthFail(provider.id);
+      // ✅ VISIBILITY (2026-12-11 incident): this branch used to fail in
+      // TOTAL silence (DB mirror only) — a dead auth lane was invisible in
+      // the boot log for days.
+      logger.warn("[AiRouter] discovery auth-rejected — check the provider key", { provider: provider.slug, status: resp.status });
       return { ok: false, found: 0, chat: 0, vision: 0, free: 0, error: "مفتاح API مرفوض من المزود (401/403) — تأكد من صحة المفتاح" };
     }
     if (!resp.ok) {
@@ -569,9 +573,18 @@ export async function discoverAllProviders(): Promise<void> {
     const getDb = await lazyGetDb();
     const db = getDb();
     const providers = await db.select().from(aiProviders).where(eq(aiProviders.enabled, true));
-    // Per-provider discovery calls are independent (one GET /models each,
-    // no ordering dependency) — run them concurrently.
-    await Promise.all(providers.filter((p) => p.apiKey).map((p) => discoverProviderModels(p)));
+    // ✅ ROOT-CURE (2026-12-11, at-rest v24 regression): the rows carry the
+    // ENCRYPTED at-rest key — discovery must decrypt at this data-access
+    // boundary EXACTLY like loadPool. With the raw ciphertext every
+    // auth-required /models endpoint (groq, bynara) answered 401, the
+    // provider was marked dead and its 10-minute auth cooldown skipped the
+    // whole lane after EVERY boot; the open-catalog providers (kilo/nvidia/
+    // openrouter) masked the bug because their GET /models needs no auth.
+    await Promise.all(
+      providers
+        .filter((p) => p.apiKey)
+        .map((p) => discoverProviderModels({ ...p, apiKey: decryptPlatformAiKeyAtRest(p.apiKey) ?? "" })),
+    );
   } catch (err) {
     logger.warn("[AiRouter] discoverAllProviders failed", { error: String(err) });
   }
