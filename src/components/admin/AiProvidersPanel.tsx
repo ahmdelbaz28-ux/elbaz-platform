@@ -153,7 +153,9 @@ export function AiProvidersPanel() {
   const catalog: CatalogEntry[] = (data?.catalog || []) as unknown as CatalogEntry[];
 
   const stats = useMemo(() => {
-    const allModels = providers.flatMap((p) => p.models);
+    // ✅ DEFENSE-IN-DEPTH: a provider row without a models array must not
+    // crash the whole AI tab (same guard contract as health.events).
+    const allModels = providers.flatMap((p) => Array.isArray(p.models) ? p.models : []);
     return {
       providers: providers.length,
       healthy: providers.filter((p) => p.status === "healthy" && p.enabled).length,
@@ -270,7 +272,7 @@ export function AiProvidersPanel() {
               </div>
             </div>
 
-            {p.models.length > 0 && (
+            {(p.models || []).length > 0 && (
               <div className="overflow-x-auto">
                 {/* ✅ RESPONSIVE (owner report 2026-12-01): 6 columns — scrolls
                     inside its card on phones instead of stretching the page. */}
@@ -286,7 +288,7 @@ export function AiProvidersPanel() {
                     </tr>
                   </thead>
                   <tbody>
-                    {p.models.map((m) => (
+                    {(p.models || []).map((m) => (
                       <tr key={m.id} className="border-b border-border/40 last:border-0 hover:bg-[rgba(6,182,212,0.02)] transition-colors">
                         <td className="p-2.5 font-mono text-xs text-foreground max-w-[340px] truncate" title={m.modelId}>{m.modelId}</td>
                         <td className="p-2.5">
@@ -323,7 +325,7 @@ export function AiProvidersPanel() {
               </div>
             )}
 
-            {p.enabled && p.models.length === 0 && (
+            {p.enabled && (p.models || []).length === 0 && (
               <div className="p-3 text-xs text-text-muted flex items-center gap-2">
                 <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
                 {isRTL ? "لا نماذج مكتشفة — اضغط زر الفحص (الرادار) لاكتشاف نماذج هذا المفتاح تلقائياً" : "No models discovered — hit the radar button to auto-discover this key's models"}
@@ -334,7 +336,11 @@ export function AiProvidersPanel() {
       </div>
 
       {/* ── Live router events ── */}
-      {health && health.events.length > 0 && (
+      {/* ✅ DEFENSE-IN-DEPTH (owner full-admin-clickthrough 2026-12-14): the
+          events array is optional-guarded — a partial health snapshot must
+          degrade to "no events block", never crash the whole AI tab
+          (a malformed payload used to blank /admin into the ErrorBoundary). */}
+      {health && Array.isArray(health.events) && health.events.length > 0 && (
         <div className="rounded-xl border border-border bg-primary p-4">
           <h2 className="text-sm font-bold text-foreground mb-2 flex items-center gap-2"><Eye className="h-4 w-4 text-[#06b6d4]" />{pick(isRTL, "أحداث الموجّه الحية", "Live router events")}</h2>
           <div className="space-y-1 max-h-56 overflow-y-auto">

@@ -399,6 +399,7 @@ if (stubDashboardProc(proc, res)) return true;
 // ReferenceError and every later spec failed with ECONNREFUSED. The suite
 // could never run green past the notifications composer test.
 if (stubAdminProc(proc, res, input)) return true;
+if (stubAdminExtrasProc(proc, res, input)) return true;
 return false; // not stubbed here — fall through to the generic 404
 }
 
@@ -557,6 +558,109 @@ switch (proc) {
 }
 
 // ── Admin dashboard procedures (admin E2E) ───────────────────────────────────
+// ✅ OWNER REPORT 2026-12-14 (promo-delete-stays-in-list): mutable promo fixtures
+// mirroring the REAL promo.list wire shape (id serialized as a STRING, exactly
+// like promo-tsrp-router.ts) + the REAL delete semantics of the fixed API:
+//   • a code with NO usage history is hard-deleted (row disappears),
+//   • a code WITH usage history is deactivated (row stays → status "inactive").
+// promo.delete records the wire input so the E2E can pin the ROOT-FIX contract:
+// the mutation must carry a real NUMBER id (the old bug — a string id into a
+// z.number() schema — failed validation and never deleted anything).
+const STUB_PROMO_SEED = [
+  {
+    id: "101", code: "WELCOME-CYDFZC", discount: 5, type: "percentage",
+    maxUses: 100, usedCount: 0, status: "active", isActive: true,
+    validFrom: "2026-12-01T00:00:00.000Z", validUntil: "2027-12-31T00:00:00.000Z",
+    createdAt: "2026-12-01T10:00:00.000Z",
+  },
+  {
+    id: "102", code: "SWEEPVZPHAE", discount: 10, type: "percentage",
+    maxUses: 5, usedCount: 3, status: "active", isActive: true,
+    validFrom: "2026-11-01T00:00:00.000Z", validUntil: "2027-01-31T00:00:00.000Z",
+    createdAt: "2026-11-01T10:00:00.000Z",
+  },
+];
+let stubPromoCodes = STUB_PROMO_SEED.map((r) => ({ ...r }));
+const stubPromoTelemetry = { deleteCalls: [], createCalls: [], updateCalls: [], promotionDeleteCalls: [] };
+const STUB_PROMOTIONS = [
+  {
+    id: 1, titleEn: "Winter offer", titleAr: "عرض الشتاء",
+    subtitleEn: "Save 20%", subtitleAr: "وفر 20%",
+    discountText: "20% OFF", ctaTextEn: "Browse", ctaTextAr: "تصفح",
+    ctaUrl: "/courses", startsAt: "2026-12-01T00:00:00.000Z", endsAt: "2027-01-31T00:00:00.000Z",
+    bgGradientFrom: "#06b6d4", bgGradientTo: "#8b5cf6", textColor: "#ffffff",
+    position: "top", showCountdown: true, isActive: true, createdAt: "2026-12-05T09:00:00.000Z",
+  },
+];
+const STUB_THEMES = [
+  { id: "1", slug: "midnight", name: "Midnight", primaryColor: "#06b6d4", secondaryColor: "#8b5cf6", accentColor: "#22d3ee", bgColor: "#0a0f1a", textColor: "#e2e8f0", cardBgColor: "#111827", borderColor: "#1e2d3d", isActive: true, createdAt: "2026-10-01T00:00:00.000Z" },
+];
+const STUB_ARTICLES = [
+  { id: 1, slug: "etap-demand-factor", titleAr: "معامل الطلب في ETAP", titleEn: "Demand Factor in ETAP", excerptAr: null, excerptEn: null, contentAr: "شرح كامل", contentEn: null, coverImage: null, category: "كهرباء القوى", tags: null, authorName: "أحمد الباز", isPublished: true, viewCount: 42, readMinutes: 5, sortOrder: 0, publishedAt: "2026-11-20T00:00:00.000Z", createdAt: "2026-11-20T00:00:00.000Z", updatedAt: "2026-11-20T00:00:00.000Z" },
+];
+const STUB_FAQ = [
+  { id: 1, questionAr: "كيف أشتري كورس؟", questionEn: "How do I buy a course?", answerAr: "من صفحة الكورس.", answerEn: "From the course page.", isPublished: true, sortOrder: 0, createdAt: "2026-11-01T00:00:00.000Z" },
+];
+const STUB_REVIEWS = [
+  { id: 1, courseId: 1, userId: 2, username: "mohamed", rating: 5, comment: "شرح ممتاز", isPublished: true, createdAt: "2026-11-15T00:00:00.000Z" },
+];
+const STUB_COMMENTS = [
+  { id: 1, userId: 2, username: "mohamed", content: "سؤال عن الدرس الثالث", isHidden: false, isPinned: false, createdAt: "2026-11-18T00:00:00.000Z" },
+];
+const STUB_ADMIN_TICKETS = [
+  { id: 1, userId: 2, username: "mohamed", subject: "مشكلة في الفيديو", status: "open", priority: "normal", createdAt: "2026-12-10T00:00:00.000Z", updatedAt: "2026-12-10T00:00:00.000Z" },
+];
+const STUB_TICKET_REPLIES = [
+  { id: 1, ticketId: 1, authorId: 1, authorRole: "admin", content: "جاري الفحص", createdAt: "2026-12-10T01:00:00.000Z" },
+];
+const STUB_ADMIN_COURSES = [
+  { id: 1, slug: "etap-basics", titleEn: "ETAP Basics", titleAr: "أساسيات ETAP", descriptionEn: "Intro", descriptionAr: "مقدمة", shortDescEn: null, shortDescAr: null, thumbnailUrl: null, price: 500, currency: "EGP", isFeatured: true, isPublished: true, level: "beginner", category: 1, studentCount: 120, createdAt: "2026-10-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" },
+];
+const STUB_ADMIN_CATEGORIES = [
+  { id: 1, slug: "power", nameEn: "Power", nameAr: "قوى كهربية", icon: "zap", sortOrder: 0, courseCount: 4 },
+];
+const STUB_ADMIN_LESSONS = [
+  { id: 101, courseId: 1, titleEn: "One-line diagram", titleAr: "المخطط الأحادي", descriptionEn: null, descriptionAr: null, videoUrl: "yt:abc123", durationMinutes: 12, sortOrder: 0, isFree: true, isPublished: true },
+];
+const STUB_ADMIN_TESTIMONIALS = [
+  { id: 1, nameAr: "مصطفى", nameEn: "Mostafa", roleAr: "مهندس قوى", roleEn: "Power engineer", contentAr: "أفضل كورس ETAP", contentEn: "Best ETAP course", rating: 5, isPublished: true, createdAt: "2026-11-02T00:00:00.000Z" },
+];
+const STUB_CHATBOT_FEEDBACK = {
+  items: [
+    { id: 1, sessionId: "s-1", rating: "up", messageAr: "إجابة دقيقة", messageEn: "Accurate answer", userText: "كيف أضبط Demand Factor؟", assistantText: "من Load Editor...", createdAt: "2026-12-12T00:00:00.000Z" },
+  ],
+  stats: { up: 34, down: 3, total: 37 },
+};
+const STUB_AI_PROVIDERS = {
+  catalog: [
+    { slug: "kilocode", displayName: "Kilo Code Gateway", baseUrl: "https://ai-gateway.kilo.ai/api/v1", hint: "kilo" },
+    { slug: "groq", displayName: "Groq", baseUrl: "https://api.groq.com/openai/v1", hint: "groq" },
+    { slug: "openrouter", displayName: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", hint: "openrouter" },
+  ],
+  providers: [
+    {
+      id: 1, slug: "kilocode", displayName: "Kilo Code Gateway", baseUrl: "https://ai-gateway.kilo.ai/api/v1",
+      apiKeyMasked: "••••last4", hasKey: true, priority: 5, enabled: true, status: "healthy",
+      lastError: null, lastCheckedAt: "2026-12-13T00:00:00.000Z",
+      models: [
+        { id: 1, modelId: "nvidia/nemotron-3-ultra-550b-a55b:free", supportsChat: true, supportsVision: false, isFree: true, enabled: true, tier: 1, status: "ok", failCount: 0, latencyMs: 3200, lastSuccessAt: "2026-12-13T00:00:00.000Z" },
+        { id: 2, modelId: "nvidia/nemotron-3.5-super-vl:free", supportsChat: true, supportsVision: true, isFree: true, enabled: true, tier: 2, status: "ok", failCount: 0, latencyMs: 4100, lastSuccessAt: "2026-12-13T00:00:00.000Z" },
+      ],
+    },
+  ],
+};
+const STUB_ROUTER_HEALTH = {
+  providers: [
+    { slug: "kilocode", displayName: "Kilo Code Gateway", status: "healthy", coolingForMs: 0, models: 2, enabledModels: 2, dailyLimited: false },
+  ],
+  lastWorking: { thinking: "1:nvidia/nemotron-3-ultra-550b-a55b:free", instant: "" },
+  events: [
+    { ts: Date.now(), provider: "kilocode", model: "nvidia/nemotron-3-ultra-550b-a55b:free", kind: "success", detail: "ok" },
+  ],
+  poolSize: 2,
+  openRouterDailyLimited: false,
+};
+
 function stubAdminProc(proc, res, input) {
 switch (proc) {
     case "admin.stats": {
@@ -608,6 +712,267 @@ switch (proc) {
       trpcStub.lastBroadcast = input ?? null;
       trpcStub.broadcastCount += 1;
       trpcSend(res, { success: true, eventId: `e2e-evt-${trpcStub.broadcastCount}` });
+      return true;
+    }
+    default:
+      return false;
+}
+}
+
+// ── Admin EXTRAS procedures (owner report 2026-12-14, full-admin-clickthrough) ──
+// Every remaining admin-tab query + the promo/promotion/theme mutation seams the
+// clickthrough presses. promo.* mirrors the REAL fixed API semantics exactly:
+// unused → hard delete (row gone), used → deactivate (status "inactive").
+function stubAdminExtrasProc(proc, res, input) {
+switch (proc) {
+    case "promo.list": {
+      const now = Date.now();
+      const rows = stubPromoCodes.map((r) => {
+        let status = "active";
+        if (!r.isActive) status = "inactive";
+        else if (r.validUntil && new Date(r.validUntil).getTime() < now) status = "expired";
+        else if (r.maxUses && r.usedCount >= r.maxUses) status = "used_up";
+        return { ...r, status };
+      });
+      trpcSend(res, rows);
+      return true;
+    }
+    case "promo.delete": {
+      // Wire-contract telemetry: the REAL schema wants z.number() — record the
+      // RAW input so the E2E pins the root fix (numeric id on the wire).
+      stubPromoTelemetry.deleteCalls.push(input ?? null);
+      const id = String(input?.id ?? "");
+      const row = stubPromoCodes.find((r) => r.id === id);
+      if (!row) {
+        trpcError(res, 404, "NOT_FOUND", "Promo code not found", "promo.delete");
+        return true;
+      }
+      if ((row.usedCount ?? 0) === 0) {
+        stubPromoCodes = stubPromoCodes.filter((r) => r.id !== id); // hard delete
+      } else {
+        row.isActive = false; // usage history → deactivate
+      }
+      trpcSend(res, { success: true, deleted: (row.usedCount ?? 0) === 0, deactivated: (row.usedCount ?? 0) > 0 });
+      return true;
+    }
+    case "promo.create": {
+      stubPromoTelemetry.createCalls.push(input ?? null);
+      const nextId = String(Math.max(...stubPromoCodes.map((r) => Number(r.id)), 100) + 1);
+      stubPromoCodes.push({
+        id: nextId, code: String(input?.code ?? "NEWCODE").toUpperCase(), discount: Number(input?.discount ?? 10),
+        type: input?.type === "fixed" ? "fixed" : "percentage", maxUses: Number(input?.maxUses ?? 100),
+        usedCount: 0, status: "active", isActive: true, validFrom: input?.validFrom || "", validUntil: input?.expiresAt || "",
+        createdAt: new Date().toISOString(),
+      });
+      trpcSend(res, { success: true });
+      return true;
+    }
+    case "promo.update": {
+      stubPromoTelemetry.updateCalls.push(input ?? null);
+      const row = stubPromoCodes.find((r) => r.id === String(input?.id ?? ""));
+      if (!row) {
+        trpcError(res, 404, "NOT_FOUND", "Promo code not found", "promo.update");
+        return true;
+      }
+      if (input?.code !== undefined) row.code = String(input.code).toUpperCase();
+      if (input?.discount !== undefined) row.discount = Number(input.discount);
+      if (input?.maxUses !== undefined) row.maxUses = Number(input.maxUses);
+      if (input?.isActive !== undefined) row.isActive = Boolean(input.isActive);
+      if (input?.expiresAt !== undefined) row.validUntil = input.expiresAt;
+      trpcSend(res, { success: true });
+      return true;
+    }
+    case "settings.listPromotions": {
+      trpcSend(res, STUB_PROMOTIONS);
+      return true;
+    }
+    case "settings.deletePromotion": {
+      stubPromoTelemetry.promotionDeleteCalls.push(input ?? null);
+      trpcSend(res, { success: true });
+      return true;
+    }
+    case "settings.listThemes": {
+      trpcSend(res, STUB_THEMES);
+      return true;
+    }
+    case "settings.seedThemes":
+    case "settings.createTheme":
+    case "settings.updateTheme":
+    case "settings.activateTheme":
+    case "settings.deleteTheme": {
+      trpcSend(res, { success: true });
+      return true;
+    }
+    case "articles.adminList": {
+      trpcSend(res, STUB_ARTICLES);
+      return true;
+    }
+    case "articles.create":
+    case "articles.update":
+    case "articles.delete":
+    case "articles.togglePublish": {
+      trpcSend(res, { success: true });
+      return true;
+    }
+    case "faq.adminList": {
+      trpcSend(res, STUB_FAQ);
+      return true;
+    }
+    case "faq.create":
+    case "faq.update":
+    case "faq.delete": {
+      trpcSend(res, { success: true });
+      return true;
+    }
+    case "review.adminList": {
+      trpcSend(res, STUB_REVIEWS);
+      return true;
+    }
+    case "review.adminTogglePublish": {
+      trpcSend(res, { success: true });
+      return true;
+    }
+    case "comments.adminList": {
+      trpcSend(res, STUB_COMMENTS);
+      return true;
+    }
+    case "comments.delete":
+    case "comments.hide":
+    case "comments.pin": {
+      trpcSend(res, { success: true });
+      return true;
+    }
+    case "admin.tickets": {
+      trpcSend(res, STUB_ADMIN_TICKETS);
+      return true;
+    }
+    case "admin.ticketReplies": {
+      trpcSend(res, STUB_TICKET_REPLIES);
+      return true;
+    }
+    case "admin.updateTicketStatus":
+    case "admin.replyTicket": {
+      trpcSend(res, { success: true });
+      return true;
+    }
+    case "admin.listCourses": {
+      trpcSend(res, STUB_ADMIN_COURSES);
+      return true;
+    }
+    case "admin.adminCategories":
+    case "course.categories": {
+      trpcSend(res, STUB_ADMIN_CATEGORIES);
+      return true;
+    }
+    case "admin.createCategory":
+    case "admin.updateCategory":
+    case "admin.deleteCategory": {
+      trpcSend(res, { success: true });
+      return true;
+    }
+    case "admin.listLessons": {
+      trpcSend(res, { items: STUB_ADMIN_LESSONS });
+      return true;
+    }
+    case "admin.createLesson":
+    case "admin.updateLesson":
+    case "admin.deleteLesson":
+    case "admin.moveLesson":
+    case "admin.createCourse":
+    case "admin.updateCourse":
+    case "admin.deleteCourse": {
+      trpcSend(res, { success: true });
+      return true;
+    }
+    case "admin.courseEnrollments":
+    case "admin.enrollmentCounts": {
+      trpcSend(res, []);
+      return true;
+    }
+    case "admin.grantEnrollment":
+    case "admin.revokeEnrollment":
+    case "admin.reactivateEnrollment": {
+      trpcSend(res, { success: true });
+      return true;
+    }
+    case "admin.listTestimonials": {
+      trpcSend(res, STUB_ADMIN_TESTIMONIALS);
+      return true;
+    }
+    case "admin.upsertTestimonial":
+    case "admin.deleteTestimonial": {
+      trpcSend(res, { success: true });
+      return true;
+    }
+    case "admin.chatbotFeedback": {
+      trpcSend(res, STUB_CHATBOT_FEEDBACK);
+      return true;
+    }
+    case "admin.aiProviders": {
+      trpcSend(res, STUB_AI_PROVIDERS);
+      return true;
+    }
+    case "admin.aiRouterHealth": {
+      trpcSend(res, STUB_ROUTER_HEALTH);
+      return true;
+    }
+    case "admin.aiProviderSave":
+    case "admin.aiProviderDelete":
+    case "admin.aiProviderToggle":
+    case "admin.aiProviderDiscover":
+    case "admin.aiProviderDiscoverAll":
+    case "admin.aiProviderTest":
+    case "admin.aiModelUpdate": {
+      trpcSend(res, { ok: true, discovery: { ok: true, found: 2, chat: 2, vision: 1, free: 2 } });
+      return true;
+    }
+    case "admin.emailDeliveryLog": {
+      trpcSend(res, { items: [], total: 0 });
+      return true;
+    }
+    case "admin.approveUser":
+    case "admin.rejectUser":
+    case "admin.bulkApproveUsers":
+    case "admin.bulkRejectUsers":
+    case "admin.approveManual":
+    case "admin.rejectManual":
+    case "admin.reopenApproval":
+    case "admin.resendApprovalEmail":
+    case "admin.updateUserRole":
+    case "admin.searchUsers": {
+      trpcSend(res, { success: true, decided: 1, skipped: 0, items: [] });
+      return true;
+    }
+    case "admin.youtubeSyncStatus": {
+      trpcSend(res, { enabled: false, lastSyncAt: null, playlists: [] });
+      return true;
+    }
+    case "admin.importPlaylistVideos":
+    case "admin.syncPlaylistNow":
+    case "admin.updateYoutubeSyncSettings": {
+      trpcSend(res, { success: true, queued: 0 });
+      return true;
+    }
+    case "admin.youtubePlaylistVideos": {
+      trpcSend(res, { items: [] });
+      return true;
+    }
+    case "admin.youtubeVideoTitle": {
+      trpcSend(res, { title: "" });
+      return true;
+    }
+    case "admin.adminQuizByLesson": {
+      trpcSend(res, { items: [] });
+      return true;
+    }
+    case "admin.createQuizQuestion":
+    case "admin.updateQuizQuestion":
+    case "admin.deleteQuizQuestion": {
+      trpcSend(res, { success: true });
+      return true;
+    }
+    case "admin.paymobSelfTest": {
+      trpcSend(res, { ok: true, checks: [] });
       return true;
     }
     default:
@@ -993,14 +1358,22 @@ function handleE2EControl(req, res, url, path) {
     trpcStub.gatewayMode = "live";
     trpcStub.lastCheckoutTxn = null;
     trpcStub.lastCheckoutCourseId = null;
+    // ✅ OWNER REPORT 2026-12-14: promo fixtures reset for the clickthrough spec.
+    stubPromoCodes = STUB_PROMO_SEED.map((r) => ({ ...r }));
+    stubPromoTelemetry.deleteCalls = [];
+    stubPromoTelemetry.createCalls = [];
+    stubPromoTelemetry.updateCalls = [];
+    stubPromoTelemetry.promotionDeleteCalls = [];
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ ok: true }));
     return true;
   }
   // ── Stub telemetry + controls (lesson-playback E2E) ──
   if (path === "/api/__e2e/trpc-state") {
+    // ✅ OWNER REPORT 2026-12-14: promo seam telemetry rides the same state
+    // payload so the clickthrough spec can pin the delete wire contract.
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(trpcStub));
+    res.end(JSON.stringify({ ...trpcStub, promoTelemetry: stubPromoTelemetry }));
     return true;
   }
   // ── Payment-funnel hosted-gateway stand-in (payment-funnel E2E) ──

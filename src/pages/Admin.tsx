@@ -110,7 +110,7 @@ function PlaylistImportList({ isRTL, onPick }: { readonly isRTL: boolean; readon
     </div>
   );
 }
-interface PromoItem { id: string; code: string; discount: number; type: "percentage" | "fixed"; maxUses: number; usedCount: number; status: "scheduled" | "active" | "expired" | "used_up"; isActive?: boolean; validFrom: string; validUntil: string; createdAt: string; }
+interface PromoItem { id: string; code: string; discount: number; type: "percentage" | "fixed"; maxUses: number; usedCount: number; status: "scheduled" | "active" | "expired" | "used_up" | "inactive"; isActive?: boolean; validFrom: string; validUntil: string; createdAt: string; }
 interface PromotionItem { id: string; titleEn: string; titleAr: string; subtitleEn?: string | null; subtitleAr?: string | null; discountText?: string | null; ctaTextEn?: string | null; ctaTextAr?: string | null; ctaUrl?: string | null; startsAt: string | Date; endsAt: string | Date; bgGradientFrom?: string | null; bgGradientTo?: string | null; textColor?: string | null; position: "top" | "hero_above" | "hero_below" | "floating"; showCountdown: boolean; isActive: boolean; createdAt: string | Date; }
 interface CourseItem { id: number; slug: string; titleEn: string; titleAr: string; descriptionEn: string | null; descriptionAr: string | null; shortDescEn?: string | null; shortDescAr?: string | null; thumbnailUrl: string | null; price: number; currency: string; isFeatured: boolean; isPublished: boolean; level: string; category: number | null; studentCount: number; createdAt: Date; updatedAt: Date; }
 interface LessonItem { id: number; courseId: number; titleEn: string; titleAr: string; descriptionEn: string | null; descriptionAr: string | null; videoUrl: string | null; durationMinutes: number | null; sortOrder: number; isFree: boolean; isPublished: boolean; }
@@ -935,7 +935,12 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
   const sendBroadcast = trpc.admin.sendBroadcast.useMutation();
   const createPromo = trpc.promo.create.useMutation({ onSuccess: () => { utils.promo.list.invalidate().catch(() => {}).catch(() => {}); setShowPromoForm(false); toast.success(lang === "en" ? "Promo created" : "تم إنشاء الكود"); }, onError: (err) => toast.error(err.message) });
   const updatePromo = trpc.promo.update.useMutation({ onSuccess: () => { utils.promo.list.invalidate().catch(() => {}).catch(() => {}); setShowPromoForm(false); toast.success(lang === "en" ? "Promo updated" : "تم تحديث الكود"); }, onError: (err) => toast.error(err.message) });
-  const deletePromo = trpc.promo.delete.useMutation({ onSuccess: () => { utils.promo.list.invalidate().catch(() => {}).catch(() => {}); toast.success(lang === "en" ? "Promo deleted" : "تم حذف الكود"); }, onError: (err) => toast.error(err.message) });
+  // ✅ FIX (owner report 2026-12-14, promo-delete-stays-in-list): the list
+  // serializes ids as strings while promo.delete wanted a number, so every
+  // click died in input validation and the code never left the table. Send a
+  // real number, and tell the admin whether the code was hard-deleted or
+  // just deactivated (kept because it has usage history).
+  const deletePromo = trpc.promo.delete.useMutation({ onSuccess: (res) => { utils.promo.list.invalidate().catch(() => {}).catch(() => {}); toast.success(res?.deactivated ? (lang === "en" ? "Code has usage history — it was deactivated instead of deleted" : "الكود له استخدامات سابقة — تم تعطيله بدل حذفه") : lang === "en" ? "Promo deleted" : "تم حذف الكود"); }, onError: (err) => toast.error(err.message) });
   const [showPromoForm, setShowPromoForm] = useState(false);
   const [editingPromo, setEditingPromo] = useState<Partial<PromoItem> | null>(null);
 
@@ -2784,11 +2789,11 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                             <td className="p-4 font-mono text-sm text-accent-secondary">{p.code}</td>
                             <td className="p-4 text-foreground">{p.discount}{p.type === "percentage" ? "%" : " EGP"}</td>
                             <td className="p-4 text-text-muted">{p.usedCount}/{p.maxUses}</td>
-                            <td className="p-4"><Badge className={`text-xs ${p.status === "active" ? "bg-[rgba(16,185,129,0.15)] text-emerald-500" : "bg-[#1a2233] text-text-faint"}`}>{p.status}</Badge></td>
+                            <td className="p-4"><Badge className={`text-xs ${p.status === "active" ? "bg-[rgba(16,185,129,0.15)] text-emerald-500" : p.status === "expired" ? "bg-[rgba(245,158,11,0.15)] text-amber-500" : p.status === "used_up" ? "bg-[rgba(249,115,22,0.15)] text-orange-500" : p.status === "scheduled" ? "bg-[rgba(6,182,212,0.15)] text-cyan-500" : "bg-[#1a2233] text-text-faint"}`}>{p.status === "inactive" && isRTL ? "معطل" : p.status}</Badge></td>
                             <td className="p-4">
                               <div className="flex gap-1">
                                 <Button size="sm" variant="ghost" onClick={() => { setEditingPromo(p); setShowPromoForm(true); }} className="text-accent-secondary hover:bg-[rgba(6,182,212,0.05)]"><Pencil className="h-3 w-3" /></Button>
-                                <Button size="sm" variant="ghost" onClick={() => { if (confirm(isRTL ? "هل أنت متأكد؟" : "Are you sure?")) deletePromo.mutate({ id: p.id }); }} className="text-destructive hover:bg-[rgba(244,63,94,0.05)]"><Trash2 className="h-3 w-3" /></Button>
+                                <Button size="sm" variant="ghost" onClick={() => { if (confirm(isRTL ? "هل أنت متأكد من حذف هذا الكود؟" : "Delete this promo code?")) deletePromo.mutate({ id: Number(p.id) }); }} className="text-destructive hover:bg-[rgba(244,63,94,0.05)]"><Trash2 className="h-3 w-3" /></Button>
                               </div>
                             </td>
                           </tr>
