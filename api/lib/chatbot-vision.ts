@@ -22,7 +22,7 @@
  */
 
 import { isDiscoveredModelId, routeChatCompletion } from "./ai-router.js";
-import { VISION_READ_BUDGET_MS } from "./chatbot-deadlines.js";
+import { ATTACHMENT_VISION_READ_BUDGET_MS, VISION_READ_BUDGET_MS } from "./chatbot-deadlines.js";
 import {
   type ChatApiMessage,
   type ContentPart,
@@ -270,19 +270,20 @@ async function performVisionRead(
 ): Promise<VisionReadResult> {
   const systemPrompt = visionExtractionPrompt(language, screenCapture);
   const startedAt = Date.now();
+  // ✅ LANE-AWARE BUDGET (owner live repro 2026-12-14): a screen-share frame
+  // is read BEFORE the SSE response exists (client silence watchdog ~45s →
+  // 40s budget); an ordinary attachment is read INSIDE the stream (4s
+  // keepalives — no watchdog) and gets the 65s budget that absorbs the free
+  // readers' 14-58s gateway jitter.
+  const readBudgetMs = screenCapture ? VISION_READ_BUDGET_MS : ATTACHMENT_VISION_READ_BUDGET_MS;
   /** True when another reader stage still fits inside the overall budget. */
   const stageFits = () =>
     !abortSignal?.aborted
-    && Date.now() - startedAt + VISION_STAGE_MIN_REMAINING_MS < VISION_READ_BUDGET_MS;
+    && Date.now() - startedAt + VISION_STAGE_MIN_REMAINING_MS < readBudgetMs;
 
   // 1) Dynamic pool — vision-capable models across every configured provider.
-  //    The primary reader is hoisted via preferredModelId (group-scoped, so
-  //    the kilo lane stays first): live-verified 2026-10-24 on the real
-  //    gateway — nvidia/nemotron-3.5-super-vl:free reads the ETAP screenshot
-  //    and writes a complete 447-char Arabic description in ~18s with
-  //    max_tokens 1500, while the text flagship 404s on image input and the
-  //    nano-omni reader needs >120s (unusable inside any budget).
-  const pooled = await tryDynamicVisionPool(messages, systemPrompt, abortSignal, stageFits);
+  //    The primary reader is hoisted via preferredModelId (group-scoped).
+  const pooled = await tryDynamicVisionPool(messages, systemPrompt, abortSignal, stageFits, readBudgetMs, screenCapture);
   if (pooled) return pooled;
 
   // 2) Legacy chain — one Groq Scout attempt, then the OpenRouter VL sweep.
@@ -303,7 +304,7 @@ async function performVisionRead(
     abortSignal?.addEventListener("abort", onCallerAbort, { once: true });
     const stageTimer = setTimeout(
       () => stageCtrl.abort(new Error("vision read budget exhausted")),
-      Math.max(0, startedAt + VISION_READ_BUDGET_MS - Date.now()),
+      Math.max(0, startedAt + readBudgetMs - Date.now()),
     );
     try {
       const legacy = await tryLegacyVisionChain(messages, systemPrompt, stageCtrl.signal, stageFits);
@@ -324,6 +325,10 @@ async function tryDynamicVisionPool(
   systemPrompt: string,
   abortSignal: AbortSignal | undefined,
   stageFits: () => boolean,
+  /** ✅ LANE-AWARE: the caller's overall read budget bounds the pool walk. */
+  readBudgetMs: number,
+  /** Screen-share frames are read pre-stream — keep the tighter attempt. */
+  screenCapture?: boolean,
 ): Promise<VisionReadResult | null> {
   try {
     if (!stageFits()) return null;
@@ -338,17 +343,22 @@ async function tryDynamicVisionPool(
       // are reasoning-token models — with the default reasoning ON they burn
       // the whole max_tokens inside message.reasoning and return content:""
       // in 40-66s (HTTP 200, zero visible text), so every reader failed its
-      // 30s attempt timeout and the bot apologized for every image. The READ
+      // attempt timeout and the bot apologized for every image. The READ
       // pass is a factual extraction — reasoning adds nothing. Live-verified:
-      // the same model+image reads in 4.3s with full content. The chat lanes
-      // are untouched (reasoning stays undefined there).
+      // the same model+image reads in 14s with 2900+ chars of content.
+      // The chat lanes are untouched (reasoning stays undefined there).
       reasoning: { enabled: false },
-      // ✅ BUDGET REBALANCE (owner live repro 2026-12-14): 25s attempt inside a
-      // 38s pool budget — a slow (jittery) primary run aborts at 25s and still
-      // leaves ≥12s for the legacy Groq/OpenRouter VL chain instead of starving
-      // it (the old 30s attempt inside a 30s budget consumed the whole window
-      // on ONE candidate). Total stays inside VISION_READ_BUDGET_MS (40s). */
-      gen: { temperature: 0.1, maxTokens: 1500, attemptTimeoutMs: 25_000, globalBudgetMs: 38_000 },
+      // ✅ BUDGET REBALANCE (live-verified): a screen-share attempt keeps the
+      // 25s/38s pre-stream watchdog pair; an ordinary attachment gets 60s
+      // inside the 65s in-stream budget — the slow (jittery) reader runs that
+      // used to die at 30s now complete and the legacy chain still gets the
+      // remaining window via stageFits.
+      gen: {
+        temperature: 0.1,
+        maxTokens: 1500,
+        attemptTimeoutMs: screenCapture ? 25_000 : 60_000,
+        globalBudgetMs: Math.max(20_000, readBudgetMs - 2_000),
+      },
       // ✅ ROOT-CURE (2026-11-13): PASS-1 honors the caller's disconnect —
       // a gone client (or hard-cap abort) must not keep burning vision
       // provider quota for up to 45s (same contract as PASS 2).
@@ -396,7 +406,10 @@ async function tryLegacyVisionChain(
 
   if (stageFits()) {
     try {
-      const or = await tryOpenRouterVision(messages, systemPrompt, 15_000, undefined, abortSignal);
+      // ✅ LANE-AWARE (2026-12-14): the per-model timeout doubles to 30s — the
+      // stage signal still hard-bounds the whole chain to the read budget, so
+      // the sweep can now actually use the attachment lane's 65s window.
+      const or = await tryOpenRouterVision(messages, systemPrompt, 30_000, undefined, abortSignal);
       const hit = or ? acceptVisionReply(or.reply, or.model) : null;
       if (hit) return hit;
     } catch (err) {

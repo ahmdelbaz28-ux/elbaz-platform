@@ -677,7 +677,7 @@ chatbotRouter.post("/", async (c) => {
     if (gateError) return gateError;
     const { body, messages, vision, imageCount, screenCapture, quotaLane, visionReserved, dailyLang, language, courseIntent, catalog, chatUser, historySummary } = pre;
     if (visionReserved) heldReservation = { key: quotaLane.key, n: imageCount };
-    const nonStreamPersistDeadline = Date.now() + nonStreamPersistDeadlineMs(vision);
+    const nonStreamPersistDeadline = Date.now() + nonStreamPersistDeadlineMs(vision, screenCapture);
     const chatRequest = {
       messages,
       language,
@@ -1085,7 +1085,7 @@ chatbotRouter.post("/stream", async (c) => {
         // re-parses the body into a NEW messages array — a fresh vision
         // read — so server-side rounds are strictly cheaper for the
         // provider pool than client-side retries).
-        const deadline = startedAt + streamPersistDeadlineMs(mode, vision);
+        const deadline = startedAt + streamPersistDeadlineMs(mode, vision, screenCapture);
         let rounds = 0;
         const deadlineReached = (): boolean => timeoutController.signal.aborted || Date.now() >= deadline;
         // A fresh round starts only while the stream is alive, nothing was
