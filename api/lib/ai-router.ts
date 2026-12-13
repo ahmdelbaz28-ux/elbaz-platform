@@ -904,6 +904,15 @@ interface AttemptParams {
   stream: boolean;
   /** Web-grounding (OpenRouter web plugin) requested for this attempt. */
   webSearch?: boolean;
+  /** ✅ VISION READ FIX (owner live repro 2026-12-14): pass-through of the
+   *  OpenAI-compatible `reasoning` control field. The vision READ pass sets
+   *  { enabled:false } — reasoning-token models (nemotron-super-vl, muse-ember)
+   *  used to burn the ENTIRE token budget inside hidden reasoning and return
+   *  content:"" (HTTP 200, zero visible text) in 40-66s, which killed every
+   *  vision reader behind the 30s attempt timeout → the honesty apology for
+   *  every image. Live-verified: the same model+image answers in 4.3s with
+   *  full content when reasoning is disabled. Chat lanes leave it undefined. */
+  reasoning?: unknown;
   /** ✅ Review fix 2026-11-11: composed into the fetch signal — an in-flight
    *  attempt is CANCELLED when the caller aborts, not just the next one. */
   abortSignal?: AbortSignal;
@@ -1073,6 +1082,7 @@ export function buildUpstreamBody(p: AttemptParams, stream: boolean): string {
     max_tokens: maxTokens,
     ...(stream ? { stream: true } : {}),
     ...(wantsWeb ? { plugins: [WEB_PLUGIN_BODY] } : {}),
+    ...(p.reasoning !== undefined ? { reasoning: p.reasoning } : {}),
   });
 }
 
@@ -1423,6 +1433,10 @@ export interface RouteRequest {
    *  extraction inside `message.reasoning` with `content: null` when the
    *  token cap interrupts the answer. Chat quality never relies on this. */
   allowReasoningText?: boolean;
+  /** ✅ VISION READ FIX (2026-12-14): forwarded verbatim to the upstream body
+   *  (see AttemptParams.reasoning). The vision READ pass disables reasoning;
+   *  every other lane leaves it undefined. */
+  reasoning?: unknown;
   /** ✅ ARCH-AUDIT FIX: abort signal checked between candidates so a walk
    *  abandoned by the caller (client disconnect / endpoint hard cap) stops
    *  burning provider quota in the background. */
@@ -1448,7 +1462,7 @@ const MAX_WALK_CANDIDATES = 12;
  * with the next one).
  */
 async function runNonStreamCandidate(req: RouteRequest, provider: AiProvider, model: AiModel, useWeb: boolean, attempted: number): Promise<RoutedReply | null> {
-  const attempt = await attemptUpstream({ provider, model, systemPrompt: req.systemPrompt, messages: req.messages, gen: req.gen, stream: false, webSearch: useWeb, abortSignal: req.abortSignal });
+  const attempt = await attemptUpstream({ provider, model, systemPrompt: req.systemPrompt, messages: req.messages, gen: req.gen, stream: false, webSearch: useWeb, abortSignal: req.abortSignal, reasoning: req.reasoning });
   if (!attempt.ok) {
     recordFailure(provider, model, attempt.failure.kind, attempt.failure.detail);
     // Per-candidate failure line — the walk used to fail SILENTLY (breaker
@@ -2065,7 +2079,7 @@ function buildResilientUpstreamStream(params: {
  * with the next one).
  */
 async function openStreamingCandidate(req: RouteRequest, provider: AiProvider, model: AiModel, useWeb: boolean, peekBudget: number): Promise<{ peek: PeekOk; latencyMs: number } | null> {
-  const attempt = await attemptUpstream({ provider, model, systemPrompt: req.systemPrompt, messages: req.messages, gen: req.gen, stream: true, webSearch: useWeb, abortSignal: req.abortSignal });
+  const attempt = await attemptUpstream({ provider, model, systemPrompt: req.systemPrompt, messages: req.messages, gen: req.gen, stream: true, webSearch: useWeb, abortSignal: req.abortSignal, reasoning: req.reasoning });
   if (!attempt.ok) {
     recordFailure(provider, model, attempt.failure.kind, attempt.failure.detail);
     return null;

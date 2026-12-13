@@ -613,6 +613,11 @@ export async function tryModel(
   tuning: ModeTuning = MODE_TUNING.thinking,
   webSearch = false,
   abortSignal?: AbortSignal,
+  /** ✅ VISION READ FIX (2026-12-14): optional reasoning control forwarded to
+   *  the upstream body — the OpenRouter VL sweep disables reasoning for the
+   *  same live-verified reason as the dynamic pool (reasoning-token VL models
+   *  returned content:"" in 40-66s behind the timeout). Text lanes omit it. */
+  reasoning?: unknown,
 ): Promise<{ reply: string; model: string } | null> {
   // Web plugin only on OpenRouter (the only API that understands `plugins`),
   // honoring the shared 10-minute circuit breaker from ai-router.
@@ -626,6 +631,7 @@ export async function tryModel(
     temperature: tuning.temperature,
     max_tokens: tuning.maxTokens,
     ...(withWeb ? { plugins: [WEB_PLUGIN_BODY] } : {}),
+    ...(reasoning !== undefined ? { reasoning } : {}),
   });
 
   try {
@@ -1410,7 +1416,8 @@ export async function tryOpenRouterVision(
     // Live-catalog gate — never dial VL ids the provider's current /models
     // catalog no longer lists (catalog rotation made several legacy ids 404).
     if (!isDiscoveredModelId("openrouter", modelId)) continue;
-    const result = await tryModel(modelId, messages, systemPrompt, timeoutMs, tuning, false, abortSignal);
+    // ✅ VISION READ FIX (2026-12-14): reasoning disabled — see chatbot-vision.
+    const result = await tryModel(modelId, messages, systemPrompt, timeoutMs, tuning, false, abortSignal, { enabled: false });
     if (result) return result;
   }
   return null;
