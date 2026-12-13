@@ -19,24 +19,37 @@
 export type ChatbotMode = "thinking" | "instant";
 
 /** PASS-1 vision read worst case — kept in sync with the vision pipeline
- *  (chatbot-vision.ts imports this constant as its own budget). */
+ *  (chatbot-vision.ts imports this constant as its own budget). This is the
+ *  SCREEN-SHARE budget: the classification gate runs the read BEFORE the SSE
+ *  response exists, so the client's ~45s silence watchdog bounds it. */
 export const VISION_READ_BUDGET_MS = 40_000;
+
+/** ✅ LANE-AWARE READ BUDGET (owner live repro 2026-12-14): an ORDINARY image
+ *  attachment runs its PASS-1 read INSIDE the SSE stream (4s keepalives — no
+ *  silence watchdog) or behind the non-stream persistence window, so it can
+ *  afford a deeper read. The free VL readers jitter 14-58s under gateway
+ *  load; 65s absorbs the slow runs that the 40s screen budget must abort. */
+export const ATTACHMENT_VISION_READ_BUDGET_MS = 65_000;
 
 /** How long the streaming endpoint keeps re-walking before it admits failure.
  *  `vision` extends the window by the PASS-1 read budget (paid inside the
- *  FIRST round only — the read is memoized per request). */
-export function streamPersistDeadlineMs(mode: ChatbotMode, vision?: boolean): number {
+ *  FIRST round only — the read is memoized per request). The budget is
+ *  LANE-AWARE: screen shares keep the 40s pre-stream watchdog budget, plain
+ *  attachments get the 65s in-stream budget. */
+export function streamPersistDeadlineMs(mode: ChatbotMode, vision?: boolean, screenCapture?: boolean): number {
   const override = Number(process.env.CHATBOT_STREAM_PERSIST_MS || 0);
   if (Number.isFinite(override) && override > 0) return override;
   const base = mode === "instant" ? 55_000 : 100_000;
-  return vision ? base + VISION_READ_BUDGET_MS : base;
+  if (!vision) return base;
+  return base + (screenCapture ? VISION_READ_BUDGET_MS : ATTACHMENT_VISION_READ_BUDGET_MS);
 }
 
 /** Non-stream persistence deadline (ms) — vision-aware, env-overridable. */
-export function nonStreamPersistDeadlineMs(vision?: boolean): number {
+export function nonStreamPersistDeadlineMs(vision?: boolean, screenCapture?: boolean): number {
   const override = Number(process.env.CHATBOT_NONSTREAM_PERSIST_MS || 0);
   if (Number.isFinite(override) && override > 0) return override;
-  return vision ? 30_000 + VISION_READ_BUDGET_MS : 30_000;
+  if (!vision) return 30_000;
+  return 30_000 + (screenCapture ? VISION_READ_BUDGET_MS : ATTACHMENT_VISION_READ_BUDGET_MS);
 }
 
 /** Gap between stream walk rounds (instant rotates cooldowns faster). */

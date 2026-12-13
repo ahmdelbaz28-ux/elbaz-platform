@@ -270,9 +270,11 @@ describe("chatbot-vision (two-pass read)", () => {
         }));
         const mod = await import("./chatbot-vision.js");
         const pending = mod.readImageViaVisionModels(MULTIMODAL_MESSAGES, "ar");
-        // Drive past the 40s read budget — the deadline must abort the stage
-        // and degrade to the honesty-note path instead of hanging the request.
-        await vi.advanceTimersByTimeAsync(45_000);
+        // ✅ LANE-AWARE (owner live repro 2026-12-14): a call WITHOUT the
+        // screen-capture flag rides the 65s attachment budget — drive past it.
+        // The deadline must abort the stage and degrade to the honesty-note
+        // path instead of hanging the request.
+        await vi.advanceTimersByTimeAsync(70_000);
         const read = await pending;
         expect(read.ok).toBe(false);
       } finally {

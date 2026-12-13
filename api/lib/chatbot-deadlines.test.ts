@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ATTACHMENT_VISION_READ_BUDGET_MS,
   nonStreamPersistDeadlineMs,
   streamPersistDeadlineMs,
   streamRoundGapMs,
@@ -26,9 +27,16 @@ describe("chatbot-deadlines", () => {
     expect(streamPersistDeadlineMs("thinking", false)).toBe(100_000);
   });
 
-  it("vision requests extend the deadline by exactly the PASS-1 read budget", () => {
-    expect(streamPersistDeadlineMs("instant", true)).toBe(55_000 + VISION_READ_BUDGET_MS);
-    expect(streamPersistDeadlineMs("thinking", true)).toBe(100_000 + VISION_READ_BUDGET_MS);
+  it("vision requests extend the deadline by the LANE-AWARE PASS-1 read budget", () => {
+    // ✅ LANE-AWARE (owner live repro 2026-12-14): screen shares keep the 40s
+    // pre-stream watchdog budget; ordinary attachments get the 65s in-stream
+    // budget that absorbs the free readers' 14-58s gateway jitter.
+    expect(streamPersistDeadlineMs("instant", true, true)).toBe(55_000 + VISION_READ_BUDGET_MS);
+    expect(streamPersistDeadlineMs("thinking", true, true)).toBe(100_000 + VISION_READ_BUDGET_MS);
+    expect(streamPersistDeadlineMs("instant", true, false)).toBe(55_000 + ATTACHMENT_VISION_READ_BUDGET_MS);
+    expect(streamPersistDeadlineMs("thinking", true, false)).toBe(100_000 + ATTACHMENT_VISION_READ_BUDGET_MS);
+    // Legacy 2-arg calls (no lane info) default to the safer attachment budget.
+    expect(streamPersistDeadlineMs("instant", true)).toBe(55_000 + ATTACHMENT_VISION_READ_BUDGET_MS);
   });
 
   it("the env override wins over every mode/vision combination", () => {
@@ -37,9 +45,11 @@ describe("chatbot-deadlines", () => {
     expect(streamPersistDeadlineMs("thinking", false)).toBe(12345);
   });
 
-  it("non-stream deadline: 30s for text, read-budget extension for vision", () => {
+  it("non-stream deadline: 30s for text, lane-aware read-budget extension for vision", () => {
     expect(nonStreamPersistDeadlineMs(false)).toBe(30_000);
-    expect(nonStreamPersistDeadlineMs(true)).toBe(30_000 + VISION_READ_BUDGET_MS);
+    expect(nonStreamPersistDeadlineMs(true, true)).toBe(30_000 + VISION_READ_BUDGET_MS);
+    expect(nonStreamPersistDeadlineMs(true, false)).toBe(30_000 + ATTACHMENT_VISION_READ_BUDGET_MS);
+    expect(nonStreamPersistDeadlineMs(true)).toBe(30_000 + ATTACHMENT_VISION_READ_BUDGET_MS);
   });
 
   it("non-stream env override wins too", () => {
