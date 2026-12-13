@@ -53,16 +53,23 @@ const VISION_READ_TIMEOUT_MS = 30_000;
 const VISION_STAGE_MIN_REMAINING_MS = 12_000;
 
 /** Hoisted PASS-1 reader on the Kilo gateway — ✅ VISION READ FIX (owner live
- *  repro 2026-12-14): the previous primary (nvidia/nemotron-3.5-super-vl:free)
- *  regressed — it now burns 40-66s inside hidden reasoning and answers
- *  content:"" (HTTP 200, zero visible text), which starved the whole 40s read
- *  budget and made EVERY image apologize. Live-verified today on the real
- *  gateway with the owner's own screenshot:
- *    meta/muse-ember-1.1:free  + reasoning:{enabled:false} → 4.3s, full read
- *    (super-vl needs 47s even with reasoning off — over the attempt timeout).
- *  `preferredModelId` no-ops safely if discovery ever rotates it out; the
- *  walk then falls through to super-vl / nano-omni / OpenRouter VL ids. */
-const VISION_PRIMARY_READER = "meta/muse-ember-1.1:free";
+ *  repro 2026-12-14): the reader lane regressed because every free VL model
+ *  became a reasoning-token model — with default reasoning they burn 40-66s
+ *  inside hidden reasoning and answer content:"" (HTTP 200, zero visible
+ *  text), so every read died behind the attempt timeout and EVERY image got
+ *  the honesty apology. The decisive fix is reasoning:{enabled:false} on the
+ *  READ pass (below). Reader choice, live-verified today with the owner's own
+ *  screenshot:
+ *    - nvidia/nemotron-3.5-super-vl:free → best verbatim Arabic extraction
+ *      (2900+ chars) with reasoning disabled; gateway latency jitters 14-58s
+ *      (slow runs abort at the attempt timeout and the walk/legacy chain
+ *      continues).
+ *    - meta/muse-ember-1.1:free → fast on casual prompts but UNRELIABLE for
+ *      the heavy extraction prompt: it ignores reasoning:{enabled:false} and
+ *      burns the whole budget in hidden reasoning (content:"" 3/3 runs).
+ *    - nvidia/nemotron-3-nano-omni… → still >40s (unusable inside budget).
+ *  `preferredModelId` no-ops safely if discovery ever rotates it out. */
+const VISION_PRIMARY_READER = "nvidia/nemotron-3.5-super-vl:free";
 
 // ── PASS-1 memoization (per-request) ──
 // The streaming router persistence loop re-calls getStreamResponse on every
@@ -336,7 +343,12 @@ async function tryDynamicVisionPool(
       // the same model+image reads in 4.3s with full content. The chat lanes
       // are untouched (reasoning stays undefined there).
       reasoning: { enabled: false },
-      gen: { temperature: 0.1, maxTokens: 1500, attemptTimeoutMs: VISION_READ_TIMEOUT_MS, globalBudgetMs: 30_000 },
+      // ✅ BUDGET REBALANCE (owner live repro 2026-12-14): 25s attempt inside a
+      // 38s pool budget — a slow (jittery) primary run aborts at 25s and still
+      // leaves ≥12s for the legacy Groq/OpenRouter VL chain instead of starving
+      // it (the old 30s attempt inside a 30s budget consumed the whole window
+      // on ONE candidate). Total stays inside VISION_READ_BUDGET_MS (40s). */
+      gen: { temperature: 0.1, maxTokens: 1500, attemptTimeoutMs: 25_000, globalBudgetMs: 38_000 },
       // ✅ ROOT-CURE (2026-11-13): PASS-1 honors the caller's disconnect —
       // a gone client (or hard-cap abort) must not keep burning vision
       // provider quota for up to 45s (same contract as PASS 2).
