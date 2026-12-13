@@ -84,7 +84,12 @@ type PickedProvider = {
 };
 
 /** Successful stream outcome (vs the `{ error }` failure shape). */
-type StreamedSuccess = { stream: ReadableStream<Uint8Array>; model: string };
+type StreamedSuccess = { stream: ReadableStream<Uint8Array>; model: string;
+  /** ✅ VISION QUOTA FAIRNESS (owner report 2026-12-14): true when the two-pass
+   *  vision lane served a reply although PASS 1 could NOT read the image (the
+   *  reply is the honesty apology) — the endpoint refunds the image quota so a
+   *  failed analysis never consumes the user's daily image lane. */
+  visionReadFailed?: boolean; };
 
 /** Result shape shared by every streaming provider lane. */
 type StreamResult = StreamedSuccess | { error: string };
@@ -965,6 +970,8 @@ async function buildVisionPass2Context(request: StreamRequest): Promise<{
   pass2Messages: ChatApiMessage[];
   systemPrompt: string;
   pass2WebIntent: boolean;
+  /** ✅ VISION QUOTA FAIRNESS: true when every vision reader failed the read. */
+  visionReadFailed: boolean;
 }> {
   const mode: "thinking" | "instant" = request.mode === "instant" ? "instant" : "thinking";
   const tuning = MODE_TUNING[mode];
@@ -999,7 +1006,7 @@ async function buildVisionPass2Context(request: StreamRequest): Promise<{
   // a screenshot walkthrough usually does not).
   const pass2WebIntent = webIntentFromMessages(pass2Messages);
 
-  return { mode, tuning, pass2Messages, systemPrompt, pass2WebIntent };
+  return { mode, tuning, pass2Messages, systemPrompt, pass2WebIntent, visionReadFailed: !read.ok };
 }
 
 /**
@@ -1008,7 +1015,7 @@ async function buildVisionPass2Context(request: StreamRequest): Promise<{
  */
 async function getVisionStreamResponse(request: StreamRequest): Promise<StreamResult> {
   const encoder = new TextEncoder();
-  const { mode, tuning, pass2Messages, systemPrompt, pass2WebIntent } = await buildVisionPass2Context(request);
+  const { mode, tuning, pass2Messages, systemPrompt, pass2WebIntent, visionReadFailed } = await buildVisionPass2Context(request);
 
   // ── PASS 2 (ANSWER): streaming reasoning-first cascade over the TEXT
   // description — the strongest available model writes the answer.
@@ -1035,7 +1042,7 @@ async function getVisionStreamResponse(request: StreamRequest): Promise<StreamRe
         ? { temperature: tuning.temperature, maxTokens: tuning.maxTokens, attemptTimeoutMs: 15_000, globalBudgetMs: 24_000 }
         : { temperature: tuning.temperature, maxTokens: tuning.maxTokens, attemptTimeoutMs: 20_000, globalBudgetMs: 22_000 },
     });
-    if (routed.ok) return { stream: routed.result.stream, model: routed.result.model };
+    if (routed.ok) return { stream: routed.result.stream, model: routed.result.model, visionReadFailed };
   }
 
   // Legacy streaming text cascade over the augmented (text-only) messages.
@@ -1055,13 +1062,15 @@ async function getVisionStreamResponse(request: StreamRequest): Promise<StreamRe
     webSearch: pass2WebIntent,
   });
   if (picked) {
+    const withFlag = (r: StreamResult): StreamResult =>
+      ("stream" in r ? { ...r, visionReadFailed } : r);
     if (picked.provider === "nvidia") {
-      return await streamNvidiaProvider(pass2Request, picked, encoder);
+      return withFlag(await streamNvidiaProvider(pass2Request, picked, encoder));
     }
     if (picked.provider === "groq") {
-      return await streamGroqProvider(pass2Request, picked, encoder);
+      return withFlag(await streamGroqProvider(pass2Request, picked, encoder));
     }
-    return await streamOpenRouterProvider(pass2Request, picked, encoder);
+    return withFlag(await streamOpenRouterProvider(pass2Request, picked, encoder));
   }
 
   // ── Last resort: the reasoning cascade is text-only by POLICY — a vision
@@ -1076,8 +1085,10 @@ async function getVisionStreamResponse(request: StreamRequest): Promise<StreamRe
   logger.warn("[Chatbot/Vision/Stream] reasoning cascade unavailable — falling back to the non-streaming text cascade over the description.");
   // ✅ ROOT-CURE (2026-11-13): streamOpenRouterFallback ALWAYS returns an
   // object ({stream,model} or {error}) — the truthiness check made the
-  // vision-specific busy copy below dead code. Return directly.
-  return await streamOpenRouterFallback(pass2Request, systemPrompt, tuning);
+  // vision-specific busy copy below dead code. Return directly (flagged for
+  // the quota refund when the read failed — same contract as every lane).
+  const lastResort = await streamOpenRouterFallback(pass2Request, systemPrompt, tuning);
+  return "stream" in lastResort ? { ...lastResort, visionReadFailed } : lastResort;
 }
 
 // ════════════════════════════════════════════════════════════════════════

@@ -1432,7 +1432,7 @@ export async function getVisionResponse(request: {
   preferLegacy?: boolean;
   /** ✅ AUDIT RUN-2 FIX: abort signal reaches both vision passes. */
   abortSignal?: AbortSignal;
-}): Promise<{ success: boolean; reply?: string; error?: string; model?: string }> {
+}): Promise<{ success: boolean; reply?: string; error?: string; model?: string; visionReadFailed?: boolean }> {
   // ── PASS 1 (READ): a vision-capable model extracts a factual description ──
   // The vision lane is offered ONLY the raw multimodal messages with the
   // extraction prompt — never the ETAP persona, never asked for the answer.
@@ -1479,7 +1479,11 @@ export async function getVisionResponse(request: {
     return buildVisionUnavailableResponse(request.language);
   }
 
-  return result;
+  // ✅ VISION QUOTA FAIRNESS (owner report 2026-12-14, "بيعتذر ومش قادر يقرأ
+  // الصورة"): when PASS 1 could not read the image, the served reply is the
+  // honesty apology — flag it so the endpoint REFUNDS the image quota. A
+  // failed analysis must never consume the user's daily image lane.
+  return { ...result, visionReadFailed: !read.ok };
 }
 
 // ════════════════════════════════════════════════════════════════════════

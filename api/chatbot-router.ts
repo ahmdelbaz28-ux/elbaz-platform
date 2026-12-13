@@ -726,6 +726,14 @@ chatbotRouter.post("/", async (c) => {
       // ATOMICALLY in the preflight (reserve-then-refund) — no post-success
       // increment remains, so the 30-70s dispatch window can no longer be
       // raced by a concurrent burst.
+      // ✅ VISION QUOTA FAIRNESS (owner report 2026-12-14): a reply served while
+      // the image was NEVER read (the honesty-apology path — getVisionResponse
+      // sets visionReadFailed) must not consume the daily image lane. Refund
+      // exactly once and keep every other success path untouched.
+      if ((result as { visionReadFailed?: boolean }).visionReadFailed && heldReservation) {
+        await refundImageQuota(heldReservation.key, heldReservation.n).catch(() => {});
+        heldReservation = null;
+      }
       // ✅ ARCH-AUDIT FIX (unified egress pipeline): the reply now goes
       // through the ONE shared finalizeReply contract (think-strip → sanitize
       // → leak gate → deterministic truncation policy) — the same pipeline
@@ -1283,6 +1291,13 @@ chatbotRouter.post("/stream", async (c) => {
 
           if (await serveWinner(result)) { // NOSONAR: intentional sequential/throttled processing
             served = true;
+            // ✅ VISION QUOTA FAIRNESS (owner report 2026-12-14): a winner served
+            // while PASS 1 could not read the image is the honesty apology —
+            // refund the held image quota so a failed analysis never burns the
+            // daily lane. Exactly-once: the non-served paths refund below.
+            if (visionReserved && "visionReadFailed" in result && result.visionReadFailed) {
+              await refundImageQuota(quotaLane.key, imageCount).catch(() => {});
+            }
             break;
           }
           if (deadlineReached()) break;

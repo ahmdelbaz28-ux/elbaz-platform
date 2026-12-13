@@ -1,6 +1,6 @@
-import { promoCodes } from "@db/schema";
+import { promoCodeUsage, promoCodes } from "@db/schema";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, ne } from "drizzle-orm";
+import { and, count, desc, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import { adminMutation, adminQuery, createRouter } from "./middleware";
 import { getDb } from "./queries/connection";
@@ -70,10 +70,14 @@ export const promoRouter = createRouter({
     const now = new Date();
 
     return rows.map((r) => {
-      let status: "scheduled" | "active" | "expired" | "used_up" = "active";
+      let status: "scheduled" | "active" | "expired" | "used_up" | "inactive" = "active";
 
       if (!r.isActive) {
-        status = "expired";
+        // ✅ FIX (owner report 2026-12-14, promo-delete-stays-in-list): a
+        // deactivated code used to surface as "expired", which made admins
+        // believe the delete button never worked. Deactivation and date
+        // expiry are different states and must be displayed differently.
+        status = "inactive";
       } else if (r.validFrom && r.validFrom > now) {
         status = "scheduled";
       } else if (r.validUntil && r.validUntil < now) {
@@ -212,17 +216,48 @@ export const promoRouter = createRouter({
     }),
 
   // ═══════════════════════════════════════════════
-  // ADMIN: Soft-delete a promo code (set isActive=false)
-  // ═══════════════════════════════════════════════
+  // ADMIN: Delete a promo code
+  // ✅ FIX (owner report 2026-12-14, promo-delete-stays-in-list):
+  //   1. The list endpoint serializes `id` as a string while this schema
+  //      demanded z.number() — every admin delete click failed input
+  //      validation, so NOTHING was ever deleted. Input now coerces.
+  //   2. The old handler was a pure soft-delete, so even a "successful"
+  //      delete kept the row visible forever. Now: a code with no recorded
+  //      usage is hard-deleted (the row disappears, matching the button's
+  //      promise); a code with usage history is deactivated instead so the
+  //      accounting trail (promoCodeUsage / payments.promoCodeId) stays
+  //      intact. The response tells the UI which path was taken.
   delete: adminMutation
-    .input(z.object({ id: z.number() }))
+    .input(z.object({ id: z.coerce.number().int().positive() }))
     .mutation(async ({ input }) => {
       const db = getDb();
+
+      const [current] = await db
+        .select({ id: promoCodes.id, usedCount: promoCodes.usedCount })
+        .from(promoCodes)
+        .where(eq(promoCodes.id, input.id))
+        .limit(1);
+      if (!current) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Promo code not found" });
+      }
+
+      const [{ usageRows }] = await db
+        .select({ usageRows: count() })
+        .from(promoCodeUsage)
+        .where(eq(promoCodeUsage.promoCodeId, input.id));
+
+      if (usageRows === 0 && (current.usedCount ?? 0) === 0) {
+        // Never used — safe to hard-delete. FK contract: promoCodeUsage
+        // cascades (no rows anyway), payments.promoCodeId SET NULLs.
+        await db.delete(promoCodes).where(eq(promoCodes.id, input.id));
+        return { success: true, deleted: true, deactivated: false };
+      }
+
+      // Has usage history — preserve the audit trail, deactivate instead.
       await db
         .update(promoCodes)
         .set({ isActive: false })
         .where(eq(promoCodes.id, input.id));
-
-      return { success: true };
+      return { success: true, deleted: false, deactivated: true };
     }),
 });
