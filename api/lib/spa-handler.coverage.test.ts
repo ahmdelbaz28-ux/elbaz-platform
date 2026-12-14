@@ -1,0 +1,355 @@
+/**
+ * COVERAGE SUITE — api/lib/spa-handler.ts (Task 4-f, wave F).
+ *
+ * Drives createSpaHandler through a real (tiny) Hono app whose only other
+ * handler is a "STATIC-FALLTHROUGH" responder, so every next() lane is
+ * observable. All external boundaries are mocked — no filesystem, no db:
+ *   • node:fs/promises (stat/readFile) → the HTML template + its mtime cache,
+ *   • ./seo-meta.js → deterministic per-route SEO (+ failure injection),
+ *   • ./env.js → public-env keys (incl. script-breaking payloads),
+ *   • ../queries/connection.js → the published-course count (cached, failing).
+ * Pins: api/ + asset fall-through, cache headers on every lane, nonce +
+ * script-safe __ENV__ injection, course-count/cache-bust substitution,
+ * per-route SEO + canonical Link header, unknown-route 404 + noindex, and
+ * SEO-failure resilience.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Hono } from "hono";
+
+const TEMPLATE =
+  '<!doctype html><html><head><title>Raw Shell</title>__SEO_TITLE__</head><body>' +
+  '<script>console.log("inline")</script>' +
+  '<script src="/assets/app.js"></script>' +
+  '<span>"%%OFFER_COUNT%%"</span><i>%%CACHE_BUST%%</i></body></html>';
+
+const fsHolder = vi.hoisted(() => {
+  const state = {
+    template: "",
+    mtime: 1000,
+    frozen: false,
+    statError: null as Error | null,
+  };
+  const stat = vi.fn(async () => {
+    if (state.statError) throw state.statError;
+    if (!state.frozen) state.mtime += 1;
+    return { mtimeMs: state.mtime };
+  });
+  const readFile = vi.fn(async () => state.template);
+  return { state, stat, readFile };
+});
+vi.mock("node:fs/promises", () => ({ stat: fsHolder.stat, readFile: fsHolder.readFile }));
+
+const seoHolder = vi.hoisted(() => {
+  const state = { failResolve: false };
+  const isKnownSpaRoute = vi.fn((path: string) => path === "/" || path === "/courses" || path === "/admin");
+  const isNoindexPath = vi.fn((path: string) => path === "/admin");
+  const robotsDirectiveFor = vi.fn((path: string) => (path === "/admin" ? "noindex, nofollow" : "noindex, follow"));
+  const resolveRouteSeo = vi.fn(async (path: string) => {
+    if (state.failResolve) throw new Error("seo down");
+    return {
+      title: `SEO ${path}`,
+      description: `desc ${path}`,
+      ogType: "website" as const,
+      canonical: `https://seo.example${path}`,
+      jsonLd: [],
+    };
+  });
+  const applySeoToHtml = vi.fn(
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- 3rd arg typed so mock.calls exposes the options tuple
+    (html: string, seo: { title: string }, _opts?: { noindex: boolean; verifications: { google?: string; bing?: string } }) =>
+      html.replace("__SEO_TITLE__", seo.title),
+  );
+  return { state, isKnownSpaRoute, isNoindexPath, robotsDirectiveFor, resolveRouteSeo, applySeoToHtml };
+});
+vi.mock("./seo-meta.js", () => ({
+  isKnownSpaRoute: seoHolder.isKnownSpaRoute,
+  isNoindexPath: seoHolder.isNoindexPath,
+  robotsDirectiveFor: seoHolder.robotsDirectiveFor,
+  resolveRouteSeo: seoHolder.resolveRouteSeo,
+  applySeoToHtml: seoHolder.applySeoToHtml,
+}));
+
+const envHolder = vi.hoisted(() => {
+  const state = {
+    publicKeys: {
+      NODE_ENV: "test",
+      FRONTEND_URL: "https://front.example.com",
+      CLARITY_PROJECT_ID: "clr-1",
+      GOOGLE_CLIENT_ID: "test-client-id.apps.googleusercontent.com",
+    } as Record<string, string>,
+  };
+  return { state, getPublicEnvKeys: () => state.publicKeys };
+});
+vi.mock("./env.js", () => ({
+  env: { NODE_ENV: "test", FRONTEND_URL: "https://front.example.com" },
+  getPublicEnvKeys: envHolder.getPublicEnvKeys,
+}));
+
+const courseHolder = vi.hoisted(() => {
+  const state = { fail: false, count: 42 };
+  const selectCalls = vi.fn();
+  const builder = {
+    from: () => builder,
+    where: () => builder,
+    then: (res: (v: unknown) => void, rej: (e: unknown) => void) => {
+      if (state.fail) {
+        rej(new Error("db down"));
+        return;
+      }
+      Promise.resolve([{ count: state.count }]).then(res, rej);
+    },
+  };
+  const db = {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- fake drizzle signature parity
+    select: (_selection: unknown) => {
+      selectCalls();
+      return builder;
+    },
+  };
+  return { state, selectCalls, db };
+});
+vi.mock("../queries/connection.js", () => ({ db: courseHolder.db, pool: {}, getDb: () => courseHolder.db }));
+
+import { createSpaHandler } from "./spa-handler";
+
+const DEFAULT_PUBLIC_KEYS = { ...envHolder.state.publicKeys };
+
+function makeApp(opts: { nonce?: string; buildId?: string | null } = {}) {
+  // Variables typing matches the cspNonce contract spa-handler reads via c.get("cspNonce")
+  const app = new Hono<{ Variables: { cspNonce: string } }>();
+  const buildId = opts.buildId === undefined ? "build-7" : opts.buildId;
+  if (opts.nonce) {
+    app.use("*", async (c, next) => {
+      c.set("cspNonce", opts.nonce as string);
+      await next();
+    });
+  }
+  app.use("*", createSpaHandler(() => buildId));
+  app.all("*", (c) => c.text("STATIC-FALLTHROUGH"));
+  return app;
+}
+
+const HTML_ACCEPT = { accept: "text/html" };
+
+beforeEach(() => {
+  fsHolder.state.template = TEMPLATE;
+  fsHolder.state.statError = null;
+  fsHolder.state.frozen = false;
+  fsHolder.stat.mockClear();
+  fsHolder.readFile.mockClear();
+  seoHolder.state.failResolve = false;
+  for (const fn of [seoHolder.isKnownSpaRoute, seoHolder.isNoindexPath, seoHolder.robotsDirectiveFor, seoHolder.resolveRouteSeo, seoHolder.applySeoToHtml]) {
+    fn.mockClear();
+  }
+  courseHolder.state.fail = false;
+  courseHolder.state.count = 42;
+  courseHolder.selectCalls.mockClear();
+  envHolder.state.publicKeys = { ...DEFAULT_PUBLIC_KEYS };
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe("spa-handler.coverage — fall-through lanes", () => {
+  it("/api/* requests fall through before any cache header is set", async () => {
+    const res = await makeApp({ nonce: "nonce-1" }).request("/api/messages", { headers: HTML_ACCEPT });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("STATIC-FALLTHROUGH");
+    expect(res.headers.get("cache-control")).toBeNull();
+    expect(res.headers.get("surrogate-control")).toBeNull();
+  });
+
+  it("static-asset paths fall through to serveStatic even with Accept: text/html", async () => {
+    const app = makeApp({ nonce: "nonce-1" });
+    for (const path of [
+      "/assets/index-abc.js",
+      "/styles/main.css",
+      "/verify/google-123.html",
+      "/page.htm",
+      "/data/payload.json",
+      "/robots.txt",
+      "/sitemap.xml",
+      "/deep/source.map",
+      "/manifest.webmanifest",
+      "/logo.png",
+      "/photo.jpeg",
+      "/icon.svg",
+      "/pic.webp",
+      "/pic.avif",
+      "/pic.gif",
+      "/favicon.ico",
+      "/fonts/font.woff2",
+      "/fonts/font.woff",
+      "/fonts/font.ttf",
+      "/fonts/font.eot",
+    ]) {
+      const res = await app.request(path, { headers: HTML_ACCEPT });
+      expect(await res.text()).toBe("STATIC-FALLTHROUGH");
+    }
+    expect(fsHolder.stat).not.toHaveBeenCalled();
+  });
+
+  it("non-browser requests (no Accept: text/html) fall through but STILL carry the cache headers", async () => {
+    const res = await makeApp({ nonce: "nonce-1" }).request("/courses", { headers: { accept: "application/json" } });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("STATIC-FALLTHROUGH");
+    expect(res.headers.get("cache-control")).toBe("no-cache, must-revalidate");
+    expect(res.headers.get("surrogate-control")).toBe("no-store");
+  });
+});
+
+describe("spa-handler.coverage — HTML shell lanes", () => {
+  it("a missing index.html template → 404 JSON with aggressive anti-caching headers", async () => {
+    fsHolder.state.statError = new Error("ENOENT: no such file or directory");
+    const res = await makeApp({ nonce: "nonce-1" }).request("/", { headers: HTML_ACCEPT });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "Not Found" });
+    expect(res.headers.get("cache-control")).toBe("no-store, no-cache, must-revalidate, proxy-revalidate");
+    expect(res.headers.get("surrogate-control")).toBe("no-store");
+    expect(res.headers.get("pragma")).toBe("no-cache");
+    expect(res.headers.get("expires")).toBe("0");
+    expect(fsHolder.readFile).not.toHaveBeenCalled();
+  });
+
+  it("known route + browser accept → 200 HTML with nonce, script-safe __ENV__, course count, cache-bust, SEO + canonical Link header", async () => {
+    vi.stubEnv("BUILD_ID", "bust-9");
+    const res = await makeApp({ nonce: "nonce-123" }).request("/", { headers: HTML_ACCEPT });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type") ?? "").toContain("text/html");
+    expect(res.headers.get("cache-control")).toBe("no-cache, must-revalidate");
+    expect(res.headers.get("surrogate-control")).toBe("no-store");
+    expect(res.headers.get("link")).toBe('<https://seo.example/>; rel="canonical"');
+
+    const body = await res.text();
+    // CSP nonce injected into <head> and onto inline (src-less) scripts only
+    expect(body).toContain('<head><meta name="csp-nonce" content="nonce-123">');
+    expect(body).toContain('<script nonce="nonce-123">console.log("inline")</script>');
+    expect(body).toContain('<script src="/assets/app.js"></script>');
+    expect(body).not.toContain('<script nonce="nonce-123" src=');
+    // __ENV__ script rides right after the nonce meta, carries buildId from the getter
+    expect(body).toContain(
+      '<meta name="csp-nonce" content="nonce-123"><script nonce="nonce-123">globalThis.__ENV__=' +
+        '{"NODE_ENV":"test","FRONTEND_URL":"https://front.example.com","CLARITY_PROJECT_ID":"clr-1",' +
+        '"GOOGLE_CLIENT_ID":"test-client-id.apps.googleusercontent.com","buildId":"build-7"};</script>',
+    );
+    // course count + cache-bust substitution
+    expect(body).toContain('<span>"42"</span>');
+    expect(body).toContain("<i>bust-9</i>");
+    expect(body).not.toContain("%%OFFER_COUNT%%");
+    expect(body).not.toContain("%%CACHE_BUST%%");
+    // SEO rewrite applied through the mocked seo-meta
+    expect(body).toContain("SEO /");
+    const [, seoArg, optsArg] = seoHolder.applySeoToHtml.mock.calls[0];
+    expect(seoArg).toMatchObject({ title: "SEO /", canonical: "https://seo.example/" });
+    expect(optsArg).toEqual({ noindex: false, verifications: { google: undefined, bing: undefined } });
+    expect(courseHolder.selectCalls).toHaveBeenCalledTimes(1); // first render queries the count
+  });
+
+  it("course count and template are cached: re-read only when mtime changes, db re-query only after expiry", async () => {
+    vi.setSystemTime(Date.now() + 60 * 60_000); // outlive the 5-minute count TTL warmed by earlier tests
+    const app = makeApp({ nonce: "nonce-123" });
+    await app.request("/", { headers: HTML_ACCEPT });
+    expect(courseHolder.selectCalls).toHaveBeenCalledTimes(1);
+
+    // next request: count still cached (5-minute TTL), template re-read (mtime moved)
+    const readsAfterFirst = fsHolder.readFile.mock.calls.length;
+    await app.request("/courses", { headers: HTML_ACCEPT });
+    expect(courseHolder.selectCalls).toHaveBeenCalledTimes(1);
+    expect(fsHolder.readFile.mock.calls.length).toBe(readsAfterFirst + 1);
+
+    // freeze mtime → template cache hit, no new read
+    fsHolder.state.frozen = true;
+    await app.request("/courses", { headers: HTML_ACCEPT });
+    expect(fsHolder.readFile.mock.calls.length).toBe(readsAfterFirst + 1);
+
+    // 6 minutes later the TTL lapses → exactly one re-query
+    vi.setSystemTime(Date.now() + 60 * 60_000);
+    await app.request("/courses", { headers: HTML_ACCEPT });
+    expect(courseHolder.selectCalls).toHaveBeenCalledTimes(2);
+  });
+
+  it("a failing course-count refresh keeps the previous value (fail-open cache)", async () => {
+    vi.setSystemTime(Date.now() + 10 * 60 * 60_000); // force a fresh query — jumps past ANY TTL warmed by earlier tests
+    const app = makeApp({ nonce: "nonce-123" });
+    await app.request("/", { headers: HTML_ACCEPT });
+    expect(courseHolder.selectCalls).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(Date.now() + 10 * 60 * 60_000);
+    courseHolder.state.fail = true;
+    const res = await app.request("/courses", { headers: HTML_ACCEPT });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('<span>"42"</span>'); // previous value survives
+    expect(courseHolder.selectCalls).toHaveBeenCalledTimes(2); // the failing refresh was attempted
+  });
+
+  it("paths are normalized (trailing slash + query stripped) before route matching", async () => {
+    const res = await makeApp({ nonce: "nonce-123" }).request("/courses/?utm=1", { headers: HTML_ACCEPT });
+    expect(res.status).toBe(200);
+    expect(seoHolder.resolveRouteSeo).toHaveBeenCalledWith("/courses");
+    expect(res.headers.get("link")).toBe('<https://seo.example/courses>; rel="canonical"');
+    expect(await res.text()).toContain("SEO /courses");
+  });
+
+  it("a null build id falls back to process.env.BUILD_ID, then to 'dev'", async () => {
+    const res = await makeApp({ buildId: null, nonce: "nonce-123" }).request("/", { headers: HTML_ACCEPT });
+    const body = await res.text();
+    expect(body).toContain('"buildId":"dev"');
+    expect(body).toContain("<i>dev</i>");
+  });
+
+  it("the injected __ENV__ payload is script-safe: <, >, U+2028 and U+2029 are escaped", async () => {
+    envHolder.state.publicKeys = { NODE_ENV: 'test</script>\u2028x>\u2029' };
+    const res = await makeApp({ nonce: "nonce-123" }).request("/", { headers: HTML_ACCEPT });
+    const body = await res.text();
+    expect(body).toContain('"NODE_ENV":"test\\u003c/script\\u003e\\u2028x\\u003e\\u2029"');
+    expect(body).not.toContain('test</script>');
+  });
+
+  it("unknown SPA path → real HTTP 404 with the SPA HTML (soft-404 prevention) + noindex, no Link header", async () => {
+    const res = await makeApp({ nonce: "nonce-123" }).request("/definitely-not-a-route", { headers: HTML_ACCEPT });
+    expect(res.status).toBe(404);
+    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(res.headers.get("link")).toBeNull();
+    const body = await res.text();
+    expect(body).toContain("Raw Shell");
+    expect(body).toContain('<meta name="csp-nonce" content="nonce-123">'); // nonce applied on the 404 lane too
+    expect(body).toContain("globalThis.__ENV__=");
+    expect(seoHolder.applySeoToHtml).not.toHaveBeenCalled();
+  });
+
+  it("noindex route (/admin) → 200 + robots directive header + verification tokens passed to the SEO rewriter", async () => {
+    vi.stubEnv("GOOGLE_SITE_VERIFICATION", "g-verify-token");
+    const res = await makeApp({ nonce: "nonce-123" }).request("/admin", { headers: HTML_ACCEPT });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    const [, , optsArg] = seoHolder.applySeoToHtml.mock.calls.at(-1) as [unknown, unknown, { noindex: boolean; verifications: { google?: string; bing?: string } }];
+    expect(optsArg).toEqual({ noindex: true, verifications: { google: "g-verify-token", bing: undefined } });
+  });
+
+  it("without a CSP nonce the shell is served raw (no nonce meta, no env script), SEO still applies", async () => {
+    const res = await makeApp({ nonce: undefined }).request("/", { headers: HTML_ACCEPT });
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).not.toContain("csp-nonce");
+    expect(body).not.toContain("__ENV__");
+    expect(body).toContain("SEO /");
+  });
+
+  it("SEO rewrite failure never breaks page delivery — logged, page still served, no Link header", async () => {
+    seoHolder.state.failResolve = true;
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await makeApp({ nonce: "nonce-123" }).request("/", { headers: HTML_ACCEPT });
+      expect(res.status).toBe(200);
+      const body = await res.text();
+      expect(body).toContain("Raw Shell");
+      expect(res.headers.get("link")).toBeNull();
+      expect(errSpy).toHaveBeenCalledWith("[SPA] SEO rewrite failed", "seo down");
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+});

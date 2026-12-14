@@ -1,0 +1,443 @@
+/**
+ * Coverage tests for api/lib/seo-meta.ts — server-side per-route meta.
+ *
+ * Extends the existing seo-routes/seo-jsonld suites with: the robots
+ * directive table, robots.txt output, the DB-backed route resolution
+ * (courses / articles / FAQ via a mocked drizzle connection, including the
+ * degrade-to-static failure path) and the full HTML rewriting contract of
+ * applySeoToHtml.
+ *
+ * The DB loaders use dynamic imports; the mocks below intercept the same
+ * module ids seo-meta resolves (api/queries/connection.js, @db/schema,
+ * drizzle-orm). The first test runs the "DB down" degradation BEFORE any
+ * success warms the module's 5-minute caches, then fake-clock-advances past
+ * the 30s backoff and warms the caches for the rest of the file.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const db = vi.hoisted(() => ({
+  courseRows: [] as CourseFixture[],
+  articleRows: [] as Array<Record<string, unknown>>,
+  faqRows: [] as Array<Record<string, unknown>>,
+  failNext: false,
+}));
+
+vi.mock("../queries/connection.js", () => ({
+  db: {
+    select: () => ({
+      from: (table: { __table?: string }) => ({
+        where: () => ({
+          orderBy: () => {
+            const rows =
+              table?.__table === "courses"
+                ? db.courseRows
+                : table?.__table === "articles"
+                  ? db.articleRows
+                  : db.faqRows;
+            const result = Object.assign([...rows], {
+              limit: async () => rows,
+            });
+            if (db.failNext) throw new Error("db connection refused");
+            return result;
+          },
+        }),
+      }),
+    }),
+  },
+}));
+
+vi.mock("@db/schema", () => ({
+  courses: { __table: "courses" },
+  articles: { __table: "articles" },
+  faqEntries: { __table: "faq" },
+}));
+
+vi.mock("drizzle-orm", () => ({
+  eq: () => ({ __op: "eq" }),
+  asc: () => ({ __op: "asc" }),
+  desc: () => ({ __op: "desc" }),
+}));
+
+import {
+  applySeoToHtml,
+  buildRobotsTxt,
+  isKnownSpaRoute,
+  isNoindexPath,
+  jsonLdSafeStringify,
+  resolveRouteSeo,
+  robotsDirectiveFor,
+  SEO_BASE_URL,
+  type RouteSeo,
+} from "./seo-meta";
+
+interface CourseFixture {
+  slug: string;
+  titleEn: string;
+  titleAr: string;
+  shortDescEn: string | null;
+  shortDescAr: string | null;
+  descriptionEn: string | null;
+  descriptionAr: string | null;
+  level: string;
+  isPremium: boolean;
+  price: string;
+  durationHours: number;
+  rating: string;
+  reviewCount: number;
+  studentCount: number;
+  thumbnail: string | null;
+  updatedAt: Date | null;
+}
+
+function course(over: Partial<CourseFixture> = {}): CourseFixture {
+  return {
+    slug: "etap-basics",
+    titleEn: "ETAP Basics",
+    titleAr: "أساسيات ETAP",
+    shortDescEn: "Learn ETAP from scratch",
+    shortDescAr: "<p>شرح <b>عملي</b> للتحميل الكهربي</p>",
+    descriptionEn: null,
+    descriptionAr: null,
+    level: "beginner",
+    isPremium: true,
+    price: "250.00",
+    durationHours: 12,
+    rating: "4.5",
+    reviewCount: 21,
+    studentCount: 300,
+    thumbnail: "/img/course.png",
+    updatedAt: null,
+    ...over,
+  };
+}
+
+beforeEach(() => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const BASE = "https://ahmedelbaz.qzz.io";
+
+describe("robotsDirectiveFor — the private-area matrix", () => {
+  it("blocks following for strict private user areas", () => {
+    for (const path of ["/dashboard", "/profile", "/support", "/wishlist", "/journey", "/documents", "/admin"]) {
+      expect(robotsDirectiveFor(path)).toBe("noindex, nofollow");
+    }
+  });
+
+  it("blocks following for certificate/verify results and admin tab deep links", () => {
+    expect(robotsDirectiveFor("/certificate/ELZ-2026-001")).toBe("noindex, nofollow");
+    expect(robotsDirectiveFor("/verify/ABC123")).toBe("noindex, nofollow");
+    expect(robotsDirectiveFor("/admin/users")).toBe("noindex, nofollow");
+  });
+
+  it("keeps auth pages followable while noindexed", () => {
+    expect(robotsDirectiveFor("/login")).toBe("noindex, follow");
+    expect(robotsDirectiveFor("/register")).toBe("noindex, follow");
+    expect(robotsDirectiveFor("/reset-password")).toBe("noindex, follow");
+  });
+});
+
+describe("isKnownSpaRoute / isNoindexPath — route classification", () => {
+  it("accepts every dynamic detail shape and rejects deeper paths", () => {
+    expect(isKnownSpaRoute("/courses/etap")).toBe(true);
+    expect(isKnownSpaRoute("/certificate/ELZ-1")).toBe(true);
+    expect(isKnownSpaRoute("/verify/X-9")).toBe(true);
+    expect(isKnownSpaRoute("/courses/etap/modules")).toBe(false);
+    expect(isKnownSpaRoute("/references/deep/file")).toBe(false);
+  });
+
+  it("noindexes individual certificate/verify results but not the verify landing", () => {
+    expect(isNoindexPath("/verify")).toBe(false);
+    expect(isNoindexPath("/verify/ELZ-1")).toBe(true);
+    expect(isNoindexPath("/certificate/ELZ-1")).toBe(true);
+    expect(isNoindexPath("/courses")).toBe(false);
+  });
+});
+
+describe("resolveRouteSeo — DB degradation (runs before any cache is warm)", () => {
+  it("falls back to static meta for every loader when the DB is unreachable", async () => {
+    db.failNext = true;
+    vi.useFakeTimers();
+    try {
+      const courses = await resolveRouteSeo("/courses");
+      expect(courses.title).toContain("الكورسات");
+      expect(courses.jsonLd).toEqual([]); // ItemList skipped, page still served
+
+      const faq = await resolveRouteSeo("/faq");
+      expect(faq.jsonLd).toEqual([]);
+
+      const article = await resolveRouteSeo("/articles/anything");
+      expect(article.ogType).toBe("website"); // home fallback meta
+      expect(article.canonical).toBe(`${BASE}/articles/anything`);
+
+      // advance past the 30s failure backoff so the healthy rows below load
+      db.failNext = false;
+      db.courseRows = [course(), course({ slug: "free-course", isPremium: false, price: "0", rating: "0", durationHours: 0, thumbnail: null, shortDescAr: null, shortDescEn: null, descriptionAr: "وصف <i>كامل</i> احتياطي", titleAr: "" })];
+      db.articleRows = [
+        {
+          slug: "etap-guide",
+          titleEn: "ETAP Guide",
+          titleAr: "دليل ETAP",
+          excerptAr: null,
+          excerptEn: null,
+          contentAr: "<p>مقدمة <strong>عن أنظمة القوى</strong> وتحليل الأعطال</p>",
+          coverImage: "/img/cover.jpg",
+          updatedAt: null,
+        },
+        {
+          slug: "protection",
+          titleEn: "Protection Basics",
+          titleAr: "أساسيات الحماية",
+          excerptAr: "ملخص المقال هنا",
+          excerptEn: "English excerpt",
+          contentAr: "<p>body</p>",
+          coverImage: null,
+          updatedAt: null,
+        },
+      ];
+      db.faqRows = [
+        {
+          questionEn: "How do I pay?",
+          questionAr: "كيف أدفع؟",
+          answerEn: "Vodafone Cash or InstaPay.",
+          answerAr: "<p>فودافون كاش <b>أو</b> انستاباي.</p>",
+        },
+      ];
+      vi.advanceTimersByTime(31_000);
+      // warm the module caches (5-min TTL) for the rest of the suite
+      await resolveRouteSeo("/courses");
+      await resolveRouteSeo("/articles/etap-guide");
+      await resolveRouteSeo("/faq");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("resolveRouteSeo — DB-backed routes", () => {
+  it("builds full Course JSON-LD for a known course slug", async () => {
+    const seo = await resolveRouteSeo("/courses/etap-basics");
+    expect(seo.title).toBe("أساسيات ETAP | م. أحمد الباز — Eng Ahmed Elbaz");
+    expect(seo.description).toBe("شرح عملي للتحميل الكهربي"); // HTML stripped
+    expect(seo.ogType).toBe("article");
+    expect(seo.canonical).toBe(`${BASE}/courses/etap-basics`);
+    expect(seo.ogImage).toBe(`${BASE}/img/course.png`);
+    expect(seo.keywords).toContain("أساسيات ETAP");
+
+    const [courseLd, breadcrumb] = seo.jsonLd as Array<Record<string, unknown>>;
+    expect(courseLd["@type"]).toBe("Course");
+    expect(courseLd.name).toBe("أساسيات ETAP");
+    expect((courseLd.offers as Record<string, unknown>)).toMatchObject({
+      category: "Paid",
+      price: "250.00",
+      priceCurrency: "EGP",
+    });
+    expect(courseLd.aggregateRating).toMatchObject({ ratingValue: 4.5, reviewCount: 21 });
+    expect(courseLd.timeRequired).toBe("PT12H");
+    expect(courseLd.educationalLevel).toBe("beginner");
+    expect(breadcrumb["@type"]).toBe("BreadcrumbList");
+    expect((breadcrumb.itemListElement as Array<Record<string, unknown>>)[2].item).toBe(
+      `${BASE}/courses/etap-basics`,
+    );
+  });
+
+  it("omits optional Course fields for a free, unrated course and falls back through the description chain", async () => {
+    const seo = await resolveRouteSeo("/courses/free-course");
+    const courseLd = seo.jsonLd[0] as Record<string, unknown>;
+    expect(courseLd.aggregateRating).toBeUndefined(); // rating "0"
+    expect(courseLd.timeRequired).toBeUndefined(); // durationHours 0
+    expect((courseLd.offers as Record<string, unknown>)).toMatchObject({ category: "Free", price: "0" });
+    expect(courseLd.image).toBe(`${BASE}/logo.png`); // no thumbnail
+    // shortDesc null → descriptionAr fallback (HTML stripped)
+    expect(seo.description).toBe("وصف كامل احتياطي");
+    expect(seo.ogImage).toBe(`${BASE}/og-image.png`);
+    expect(courseLd.name).toBe("ETAP Basics"); // titleAr empty → titleEn used
+  });
+
+  it("builds the courses ItemList from the live course table", async () => {
+    const seo = await resolveRouteSeo("/courses");
+    const list = seo.jsonLd[0] as Record<string, unknown>;
+    expect(list["@type"]).toBe("ItemList");
+    expect(list.numberOfItems).toBe(2);
+    expect((list.itemListElement as Array<Record<string, unknown>>)[0].url).toBe(
+      `${BASE}/courses/etap-basics`,
+    );
+  });
+
+  it("builds article meta with the excerpt→content description chain", async () => {
+    const seo = await resolveRouteSeo("/articles/etap-guide");
+    expect(seo.title).toBe("دليل ETAP | م. أحمد الباز — Eng Ahmed Elbaz");
+    expect(seo.description).toBe("مقدمة عن أنظمة القوى وتحليل الأعطال"); // content stripped
+    expect(seo.ogImage).toBe(`${BASE}/img/cover.jpg`);
+    expect(seo.ogType).toBe("article");
+    const breadcrumb = seo.jsonLd[0] as Record<string, unknown>;
+    expect(breadcrumb["@type"]).toBe("BreadcrumbList");
+  });
+
+  it("prefers the article excerpt and falls back to the og default image", async () => {
+    const seo = await resolveRouteSeo("/articles/protection");
+    expect(seo.description).toBe("ملخص المقال هنا");
+    expect(seo.ogImage).toBe(`${BASE}/og-image.png`);
+  });
+
+  it("builds FAQPage JSON-LD with stripped answers for /faq", async () => {
+    const seo = await resolveRouteSeo("/faq");
+    const faq = seo.jsonLd[0] as Record<string, unknown>;
+    expect(faq["@type"]).toBe("FAQPage");
+    expect((faq.mainEntity as Array<Record<string, unknown>>)[0]).toEqual({
+      "@type": "Question",
+      name: "كيف أدفع؟",
+      acceptedAnswer: { "@type": "Answer", text: "فودافون كاش أو انستاباي." },
+    });
+  });
+
+  it("returns the WebSite+SearchAction graph for the home route", async () => {
+    const seo = await resolveRouteSeo("/");
+    expect(seo.canonical).toBe(`${BASE}/`);
+    const site = seo.jsonLd[0] as Record<string, unknown>;
+    expect(site["@type"]).toBe("WebSite");
+    expect((site.potentialAction as Record<string, unknown>)["@type"]).toBe("SearchAction");
+  });
+
+  it("uses short private titles for noindex routes with the exact robots directive", async () => {
+    const login = await resolveRouteSeo("/login");
+    expect(login.title).toBe("تسجيل الدخول | م. أحمد الباز — Eng Ahmed Elbaz");
+    expect(login.robots).toBe("noindex, follow"); // auth pages keep follow
+    expect(login.jsonLd).toEqual([]);
+
+    const adminTab = await resolveRouteSeo("/admin/users");
+    expect(adminTab.robots).toBe("noindex, nofollow");
+    expect(adminTab.jsonLd).toEqual([]);
+  });
+
+  it("uses the generic private title for unnamed noindex detail routes", async () => {
+    const seo = await resolveRouteSeo("/verify/ELZ-2026-XYZ");
+    expect(seo.title).toBe("منصة م. أحمد الباز");
+    expect(seo.robots).toBe("noindex, nofollow");
+  });
+
+  it("serves the static public route metas", async () => {
+    const refs = await resolveRouteSeo("/references");
+    expect(refs.title).toContain("المراجع الهندسية");
+    expect(refs.keywords).toBeDefined();
+    expect(refs.ogType).toBe("website");
+    const terms = await resolveRouteSeo("/terms");
+    expect(terms.title).toContain("الشروط والأحكام");
+  });
+
+  it("falls back to the home meta for unknown slugs and unknown paths", async () => {
+    const unknownCourse = await resolveRouteSeo("/courses/not-in-db");
+    expect(unknownCourse.ogType).toBe("website");
+    expect(unknownCourse.canonical).toBe(`${BASE}/courses/not-in-db`);
+    const unknownPath = await resolveRouteSeo("/definitely-not-a-route");
+    expect(unknownPath.ogType).toBe("website");
+  });
+});
+
+describe("applySeoToHtml — HTML rewriting", () => {
+  const FULL_HTML = `<!doctype html><html><head><title>Old Title</title>
+<meta name="description" content="old description"/>
+<meta name="keywords" content="old, keywords"/>
+<meta name="robots" content="index, follow"/>
+<link rel="canonical" href="https://old.example/x"/>
+<meta property="og:title" content="old og"/>
+</head><body></body></html>`;
+
+  const seo: RouteSeo = {
+    title: 'Course "ETAP" & <Advanced>',
+    description: "A description with <html> & \"quotes\"",
+    keywords: "etap, قوى كهربية",
+    ogType: "article",
+    canonical: `${BASE}/courses/etap`,
+    ogImage: `${BASE}/img/c.png?w=640&h=360`,
+    jsonLd: [{ "@type": "Course", name: "Safe</script><script>alert(1)</script>" }],
+  };
+
+  it("replaces every existing tag and HTML-escapes attribute content", () => {
+    const out = applySeoToHtml(FULL_HTML, seo, { noindex: false, verifications: {} });
+    expect(out).toContain(`<title>${escapeAttr(seo.title)}</title>`);
+    expect(out).toContain(`content="${escapeAttr(seo.description)}"`);
+    expect(out).toContain(`<meta name="keywords" content="${escapeAttr(seo.keywords ?? "")}" />`);
+    expect(out).toContain('<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />');
+    expect(out).toContain(`<link rel="canonical" href="${BASE}/courses/etap" />`);
+    expect(out).toContain(`<meta property="og:title" content="${escapeAttr(seo.title)}" />`);
+    expect(out).not.toContain("Old Title");
+    expect(out).not.toContain("old description");
+  });
+
+  it("injects og/twitter image tags plus title/description/url/type OG set", () => {
+    const out = applySeoToHtml(FULL_HTML, seo, { noindex: false, verifications: {} });
+    expect(out).toContain(`<meta property="og:image" content="${escapeAttr(seo.ogImage ?? "")}" />`);
+    expect(out).toContain(`<meta name="twitter:image" content="${escapeAttr(seo.ogImage ?? "")}" />`);
+    expect(out).toContain(`<meta property="og:description" content="${escapeAttr(seo.description)}" />`);
+    expect(out).toContain(`<meta property="og:url" content="${seo.canonical}" />`);
+    expect(out).toContain('<meta property="og:type" content="article" />');
+    expect(out).toContain('<meta name="twitter:title" content=');
+    expect(out).toContain('<meta name="twitter:description" content=');
+  });
+
+  it("injects missing tags before </head> when the template lacks them", () => {
+    const minimal = "<html><head><title>Only</title></head><body></body></html>";
+    const out = applySeoToHtml(minimal, seo, { noindex: false, verifications: {} });
+    expect(out).toContain(`<meta name="description" content="${escapeAttr(seo.description)}" />`);
+    expect(out).toContain(`<meta name="keywords" content="${escapeAttr(seo.keywords ?? "")}" />`);
+    expect(out).toContain(`<link rel="canonical" href="${seo.canonical}" />`);
+    expect(out).toContain('<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />');
+  });
+
+  it("honours a per-route robots directive when noindex is requested", () => {
+    const out = applySeoToHtml(FULL_HTML, { ...seo, robots: "noindex, nofollow" }, { noindex: true, verifications: {} });
+    expect(out).toContain('<meta name="robots" content="noindex, nofollow" />');
+    const follow = applySeoToHtml(FULL_HTML, seo, { noindex: true, verifications: {} });
+    expect(follow).toContain('<meta name="robots" content="noindex, follow" />');
+  });
+
+  it("injects search-engine verification meta tags when configured", () => {
+    const out = applySeoToHtml(FULL_HTML, seo, {
+      noindex: false,
+      verifications: { google: "g-token", bing: "b-token" },
+    });
+    expect(out).toContain('<meta name="google-site-verification" content="g-token" />');
+    expect(out).toContain('<meta name="msvalidate.01" content="b-token" />');
+  });
+
+  it("injects JSON-LD scripts with script-context-safe serialization", () => {
+    const out = applySeoToHtml(FULL_HTML, seo, { noindex: false, verifications: {} });
+    expect(out).toContain('<script type="application/ld+json" data-route-jsonld="true">');
+    const script = out.match(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/)?.[1] ?? "";
+    expect(script).toBe(jsonLdSafeStringify(seo.jsonLd[0]));
+    expect(script).not.toContain("</script");
+  });
+});
+
+describe("buildRobotsTxt + SEO_BASE_URL", () => {
+  it("allows crawling, blocks private areas and declares the sitemap", () => {
+    const txt = buildRobotsTxt();
+    expect(txt.split("\n")[0]).toBe("User-agent: *");
+    expect(txt).toContain("Allow: /");
+    for (const blocked of ["/api/", "/dashboard", "/admin", "/certificate/"]) {
+      expect(txt).toContain(`Disallow: ${blocked}`);
+    }
+    expect(txt).toContain("User-agent: Googlebot");
+    expect(txt).toContain("User-agent: Bingbot");
+    expect(txt).toContain(`Sitemap: ${BASE}/sitemap.xml`);
+  });
+
+  it("exposes the canonical base URL", () => {
+    expect(SEO_BASE_URL).toBe(BASE);
+  });
+});
+
+/** Local mirror of the module's attribute escaping for exact-match assertions. */
+function escapeAttr(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
