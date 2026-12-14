@@ -1,4 +1,4 @@
-import { promoCodeUsage, promoCodes } from "@db/schema";
+import { payments, promoCodeUsage, promoCodes } from "@db/schema";
 import { TRPCError } from "@trpc/server";
 import { and, count, desc, eq, ne } from "drizzle-orm";
 import { z } from "zod";
@@ -54,6 +54,35 @@ async function buildPromoUpdateData(
       : null;
   }
   return updateData;
+}
+
+/**
+ * PRODUCTION-AUDIT FIX (2026-12-14, promo.hard-delete-erases-payment-attribution):
+ * /apply can attach a promo to a payment WITHOUT recording usage — the
+ * recordUsage=false lane computes the discount and the payment flow books the
+ * usage later at intent (released on rejection/refund, see
+ * releasePromoUsageForPayment). Such a payment keeps `payments.promoCodeId`
+ * pointing at the code while promoCodeUsage has ZERO rows, so a usage-only
+ * hard-delete decision silently SET NULLs the attribution on those payment
+ * rows (FK contract) and erases the discount trail. The delete decision must
+ * count payment references too: ANY reference means deactivate, never
+ * hard-delete. Exported pure-of-env so the guard contract stays executed.
+ */
+export async function countPromoReferences(
+  db: ReturnType<typeof getDb>,
+  promoId: number,
+): Promise<{ usageRows: number; paymentRefs: number }> {
+  const [{ usageRows }] = await db
+    .select({ usageRows: count() })
+    .from(promoCodeUsage)
+    .where(eq(promoCodeUsage.promoCodeId, promoId));
+
+  const [{ paymentRefs }] = await db
+    .select({ paymentRefs: count() })
+    .from(payments)
+    .where(eq(payments.promoCodeId, promoId));
+
+  return { usageRows, paymentRefs };
 }
 
 export const promoRouter = createRouter({
@@ -227,6 +256,13 @@ export const promoRouter = createRouter({
   //      promise); a code with usage history is deactivated instead so the
   //      accounting trail (promoCodeUsage / payments.promoCodeId) stays
   //      intact. The response tells the UI which path was taken.
+  // ✅ PRODUCTION-AUDIT FIX (2026-12-14, promo.hard-delete-erases-payment-attribution):
+  //   "No usage" is now measured as usageRows + paymentRefs: /apply can
+  //   attach the promo to a payment with recordUsage=false (zero usage rows,
+  //   usedCount untouched), so the old usage-only guard could hard-delete a
+  //   code that live payments still reference — silently SET NULL-ing the
+  //   discount attribution through the FK. Any payment reference now takes
+  //   the deactivate path exactly like recorded usage does.
   delete: adminMutation
     .input(z.object({ id: z.coerce.number().int().positive() }))
     .mutation(async ({ input }) => {
@@ -241,14 +277,12 @@ export const promoRouter = createRouter({
         throw new TRPCError({ code: "NOT_FOUND", message: "Promo code not found" });
       }
 
-      const [{ usageRows }] = await db
-        .select({ usageRows: count() })
-        .from(promoCodeUsage)
-        .where(eq(promoCodeUsage.promoCodeId, input.id));
+      const { usageRows, paymentRefs } = await countPromoReferences(db, input.id);
 
-      if (usageRows === 0 && (current.usedCount ?? 0) === 0) {
-        // Never used — safe to hard-delete. FK contract: promoCodeUsage
-        // cascades (no rows anyway), payments.promoCodeId SET NULLs.
+      if (usageRows === 0 && paymentRefs === 0 && (current.usedCount ?? 0) === 0) {
+        // Truly unused — safe to hard-delete. FK contract: promoCodeUsage
+        // cascades (no rows anyway), payments.promoCodeId SET NULLs (no
+        // referencing rows — paymentRefs===0 proves it).
         await db.delete(promoCodes).where(eq(promoCodes.id, input.id));
         return { success: true, deleted: true, deactivated: false };
       }
