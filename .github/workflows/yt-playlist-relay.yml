@@ -17,18 +17,27 @@
 #   SYNC_INGEST_SECRET — same value as the Space's secret (≥16 chars).
 # Everything else is derived in code (playlist id default, ingest URL default).
 #
-# CADENCE (2026-12-04 ROOT-CURE, measured): the 4-hour cron delivered ~1 run
+# CADENCE (2026-12-04, measured): the 4-hour cron delivered ~1 run
 # per DAY in practice — GitHub's scheduler dropped/merged most slots (observed
 # scheduled runs since the 4h cron landed 2026-12-02: 12:52 Dec 2, 10:34 Dec 3,
 # 08:06 Dec 4 — 3 runs in a ~44-slot window, i.e. ~75% of slots never fired).
-# A new upload therefore took up to a day to auto-appear. The relay is now an
-# HOURLY cron: 24 firing chances/day, a dropped slot only shifts freshness by
-# ~1 h instead of ~4 h. Minutes budget is a non-issue on this PUBLIC repo
-# (Actions are unmetered for public repositories); each run is ~15-20 s. The
-# rule below still stands for private-repo scenarios:
+# A new upload therefore took up to a day to auto-appear, so the cron was
+# raised to hourly on 2026-12-04 while the repo was believed public. That
+# premise proved wrong — see the 2026-12-19 REVERT note below and the
+# standing rule:
 #   if freshness ever needs tuning, raise the cron frequency WITH a
 #   minutes-budget check in DEPLOYMENT.md section 1 — never reintroduce
 #   in-job sleeps.
+#
+# CADENCE (2026-12-19 REVERT, quota-death root cure): the 2026-12-04 hourly
+# raise was justified by "Minutes budget is a non-issue on this PUBLIC repo" —
+# that premise is DEAD: the repository is PRIVATE again (metered 2,000 min/month,
+# included Actions minutes exhausted 2026-12-16 → every scheduled workflow
+# startup-failed, see DEPLOYMENT.md §15). The CF-worker relay (/yt/*) has been
+# the PRIMARY sync path since 2026-12-05, so the GitHub relay is a BACKUP path
+# and reverts to the documented 4 h cadence from the DEPLOYMENT.md §1 budget
+# table (measured ~7 s/job — well inside budget). Never reintroduce in-job
+# sleeps; if freshness must improve, budget it in DEPLOYMENT.md §1 first.
 #
 # Manual run: Actions → YT playlist relay → Run workflow.
 # ════════════════════════════════════════════════════════════════════════════
@@ -37,8 +46,9 @@ name: YT playlist relay
 on:
   schedule:
     # Off-boundary minute offset (33) — GitHub's scheduler is congested at the
-    # round boundaries; offsets reduce skips. Hourly = survives heavy slot drops.
-    - cron: "33 * * * *"
+    # round boundaries; offsets reduce skips. Every 4 h = the documented budget
+    # cadence (DEPLOYMENT.md §1): ~6 runs/day ≈ 1-2 min/month of metered time.
+    - cron: "33 */4 * * *"
   workflow_dispatch: {} # manual run for testing
 
 permissions:

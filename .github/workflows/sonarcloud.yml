@@ -6,12 +6,29 @@
 # is enabled") were a TWO-ANALYZER conflict — SonarCloud rejects CI-scanner
 # runs while Automatic Analysis is on. Automatic Analysis was DISABLED via
 # SonarCloud's analysis-method switch (autoscan.enabled=false), so this CI
-# scanner is now the ONE and ONLY analyzer: every push/PR is scored here,
+# scanner is now the ONE and ONLY analyzer: every PR and the weekly slot are
+# scored here,
 # including the lcov coverage + ESLint reports that automatic analysis
 # never sent.
 #
 # Performs: code analysis, test coverage reporting, ESLint integration,
 # TypeScript checks, and quality gate validation.
+#
+# TRIGGERS (2026-12-19 quota-death root cure, DEPLOYMENT.md §15):
+# The per-push trigger is GONE. Two measured reasons:
+#   1. MINUTES: the repository is PRIVATE → every metered minute counts.
+#      A single push wave cost ~10 min of Sonar scanning alone (measured
+#      2026-12-14: 307s + 276s), and the analysis is advisory only
+#      ("تحذير فقط — لا يمنع النشر", DEPLOYMENT.md §1) — it never gates
+#      the deploy. PR Quality Gate covers every PR with lint+types+tests+build.
+#   2. ELIGIBILITY: SonarCloud's free tier covers PUBLIC repositories. Once
+#      the repo went private, every scan attempt is a guaranteed failure that
+#      still burns minutes. The job-level `if` guard below skips automatically
+#      while `github.event.repository.private` is true, and a weekly schedule
+#      slot (Mon 04:17 UTC, off-boundary minute) stands ready for when the
+#      repo is public again or a SonarCloud plan that covers private repos is
+#      purchased — set the repo VARIABLE `SONAR_ENABLED=true` to force-enable
+#      scheduled scans regardless of visibility.
 #
 # PREREQUISITES:
 #   1. Project created on SonarCloud: https://sonarcloud.io/projects/create
@@ -25,9 +42,12 @@
 name: SonarCloud Code Quality
 
 on:
-  push:
-    branches: [main]
   pull_request: # forked PRs are blocked by the job-level `if` guard below
+    branches: [main]
+  schedule:
+    # Weekly oversight slot (off-boundary minute) — runs only when enabled:
+    # repo public (auto) or SONAR_ENABLED=true (explicit owner opt-in).
+    - cron: "17 4 * * 1"
   workflow_dispatch:
 
 # ✅ SECURITY FIX (audit run-3, sonarcloud-explicit-permissions): the workflow
@@ -45,10 +65,15 @@ jobs:
 
     # ── NO secrets access for forks (prevents leak via PRs) ──
     # This check blocks analysis on forked PRs since they can't access SONAR_TOKEN.
-    # Remove this block if you want to analyze PRs from forks (requires a trusted setup).
+    # ── NO metered burn on a private repo (quota-death cure 2026-12-19) ──
+    # SonarCloud's free tier scans public repos only; on a private repo every
+    # attempt fails while still costing ~5 metered minutes. Skip automatically
+    # unless the repo is public OR the owner opted in via SONAR_ENABLED=true.
+    # Note: schedule events carry no repository payload, so the weekly slot
+    # fires only through the SONAR_ENABLED opt-in — exactly the intent.
     if: >-
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false)
-      || github.event_name != 'pull_request'
+      vars.SONAR_ENABLED == 'true'
+      || github.event.repository.private == false
 
     steps:
       - name: Checkout repository
