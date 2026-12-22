@@ -13,8 +13,16 @@ function sanitizeDbUri(raw: string): string {
 }
 
 function createPoolConfig(): mysql.PoolOptions {
+  // ✅ ROOT-CURE (2026-12-22, local-fallback database): when the managed
+  // database is unreachable the container boots a fallback MariaDB bound to
+  // 127.0.0.1 (see db/entrypoint.sh) and repoints DATABASE_URL at it. A
+  // loopback server has no TLS listener — forcing the production SSL path
+  // would fail every handshake — and loopback traffic never leaves the host,
+  // so SSL adds nothing there. Detect it once from the sanitized URI.
+  const dbUri = sanitizeDbUri(env.DATABASE_URL);
+  const isLoopbackDb = /@(?:localhost|127\.0\.0\.1|\[::1\]|::1)[:/]/.test(dbUri);
   const baseConfig: mysql.PoolOptions = {
-    uri: sanitizeDbUri(env.DATABASE_URL),
+    uri: dbUri,
     connectTimeout: 15000,
     waitForConnections: true,
     connectionLimit: 10,
@@ -33,7 +41,7 @@ function createPoolConfig(): mysql.PoolOptions {
     multipleStatements: false,
   };
 
-  if (env.NODE_ENV === "production" || env.DATABASE_URL?.includes("aivencloud.com")) {
+  if ((env.NODE_ENV === "production" || env.DATABASE_URL?.includes("aivencloud.com")) && !isLoopbackDb) {
     if (env.DATABASE_SSL_CA) {
       baseConfig.ssl = { ca: env.DATABASE_SSL_CA, rejectUnauthorized: true };
       logger.info("[DB] SSL connection with CA verification enabled (rejectUnauthorized: true)");
@@ -54,6 +62,8 @@ function createPoolConfig(): mysql.PoolOptions {
       }
       baseConfig.ssl = { rejectUnauthorized: false };
     }
+  } else if (isLoopbackDb) {
+    logger.info("[DB] Loopback database (in-container fallback) — SSL disabled by design");
   }
 
   return baseConfig;
