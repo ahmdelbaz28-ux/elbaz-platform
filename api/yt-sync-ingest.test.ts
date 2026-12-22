@@ -107,6 +107,32 @@ describe("POST /ingest", () => {
     );
   });
 
+  it("accepts a cover content-hash and forwards it to the sync engine (stale-cover root cure)", async () => {
+    vi.stubEnv("SYNC_INGEST_SECRET", SECRET);
+    applyPlaylistSync.mockResolvedValue({ ok: true, videosFound: 2, added: 0, updated: 0, removed: 0, coverUpdated: true });
+    const { body, headers } = signedBody({
+      ...VIDEOS,
+      cover: { videoId: "0l7WBjMF6uo", hash: "abcd1234abcd1234", variant: "maxres" },
+    });
+    const res = await ytSyncIngestRoute.request("/ingest", { method: "POST", body, headers });
+    expect(res.status).toBe(200);
+    expect(applyPlaylistSync).toHaveBeenCalledWith(
+      VIDEOS.videos.map((v) => ({ videoId: v.videoId, title: v.title })),
+      { reason: "ingest:gh-actions", cover: { videoId: "0l7WBjMF6uo", hash: "abcd1234abcd1234", variant: "maxres" } },
+    );
+  });
+
+  it("rejects a malformed cover hash with 400 (defense in depth at the boundary)", async () => {
+    vi.stubEnv("SYNC_INGEST_SECRET", SECRET);
+    const { body, headers } = signedBody({
+      ...VIDEOS,
+      cover: { videoId: "0l7WBjMF6uo", hash: "NOT-A-HASH!!", variant: "maxres" },
+    });
+    const res = await ytSyncIngestRoute.request("/ingest", { method: "POST", body, headers });
+    expect(res.status).toBe(400);
+    expect(applyPlaylistSync).not.toHaveBeenCalled();
+  });
+
   it("rejects payloads with invalid video ids", async () => {
     vi.stubEnv("SYNC_INGEST_SECRET", SECRET);
     const { body, headers } = signedBody({ videos: [{ videoId: "short", title: "x" }] });

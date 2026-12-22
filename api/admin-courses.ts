@@ -14,7 +14,8 @@ import { pushNotification } from "./lib/notification-broadcast.js";
 import {
   applyPlaylistSync,
   getDashboardSyncInfo,
-  isPlaceholderTitle, 
+  getLastGoodVideos,
+  isPlaceholderTitle,
   saveSyncSettings} from "./lib/playlist-sync.js";
 import { fetchOembedVerdict, fetchPlaylistVideosForImport, getPlaylistId } from "./lib/youtube-watcher.js";
 import { adminMutation, adminQuery } from "./middleware";
@@ -503,13 +504,40 @@ export const adminCoursesProcedures = {
       // progress — and the videos returned as NEW lesson ids once YouTube
       // was reachable again. A degraded fetch is now forced to additive
       // mode; the destructive cleanup only ever runs on a VERIFIED snapshot.
+      //
+      // ✅ ROOT-CURE (2026-12-23, owner report: the sync button on the Space
+      // "never fetched anything"): HF's network policy keeps the Space's
+      // OUTBOUND lanes (worker relay + direct YouTube) dark, so the live
+      // fetch here returns 0 items no matter what — the button could never
+      // work by architecture. The push feeders (relay cron) are the real
+      // mirror; they persist the last applied playlist into the state row
+      // (state.lastVideos). When the live fetch comes back empty we now
+      // re-apply THAT cached truth instead of failing, and we force
+      // additive mode (a cached snapshot must never drive the destructive
+      // purge). The response says exactly which lane answered.
       const { items, verified } = await fetchPlaylistVideosForImport({ fresh: true });
-      const videos = items.map((i) => ({ videoId: i.videoId, title: i.title }));
-      const replace = input.replace && verified;
-      const summary = await applyPlaylistSync(videos, { replace, reason: "admin-manual" });
+      let videos = items.map((i) => ({ videoId: i.videoId, title: i.title }));
+      let replace = input.replace && verified;
+      let reason = "admin-manual";
+      let servedFromCache = false;
       if (videos.length === 0) {
-        // Every lane (relay + direct) was dark this click — say so plainly
-        // instead of a bare "nothing changed" the owner reads as broken.
+        const cached = await getLastGoodVideos();
+        if (cached.length > 0) {
+          videos = cached;
+          replace = false;
+          reason = "admin-manual:last-good";
+          servedFromCache = true;
+        }
+      }
+      const summary = await applyPlaylistSync(videos, { replace, reason });
+      if (servedFromCache) {
+        summary.message = [
+          summary.message,
+          "تعذّر جلب القائمة مباشرة من يوتيوب في هذه اللحظة (انسداد مخارج الشبكة على خادم الاستضافة) — تمت المزامنة من آخر قائمة موثوقة وصلت للمنصة عبر مسار الدفع المستقل. أي حلقة جديدة على اليوتيوب تُضاف تلقائياً خلال دقائق بدون أي إجراء منك.",
+        ].filter(Boolean).join(" — ");
+      } else if (videos.length === 0) {
+        // Every lane (relay + direct + last-good cache) was dark this click —
+        // say so plainly instead of a bare "nothing changed" the owner reads as broken.
         summary.message = [
           summary.message,
           "تعذّر الوصول إلى قائمة يوتيوب في هذه اللحظة (تقييد شبكة مؤقت) — لم يتغير شيء. حاول بعد دقيقة أو دقيقتين؛ المزامنة التلقائية مستمرة كل 15 دقيقة عبر مسارات مستقلة.",
@@ -517,7 +545,7 @@ export const adminCoursesProcedures = {
       } else if (summary.ok && summary.added === 0 && summary.updated === 0 && summary.removed === 0) {
         summary.message = "القائمة محدّثة بالفعل — لا يوجد فيديو جديد في بلاي ليست اليوتيوب.";
       }
-      if (input.replace && !verified) {
+      if (input.replace && !verified && !servedFromCache) {
         summary.message = [
           summary.message,
           "تم تجاهل طلب الحذف الشامل: لم يتم التحقق من القائمة من يوتيوب في هذه اللحظة (تقييد محتمل) — تمت مزامنة آمنة بدون حذف. أعد المحاولة بعد قليل.",

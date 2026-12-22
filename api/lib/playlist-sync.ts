@@ -48,6 +48,29 @@ export interface PlaylistSyncState {
   playlistTitle?: string;
   prunedOnce?: boolean;
   lastError?: string | null;
+  /** ✅ 2026-12-23: the last successfully applied playlist snapshot (≤300 rows).
+   *  The admin "Sync now" action falls back to it when the Space's own YouTube
+   *  egress is dead (its pull lanes cannot work behind HF's network policy) —
+   *  the button then re-applies the last PUSHED truth instead of failing.
+   *  Stripped from the dashboard payload (see getDashboardSyncInfo). */
+  lastVideos?: { videoId: string; title: string }[];
+}
+
+/**
+ * ✅ ROOT-CURE (2026-12-23, stale course cover): a thumbnail ART change under
+ * the SAME first-video id is invisible to URL-equality (the URL is identical,
+ * the pixels are not) and i.ytimg.com serves those URLs with long-lived
+ * caching — the owner re-uploads the first episode's poster and the site
+ * kept rendering the old art forever (owner report 2026-12-23). Trusted
+ * relays now hash the first video's thumbnail BYTES (sha256, first 16 hex)
+ * and the cover is stored as `<ytimg-url>?v=<hash>`: a new hash = a new URL
+ * = a real DB update AND a real browser fetch. `variant` records which
+ * quality actually existed (maxres → hq fallback for 404s).
+ */
+export interface CoverHint {
+  videoId: string;
+  hash: string;
+  variant: "maxres" | "hq";
 }
 
 export interface PlaylistSyncSettings {
@@ -597,16 +620,40 @@ async function syncCourseCoverFromFirstVideo(
   videos: ParsedVideo[],
   settings: PlaylistSyncSettings,
   summary: SyncSummary,
+  coverHint?: CoverHint,
 ): Promise<void> {
   if (!settings.autoCover || videos.length === 0) return;
   const firstVideo = videos[0]!;
-  const cover = buildYouTubeThumbnailUrl(firstVideo.videoId, "maxres");
-  if (course.thumbnail === cover) return;
+  const firstId = firstVideo.videoId;
+  const stored = course.thumbnail ?? "";
+  const storedClean = stored.split("?")[0] ?? stored;
+
+  if (coverHint && coverHint.videoId === firstId) {
+    // Hash-verified identity: the buster makes art changes VISIBLE end to end
+    // (DB update fires only when the hash actually changed — zero churn).
+    const candidate = `${buildYouTubeThumbnailUrl(firstId, coverHint.variant)}?v=${coverHint.hash}`;
+    if (stored === candidate) return;
+    await getDb().update(courses).set({ thumbnail: candidate, updatedAt: new Date() }).where(eq(courses.id, course.id));
+    summary.coverUpdated = true;
+    logger.info("[PlaylistSync] course cover updated (content hash)", {
+      courseId: course.id,
+      videoId: firstId,
+      variant: coverHint.variant,
+    });
+    return;
+  }
+
+  // Legacy / hash-less lane (watcher ticks, the worker cron push): react only
+  // to a CHANGE of the first video itself — and NEVER strip a previously
+  // stored buster (stripping it would re-arm browser caches with stale art).
+  if (storedClean.includes(`/vi/${firstId}/`)) return;
+  const cover = buildYouTubeThumbnailUrl(firstId, "maxres");
+  if (stored === cover) return;
   await getDb().update(courses).set({ thumbnail: cover, updatedAt: new Date() }).where(eq(courses.id, course.id));
   summary.coverUpdated = true;
   logger.info("[PlaylistSync] course cover updated from first video", {
     courseId: course.id,
-    videoId: firstVideo.videoId,
+    videoId: firstId,
   });
 }
 
@@ -676,7 +723,7 @@ async function recordSyncFailure(err: unknown, reason: string | undefined, summa
  */
 export async function applyPlaylistSync(
   videos: ParsedVideo[],
-  options: { replace?: boolean; reason?: string } = {},
+  options: { replace?: boolean; reason?: string; cover?: CoverHint } = {},
 ): Promise<SyncSummary> {
   const summary: SyncSummary = {
     ok: false,
@@ -742,7 +789,7 @@ export async function applyPlaylistSync(
       await updateDriftedLessons(plan, summary);
       await purgeNonPlaylistLessons(plan, replace, summary);
       await purgeDeadYouTubeLessons(plan, options.reason, summary, replace);
-      await syncCourseCoverFromFirstVideo(course, videos, settings, summary);
+      await syncCourseCoverFromFirstVideo(course, videos, settings, summary, options.cover);
       await withDeadline(
         announcePlannedInserts(plan, summary),
         25_000,
@@ -761,6 +808,10 @@ export async function applyPlaylistSync(
         coverUpdated: summary.coverUpdated,
         prunedOnce: prevState?.prunedOnce || replace,
         lastError: null,
+        // ✅ 2026-12-23 admin-fallback cache: the last PUSHED truth, so the
+        // admin "Sync now" action still mirrors the playlist on an
+        // egress-dead Space (see getLastGoodVideos / syncPlaylistNow).
+        lastVideos: videos.slice(0, 300).map((v) => ({ videoId: v.videoId, title: v.title })),
       });
       await invalidateCourseDetailCache(course.slug);
       summary.ok = true;
@@ -820,6 +871,25 @@ function errCauseText(err: unknown): string {
   }
 }
 
+/**
+ * ✅ 2026-12-23 admin fallback: the last successfully applied playlist
+ * (from the state row). Empty when no healthy sync has landed yet. A DB
+ * read failure degrades to [] — the caller keeps its live-fetch path.
+ */
+export async function getLastGoodVideos(): Promise<ParsedVideo[]> {
+  try {
+    const state = await getSyncStateStrict();
+    const list = state?.lastVideos;
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((v): v is { videoId: string; title: string } =>
+        typeof v?.videoId === "string" && typeof v?.title === "string")
+      .map((v) => ({ videoId: v.videoId, title: v.title }));
+  } catch {
+    return [];
+  }
+}
+
 // ─── Dashboard introspection ───────────────────────────────────────────────────
 
 export interface DashboardSyncInfo {
@@ -837,6 +907,10 @@ export async function getDashboardSyncInfo(): Promise<DashboardSyncInfo> {
   const db = getDb();
   const course = await findTargetCourse();
   const [settings, state] = await Promise.all([getSyncSettings(), getSyncState()]);
+  // ✅ 2026-12-23: strip the lastVideos fallback cache from the dashboard
+  // payload — the admin panel never needs up to 300 rows of it.
+  const { lastVideos: _stripped, ...stateForDashboard } = state ?? {}; // NOSONAR: destructuring IS the strip
+  void _stripped;
   const base: DashboardSyncInfo = {
     courseSlug: TARGET_COURSE_SLUG,
     courseFound: !!course,
@@ -844,7 +918,7 @@ export async function getDashboardSyncInfo(): Promise<DashboardSyncInfo> {
     cover: course?.thumbnail ?? null,
     lessonCount: 0,
     youtubeLessonCount: 0,
-    state,
+    state: Object.keys(stateForDashboard).length > 0 ? stateForDashboard : null,
     settings,
   };
   if (!course) return base;

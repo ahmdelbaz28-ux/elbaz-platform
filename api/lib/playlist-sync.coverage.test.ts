@@ -109,6 +109,7 @@ import { courses, lessons, notifications, siteSettings } from "@db/schema";
 import {
   applyPlaylistSync,
   getDashboardSyncInfo,
+  getLastGoodVideos,
   getSyncSettings,
   getSyncState,
   getSyncStateStrict,
@@ -391,6 +392,91 @@ describe("applyPlaylistSync", () => {
     const summary = await applyPlaylistSync([V1], { reason: "watcher-tick" });
     expect(state.inserts.find((i) => i.table === lessons)?.values.isFree).toBe(false);
     expect(summary.ok).toBe(true);
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════
+// ✅ ROOT-CURE (2026-12-23, stale course cover): URL-equality can never
+// detect a thumbnail ART change under the SAME first-video id — the owner
+// re-uploads the poster, the URL is identical, the pixels are not. Trusted
+// relays now hash the thumbnail BYTES (sha256-16) and the cover is stored
+// with a `?v=<hash>` buster: a new hash = a new URL = a real DB update AND
+// a real browser fetch.
+// ════════════════════════════════════════════════════════════════════════
+
+describe("cover content-hash root-cure", () => {
+  const FIRST = lesson({ id: 7, titleEn: V1.title, titleAr: V1.title, videoUrl: "https://youtu.be/0l7WBjMF6uo", sortOrder: 1 });
+
+  it("a cover hash re-busts the URL when the art changed under the same video id", async () => {
+    seedSync({ existing: [FIRST] });
+    // the course already carries the OLD art of the SAME first video —
+    // the exact production scenario the legacy URL-equality check missed
+    state.selectQueue[0] = [{ ...COURSE_ROW, thumbnail: "https://i.ytimg.com/vi/0l7WBjMF6uo/maxresdefault.jpg" }];
+    const summary = await applyPlaylistSync([V1], {
+      reason: "ingest:gh-relay",
+      cover: { videoId: V1.videoId, hash: "abcd1234abcd1234", variant: "maxres" },
+    });
+    expect(summary.coverUpdated).toBe(true);
+    const courseUpdate = state.updates.find((u) => u.table === courses);
+    expect(String(courseUpdate!.patch.thumbnail)).toBe("https://i.ytimg.com/vi/0l7WBjMF6uo/maxresdefault.jpg?v=abcd1234abcd1234");
+  });
+
+  it("an unchanged cover hash never rewrites the row (no churn)", async () => {
+    seedSync({ existing: [FIRST] });
+    state.selectQueue[0] = [{ ...COURSE_ROW, thumbnail: "https://i.ytimg.com/vi/0l7WBjMF6uo/maxresdefault.jpg?v=abcd1234abcd1234" }];
+    const summary = await applyPlaylistSync([V1], {
+      reason: "ingest:gh-relay",
+      cover: { videoId: V1.videoId, hash: "abcd1234abcd1234", variant: "maxres" },
+    });
+    expect(summary.coverUpdated).toBe(false);
+    expect(state.updates.find((u) => u.table === courses)).toBeUndefined();
+  });
+
+  it("a hash-less tick never reverts a busted cover URL to the clean one", async () => {
+    seedSync({ existing: [FIRST] });
+    state.selectQueue[0] = [{ ...COURSE_ROW, thumbnail: "https://i.ytimg.com/vi/0l7WBjMF6uo/maxresdefault.jpg?v=abcd1234abcd1234" }];
+    const summary = await applyPlaylistSync([V1], { reason: "watcher-tick" });
+    expect(summary.coverUpdated).toBe(false);
+    expect(state.updates.find((u) => u.table === courses)).toBeUndefined();
+  });
+
+  it("a cover hint for a video that is NOT the playlist head is ignored (clean maxres fallback)", async () => {
+    seedSync({ existing: [] });
+    const summary = await applyPlaylistSync([V1], {
+      reason: "ingest:gh-relay",
+      cover: { videoId: "avugPlx0sXw", hash: "abcd1234abcd1234", variant: "maxres" },
+    });
+    expect(summary.coverUpdated).toBe(true);
+    const courseUpdate = state.updates.find((u) => u.table === courses);
+    expect(String(courseUpdate!.patch.thumbnail)).toBe("https://i.ytimg.com/vi/0l7WBjMF6uo/maxresdefault.jpg");
+  });
+
+  it("every successful sync persists lastVideos — the admin fallback cache", async () => {
+    seedSync({ existing: [FIRST] });
+    await applyPlaylistSync([V1, V2], { reason: "ingest:gh-relay" });
+    const st = lastStateInsert();
+    expect(JSON.parse(st!.value as string).lastVideos).toEqual([
+      { videoId: V1.videoId, title: V1.title },
+      { videoId: V2.videoId, title: V2.title },
+    ]);
+  });
+
+  it("getLastGoodVideos returns the cached list and [] when absent or broken", async () => {
+    state.selectQueue.push([{ value: JSON.stringify({ lastVideos: [{ videoId: V1.videoId, title: V1.title }] }) }]);
+    expect(await getLastGoodVideos()).toEqual([{ videoId: V1.videoId, title: V1.title }]);
+    state.selectQueue.push([]);
+    expect(await getLastGoodVideos()).toEqual([]);
+    state.selectQueue.push([{ value: JSON.stringify({ lastVideos: "garbage" }) }]);
+    expect(await getLastGoodVideos()).toEqual([]);
+  });
+
+  it("getDashboardSyncInfo strips lastVideos from the dashboard state payload", async () => {
+    state.selectQueue.push([COURSE_ROW]);
+    state.selectQueue.push([{ value: null }]); // settings
+    state.selectQueue.push([{ value: JSON.stringify({ added: 5, lastVideos: [{ videoId: V1.videoId, title: V1.title }] }) }]);
+    state.selectQueue.push([]);
+    const info = await getDashboardSyncInfo();
+    expect(info.state).toEqual({ added: 5 });
   });
 });
 
