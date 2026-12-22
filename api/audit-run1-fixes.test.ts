@@ -51,9 +51,12 @@ describe("audit run-1 fix regression guards", () => {
   it("dump serializer normalizes JSON object/array values BEFORE escape", () => {
     // the normalization helper must exist and feed sqlEscape
     expect(maintenanceSource).toContain("JSON.stringify(v)");
-    expect(maintenanceSource).toMatch(/dumpScalar\(v\)/);
-    // the escaped value is dumpScalar's output, not the raw driver value
-    expect(maintenanceSource).toContain("sqlEscape(dumpScalar(v))");
+    expect(maintenanceSource).toMatch(/const dumpScalar = \(/);
+    // the escaped value is dumpScalar's output, not the raw driver value.
+    // (2026-12-22 dump refactor renamed the mapped arg from `v` to `r[c]` for
+    // the generated-column exclusion — the invariant is that sqlEscape never
+    // receives the raw driver value, so match the wrapper shape, not the name.)
+    expect(maintenanceSource).toMatch(/sqlEscape\(dumpScalar\(/);
     // and the old raw-value escape call is gone
     expect(maintenanceSource).not.toContain("sqlEscape(v as string");
   });

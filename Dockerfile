@@ -14,7 +14,7 @@ WORKDIR /app
 # Note: apk packages are pinned to major versions via Alpine 3.20 repos;
 # pinning exact versions would break on Alpine point releases.
 # hadolint ignore=DL3018
-RUN apk add --no-cache ca-certificates git git-lfs tini
+RUN apk add --no-cache ca-certificates git git-lfs tini mariadb mariadb-client
 
 # Install Node.js dependencies FIRST (better Docker layer caching)
 COPY package.json package-lock.json ./
@@ -84,4 +84,11 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
 ENTRYPOINT ["/sbin/tini", "--"]
 # was: CMD ["npx", "tsx", "api/boot.ts"] (S8543 — no unpinned npx in prod);
 # direct binary avoids on-demand package installs in the production image.
-CMD ["./node_modules/.bin/tsx", "api/boot.ts"]
+# ROOT CURE (2026-12-22): boot via db/entrypoint.sh — the DB orchestrator.
+# It probes the managed DATABASE_URL first; when that is unreachable (e.g. the
+# Aiven free tier was retired and the service powered off) it boots a fallback
+# MariaDB inside the container, restores the newest snapshot (GitHub rolling
+# snapshot -> dated backups -> HF seed), repoints DATABASE_URL at 127.0.0.1,
+# and starts the rolling snapshot pusher. When a managed DB is reachable the
+# script exec's the exact same tsx boot as before — zero behavior drift.
+CMD ["sh", "db/entrypoint.sh"]
