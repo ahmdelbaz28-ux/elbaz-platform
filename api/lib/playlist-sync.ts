@@ -781,13 +781,23 @@ export async function applyPlaylistSync(
  * ("Private video") dropped, titles replaced verbatim by YouTube's own
  * oEmbed answer — so an auto-imported lesson can never carry a wrong name.
  */
-export async function runAutoPlaylistSync(): Promise<SyncSummary | null> {
+export async function runAutoPlaylistSync(preFetched?: ParsedVideo[]): Promise<SyncSummary | null> {
   const settings = await getSyncSettings();
   if (!settings.autoImport) return null;
   try {
-    const { items } = await fetchPlaylistVideosForImport();
-    const videos: ParsedVideo[] = items.map((i) => ({ videoId: i.videoId, title: i.title }));
-    return applyPlaylistSync(videos, { reason: "watcher-tick" });
+    // ✅ ROOT-CURE (2026-12-22, one-fetch-per-tick): when the watcher already
+    // fetched a successful multi-source playlist this tick, reuse it — a
+    // second fetch cycle doubles the doomed egress attempts and, with the
+    // relay answering only ~10% of the time, starved the DB sync into
+    // permanent zero-video ticks while the notify pass caught the data.
+    let videos: ParsedVideo[];
+    if (preFetched && preFetched.length > 0) {
+      videos = preFetched;
+    } else {
+      const { items } = await fetchPlaylistVideosForImport();
+      videos = items.map((i) => ({ videoId: i.videoId, title: i.title }));
+    }
+    return await applyPlaylistSync(videos, { reason: "watcher-tick" });
   } catch (err) {
     logger.warn("[PlaylistSync] auto tick fetch failed", {
       error: err instanceof Error ? err.message : String(err),

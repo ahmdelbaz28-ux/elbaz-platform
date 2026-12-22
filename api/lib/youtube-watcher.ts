@@ -409,7 +409,7 @@ export async function fetchPlaylistVideosForImport(opts?: { fresh?: boolean }): 
  *    known set is a NEW episode → broadcast one notification per video
  *    (capped at MAX_PER_TICK) with the user-centered subscribe nudge.
  */
-export async function checkForNewEpisodes(): Promise<{ announced: ParsedVideo[]; blind: boolean }> {
+export async function checkForNewEpisodes(): Promise<{ announced: ParsedVideo[]; blind: boolean; videos: ParsedVideo[] }> {
   // Multi-source detection: InnerTube JSON + playlist HTML + Atom feed merged
   // by union (see fetchAllSources) — YouTube throttling one source no longer
   // blinds the watcher (production incident 2026-10-28).
@@ -421,7 +421,7 @@ export async function checkForNewEpisodes(): Promise<{ announced: ParsedVideo[];
     logger.warn("[YouTubeWatch] no videos parsed this tick — keeping previous state", {
       consecutiveFailures: (prevState?.consecutiveFailures ?? 0) + 1,
     });
-    return { announced: [], blind: true };
+    return { announced: [], blind: true, videos: [] };
   }
 
   const prevState = await readState();
@@ -437,7 +437,7 @@ export async function checkForNewEpisodes(): Promise<{ announced: ParsedVideo[];
       lastError: null,
     });
     logger.info("[YouTubeWatch] first run — state initialized silently", { known: Math.min(videos.length, STATE_MAX_IDS) });
-    return { announced: [], blind: false };
+    return { announced: [], blind: false, videos: videos.filter((v) => !isUnavailableTitle(v.title)) };
   }
 
   // ── Diff against the known set ──
@@ -495,7 +495,13 @@ export async function checkForNewEpisodes(): Promise<{ announced: ParsedVideo[];
     lastError: null,
   });
 
-  return { announced, blind: false };
+  // ✅ ROOT-CURE (2026-12-22, one-fetch-per-tick): the fetched playlist is
+  // returned alongside the notification diff so the SAME successful fetch can
+  // drive the playlist DB-sync. Previously the tick ran TWO independent
+  // multi-source cycles (notify + sync) — with HF egress failing ~90% of the
+  // time, one cycle caught the relay's rare success and the other starved the
+  // sync into a zero-video tick, so synced lessons/cover never landed.
+  return { announced, blind: false, videos: videos.filter((v) => !isUnavailableTitle(v.title)) };
 }
 
 // ─── Scheduler ─────────────────────────────────────────────────────────────────
@@ -526,12 +532,12 @@ let backoffUntil = 0;
  * never-throw: a failed sync never breaks the notification watcher.
  * Updates the module-level blindTicks breaker on the sync outcome.
  */
-async function runAutoPlaylistSyncTick(tickBlind: boolean): Promise<void> {
+async function runAutoPlaylistSyncTick(tickBlind: boolean, preFetched?: ParsedVideo[]): Promise<void> {
   try {
     // Dynamic import: playlist-sync imports fetchPlaylistVideosForImport
     // from THIS module — a static cycle here would be fragile under ESM.
     const { runAutoPlaylistSync } = await import("./playlist-sync.js");
-    const sync = await runAutoPlaylistSync();
+    const sync = await runAutoPlaylistSync(preFetched);
     if (sync && (sync.added || sync.updated || sync.removed || sync.coverUpdated)) {
       logger.info("[YouTubeWatch] course playlist auto-synced", {
         added: sync.added,
@@ -584,17 +590,20 @@ export function startYoutubeWatcher(): void {
       }
 
       let tickBlind = false;
+      let tickVideos: ParsedVideo[] | undefined;
       try {
         const result = await checkForNewEpisodes();
         tickBlind = result.blind;
+        tickVideos = result.videos;
       } catch (err) {
         tickBlind = true;
         logger.warn("[YouTubeWatch] tick failed", { error: err instanceof Error ? err.message : String(err) });
       }
 
       // 🔄 AUTO-SYNC (see runAutoPlaylistSyncTick): never-throw, keeps the
-      // blindTicks circuit-breaker bookkeeping.
-      await runAutoPlaylistSyncTick(tickBlind);
+      // blindTicks circuit-breaker bookkeeping. Reuses THIS tick's successful
+      // fetch — the relay answers are too rare to spend on one purpose only.
+      await runAutoPlaylistSyncTick(tickBlind, tickVideos);
 
       if (blindTicks >= BLIND_TICKS_BEFORE_BACKOFF) {
         backoffUntil = Date.now() + BACKOFF_MS;

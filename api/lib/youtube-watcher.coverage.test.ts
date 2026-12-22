@@ -257,7 +257,9 @@ describe("checkForNewEpisodes", () => {
     relay.playlist = [{ videoId: A, title: "t1" }, { videoId: C, title: "t2" }];
     dbState.selectQueue.push([]); // no stored state
     const out = await checkForNewEpisodes();
-    expect(out).toEqual({ announced: [], blind: false });
+    // ✅ 2026-12-22 one-fetch-per-tick: the fetched playlist travels with the
+    // result so the DB-sync pass reuses this successful fetch.
+    expect(out).toEqual({ announced: [], blind: false, videos: relay.playlist });
     expect(pushNotification).not.toHaveBeenCalled();
     const write = stateInserts()[0]!;
     expect(JSON.parse(write.value as string).knownIds).toEqual([A, C]);
@@ -298,7 +300,7 @@ describe("checkForNewEpisodes", () => {
     const promise = checkForNewEpisodes();
     await vi.advanceTimersByTimeAsync(6000); // retry delay inside fetchAllSources
     const out = await promise;
-    expect(out).toEqual({ announced: [], blind: true });
+    expect(out).toEqual({ announced: [], blind: true, videos: [] });
     expect(pushNotification).not.toHaveBeenCalled();
     const write = JSON.parse(stateInserts()[0]!.value as string);
     expect(write.knownIds).toEqual([A]); // a blind stretch never looks like a reset playlist
