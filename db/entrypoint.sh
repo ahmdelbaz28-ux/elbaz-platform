@@ -55,16 +55,7 @@ probe_primary_db() {
 }
 
 # ── 2. local fallback database ───────────────────────────────────────────────
-start_local_db() {
-  log "starting fallback MariaDB (loopback only)"
-  mkdir -p "$DATA_DIR/tmp"
-  if [ ! -d "$DATA_DIR/mysql/mysql" ]; then
-    mariadb-install-db \
-      --datadir="$DATA_DIR/mysql" \
-      --skip-test-db --skip-name-resolve \
-      > "$DATA_DIR/install-db.log" 2>&1 \
-      || { log "FATAL: mariadb-install-db failed"; cat "$DATA_DIR/install-db.log" >&2; exit 1; }
-  fi
+start_mariadbd() {
   mariadbd --no-defaults \
     --datadir="$DATA_DIR/mysql" \
     --socket="$SOCKET" \
@@ -75,7 +66,7 @@ start_local_db() {
     --innodb-buffer-pool-size="${LOCAL_DB_BUFFER_POOL:-128M}" \
     --max-connections="${LOCAL_DB_MAX_CONNECTIONS:-50}" \
     --tmpdir="$DATA_DIR/tmp" \
-    > "$DATA_DIR/mariadb.out" 2>&1 &
+    >> "$DATA_DIR/mariadb.out" 2>&1 &
   i=0
   while [ "$i" -lt 30 ]; do
     if mariadb --socket="$SOCKET" -u root -e "SELECT 1" >/dev/null 2>&1; then
@@ -85,9 +76,46 @@ start_local_db() {
     i=$((i + 1))
     sleep 1
   done
-  log "FATAL: local MariaDB did not become ready — recent server output:"
-  tail -20 "$DATA_DIR/mariadb.out" >&2 || true
-  exit 1
+  return 1
+}
+
+start_local_db() {
+  log "starting fallback MariaDB (loopback only)"
+  mkdir -p "$DATA_DIR/tmp"
+
+  # Fresh install uses 'normal' root auth (empty password, socket-local) rather
+  # than the unix_socket plugin: alpine's default maps the OS username, and our
+  # client runs as appuser while requesting root, so socket auth always denies.
+  if [ ! -d "$DATA_DIR/mysql/mysql" ]; then
+    mariadb-install-db \
+      --datadir="$DATA_DIR/mysql" \
+      --auth-root-authentication-method=normal \
+      --skip-test-db --skip-name-resolve \
+      > "$DATA_DIR/install-db.log" 2>&1 \
+      || { log "FATAL: mariadb-install-db failed"; cat "$DATA_DIR/install-db.log" >&2; exit 1; }
+  fi
+
+  if start_mariadbd; then
+    return 0
+  fi
+
+  # Stale datadir from a boot that used the unix_socket auth method: the server
+  # starts but every root auth is denied. Wipe and reinstall exactly once.
+  log "root auth failed against existing datadir — wiping and reinstalling"
+  pkill -f "mariadbd" 2>/dev/null || true
+  sleep 2
+  rm -rf "$DATA_DIR/mysql"
+  mariadb-install-db \
+    --datadir="$DATA_DIR/mysql" \
+    --auth-root-authentication-method=normal \
+    --skip-test-db --skip-name-resolve \
+    > "$DATA_DIR/install-db.log" 2>&1 \
+    || { log "FATAL: reinstall mariadb-install-db failed"; cat "$DATA_DIR/install-db.log" >&2; exit 1; }
+  if ! start_mariadbd; then
+    log "FATAL: local MariaDB did not become ready — recent server output:"
+    tail -20 "$DATA_DIR/mariadb.out" >&2 || true
+    exit 1
+  fi
 }
 
 # ── 3. snapshot restore (only when the datadir is fresh) ─────────────────────
