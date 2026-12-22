@@ -28,7 +28,9 @@
 name: Telegram worker watchdog
 
 on:
-  schedule:
+  # ✅ MINUTE-BUDGET CURE (2026-12-22): schedule removed — the Telegram worker cannot
+  # reach api.telegram.org from the Space's shared egress, so there is nothing to
+  # watchdog. Manual dispatch kept.
     # Offset minute (53) — GitHub's scheduler is congested on round boundaries.
     - cron: "53 */6 * * *"
   workflow_dispatch: {} # manual run for testing
