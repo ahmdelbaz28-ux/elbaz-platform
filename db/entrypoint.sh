@@ -154,12 +154,16 @@ start_snapshot_loop() {
     return 0
   fi
   (
+    # ✅ ROOT-CURE (2026-12-22): push IMMEDIATELY after boot (protects any data
+    # written between the last snapshot and a crash) and mirror the pusher's
+    # output to stderr so failures are visible in the HF run logs.
+    node "$APP_DIR/db/snapshot-push.mjs" 2>&1 | tee -a "$DATA_DIR/snapshot-push.log" >&2 || true
     while true; do
       sleep "$SNAPSHOT_INTERVAL_S"
-      node "$APP_DIR/db/snapshot-push.mjs" >> "$DATA_DIR/snapshot-push.log" 2>&1 || true
+      node "$APP_DIR/db/snapshot-push.mjs" 2>&1 | tee -a "$DATA_DIR/snapshot-push.log" >&2 || true
     done
   ) &
-  log "snapshot pusher started (every ${SNAPSHOT_INTERVAL_S}s)"
+  log "snapshot pusher started (immediate + every ${SNAPSHOT_INTERVAL_S}s)"
 }
 
 # ── main ─────────────────────────────────────────────────────────────────────

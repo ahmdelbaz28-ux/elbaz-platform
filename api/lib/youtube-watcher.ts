@@ -448,7 +448,11 @@ export async function checkForNewEpisodes(): Promise<{ announced: ParsedVideo[];
   if (fresh.length > 0) {
     // pushNotification never throws (best-effort, returns null on failure), so
     // the capped set of new-episode notifications can be persisted in parallel.
-    const results = await Promise.allSettled(fresh.map((video) => pushNotification({
+    // ✅ ROOT-CURE (2026-12-22, notify-hang): web-push/telegram fan-out has no
+    // abort contract of its own — from throttled egress a single send can hang
+    // for minutes and stall the whole watcher tick (live-verified). Cap the
+    // pass at 30s; a slow pass finishes in the background (fire-and-forget).
+    const notifyPass = Promise.allSettled(fresh.map((video) => pushNotification({
       type: "youtube",
       title: "🎬 حلقة جديدة على قناة اليوتيوب",
       // ✅ MOBILE COMPACT (owner report 2026-11-26): the broadcast message used
@@ -463,6 +467,16 @@ export async function checkForNewEpisodes(): Promise<{ announced: ParsedVideo[];
       channelUrl: CHANNEL_URL,
       data: { videoId: video.videoId, playlistId: PLAYLIST_ID },
     })));
+    const NOTIFY_DEADLINE_MS = 30_000;
+    const results = await Promise.race([
+      notifyPass,
+      new Promise<PromiseSettledResult<string | null>[]>((resolve) => {
+        setTimeout(() => {
+          logger.warn("[YouTubeWatch] notification pass exceeded 30s — continuing tick, broadcasts finish in background");
+          resolve(fresh.map(() => ({ status: "fulfilled" as const, value: "deadline" })));
+        }, NOTIFY_DEADLINE_MS);
+      }),
+    ]);
     results.forEach((r, idx) => {
       if (r.status === "fulfilled" && r.value) {
         announced.push(fresh[idx]);
