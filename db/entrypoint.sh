@@ -11,12 +11,12 @@
 #   2. Reachable   -> boot straight into the app (managed-DB path unchanged,
 #                     zero behavior drift).
 #   3. Unreachable -> boot a fallback MariaDB bound to 127.0.0.1 inside the
-#                     container, restore the newest available snapshot
-#                     (GitHub live-snapshot -> dated db-backup releases ->
-#                     HF private dataset seed), repoint DATABASE_URL at the
-#                     loopback server, and start a snapshot pusher so a
-#                     container restart never loses more than
-#                     SNAPSHOT_INTERVAL_S seconds of data.
+#                     container, provision the app DB + user, restore the
+#                     newest available snapshot (GitHub db-snapshots branch ->
+#                     dated db-backup releases -> HF private dataset seed),
+#                     repoint DATABASE_URL at the loopback server, and start a
+#                     snapshot pusher so a container restart never loses more
+#                     than SNAPSHOT_INTERVAL_S seconds of data.
 #
 # Registered users are preserved: restore order always prefers the newest
 # data, and the seed carries the full user table with bcrypt hashes intact.
@@ -55,6 +55,15 @@ probe_primary_db() {
 }
 
 # ── 2. local fallback database ───────────────────────────────────────────────
+run_install_db() {
+  mariadb-install-db \
+    --datadir="$DATA_DIR/mysql" \
+    --auth-root-authentication-method=normal \
+    --skip-test-db --skip-name-resolve \
+    > "$DATA_DIR/install-db.log" 2>&1 \
+    || { log "FATAL: mariadb-install-db failed"; cat "$DATA_DIR/install-db.log" >&2; exit 1; }
+}
+
 start_mariadbd() {
   mariadbd --no-defaults \
     --datadir="$DATA_DIR/mysql" \
@@ -76,6 +85,8 @@ start_mariadbd() {
     i=$((i + 1))
     sleep 1
   done
+  log "local MariaDB did not become ready — recent server output:"
+  tail -20 "$DATA_DIR/mariadb.out" >&2 || true
   return 1
 }
 
@@ -87,34 +98,18 @@ start_local_db() {
   # than the unix_socket plugin: alpine's default maps the OS username, and our
   # client runs as appuser while requesting root, so socket auth always denies.
   if [ ! -d "$DATA_DIR/mysql/mysql" ]; then
-    mariadb-install-db \
-      --datadir="$DATA_DIR/mysql" \
-      --auth-root-authentication-method=normal \
-      --skip-test-db --skip-name-resolve \
-      > "$DATA_DIR/install-db.log" 2>&1 \
-      || { log "FATAL: mariadb-install-db failed"; cat "$DATA_DIR/install-db.log" >&2; exit 1; }
+    run_install_db
   fi
 
-  if start_mariadbd; then
-    return 0
-  fi
-
-  # Stale datadir from a boot that used the unix_socket auth method: the server
-  # starts but every root auth is denied. Wipe and reinstall exactly once.
-  log "root auth failed against existing datadir — wiping and reinstalling"
-  pkill -f "mariadbd" 2>/dev/null || true
-  sleep 2
-  rm -rf "$DATA_DIR/mysql"
-  mariadb-install-db \
-    --datadir="$DATA_DIR/mysql" \
-    --auth-root-authentication-method=normal \
-    --skip-test-db --skip-name-resolve \
-    > "$DATA_DIR/install-db.log" 2>&1 \
-    || { log "FATAL: reinstall mariadb-install-db failed"; cat "$DATA_DIR/install-db.log" >&2; exit 1; }
   if ! start_mariadbd; then
-    log "FATAL: local MariaDB did not become ready — recent server output:"
-    tail -20 "$DATA_DIR/mariadb.out" >&2 || true
-    exit 1
+    # Stale datadir from a boot that used the unix_socket auth method: the
+    # server starts but every root auth is denied. Wipe and reinstall once.
+    log "wiping datadir and reinstalling"
+    pkill -f "mariadbd" 2>/dev/null || true
+    sleep 2
+    rm -rf "$DATA_DIR/mysql"
+    run_install_db
+    start_mariadbd || { log "FATAL: local MariaDB unusable"; exit 1; }
   fi
 
   # Provision the app database + user (loopback-only grants, random per-boot
@@ -130,11 +125,11 @@ SQL
   log "app database + user provisioned"
 }
 
-# ── 3. snapshot restore (only when the datadir is fresh) ─────────────────────
+# ── 3. snapshot restore (only when the schema is empty) ──────────────────────
 restore_snapshot() {
   local_tables="$(mariadb --socket="$SOCKET" -u root -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$DB_NAME'")"
   if [ "${local_tables:-0}" -gt 0 ]; then
-    log "datadir already populated ($local_tables tables) — skipping restore"
+    log "schema already populated ($local_tables tables) — skipping restore"
     return 0
   fi
   log "fetching newest snapshot for restore"
