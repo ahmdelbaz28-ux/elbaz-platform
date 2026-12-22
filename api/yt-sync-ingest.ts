@@ -68,6 +68,18 @@ const ingestSchema = z.object({
     .min(1)
     .max(MAX_VIDEOS),
   source: z.string().max(40).optional(),
+  // ✅ ROOT-CURE (2026-12-23, stale course cover): the relay hashes the FIRST
+  // video's thumbnail bytes and sends the digest so the engine can detect an
+  // art change under the SAME video id (URL-equality can never see it) and
+  // store the cover with a `?v=<hash>` cache-buster. Optional — legacy
+  // senders (worker cron) stay compatible and use the URL-identity lane.
+  cover: z
+    .object({
+      videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
+      hash: z.string().regex(/^[0-9a-f]{8,64}$/),
+      variant: z.enum(["maxres", "hq"]),
+    })
+    .optional(),
 });
 
 /** Unset/short secret → endpoint stays fully dormant (fail-closed). */
@@ -141,9 +153,13 @@ ytSyncIngestRoute.post("/ingest", async (c) => {
     count: videos.length,
     source: parsed.data.source ?? "gh-relay",
     replayProtected: auth.replayProtected,
+    coverHash: parsed.data.cover?.hash ?? null,
   });
 
-  const summary = await applyPlaylistSync(videos, { reason: `ingest:${parsed.data.source ?? "gh-relay"}` });
+  const summary = await applyPlaylistSync(videos, {
+    reason: `ingest:${parsed.data.source ?? "gh-relay"}`,
+    cover: parsed.data.cover,
+  });
   return c.json({ ok: summary.ok, summary });
 });
 

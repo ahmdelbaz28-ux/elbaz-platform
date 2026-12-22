@@ -49,11 +49,15 @@ const applyPlaylistSync = vi.hoisted(() => vi.fn());
 const getDashboardSyncInfo = vi.hoisted(() => vi.fn(async () => ({ autoImport: true, autoImportFree: false, autoCover: false })));
 const isPlaceholderTitle = vi.hoisted(() => vi.fn((title: string) => /private|فيديو خاص/i.test(title)));
 const saveSyncSettings = vi.hoisted(() => vi.fn());
+const getLastGoodVideos = vi.hoisted(() =>
+  vi.fn(async (): Promise<{ videoId: string; title: string }[]> => []),
+);
 vi.mock("./lib/playlist-sync.js", () => ({
   applyPlaylistSync,
   getDashboardSyncInfo,
   isPlaceholderTitle,
   saveSyncSettings,
+  getLastGoodVideos,
 }));
 
 const fetchOembedVerdict = vi.hoisted(() => vi.fn());
@@ -572,11 +576,24 @@ describe("admin-courses — youtube sync engine", () => {
 
   it("syncPlaylistNow appends the throttle notice when the fetch came back empty", async () => {
     fetchPlaylistVideosForImport.mockResolvedValue({ items: [], verified: true });
+    vi.mocked(getLastGoodVideos).mockResolvedValue([]);
     applyPlaylistSync.mockResolvedValue({ ok: true, added: 0, updated: 0, removed: 0, message: "done" });
     const out = (await P.syncPlaylistNow({ input: { replace: false } })) as unknown as { message: string };
     expect(applyPlaylistSync).toHaveBeenCalledWith([], { replace: false, reason: "admin-manual" });
     expect(out.message).toContain("تعذّر الوصول إلى قائمة يوتيوب");
     expect(out.message).toContain("done");
+  });
+
+  it("✅ ROOT-CURE 2026-12-23: falls back to the last pushed list when the live fetch is empty (egress-dead Space)", async () => {
+    fetchPlaylistVideosForImport.mockResolvedValue({ items: [], verified: true });
+    vi.mocked(getLastGoodVideos).mockResolvedValue([{ videoId: "v1", title: "T1" }, { videoId: "v2", title: "T2" }]);
+    applyPlaylistSync.mockResolvedValue({ ok: true, added: 0, updated: 12, removed: 0, message: "" });
+    const out = (await P.syncPlaylistNow({ input: { replace: true } })) as unknown as { message: string };
+    expect(applyPlaylistSync).toHaveBeenCalledWith(
+      [{ videoId: "v1", title: "T1" }, { videoId: "v2", title: "T2" }],
+      { replace: false, reason: "admin-manual:last-good" }, // a cached snapshot must NEVER drive the destructive purge
+    );
+    expect(out.message).toContain("آخر قائمة موثوقة");
   });
 
   it("syncPlaylistNow reports an already-up-to-date playlist on a zero-diff verified fetch", async () => {

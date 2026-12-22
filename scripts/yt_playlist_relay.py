@@ -202,6 +202,34 @@ def merge(*sources):
     return out
 
 
+def first_video_cover(videos):
+    """✅ ROOT-CURE (2026-12-23, stale course cover): hash the FIRST video's
+    thumbnail BYTES (sha256, first 16 hex) so the server can detect an art
+    change under the SAME video id — URL-equality never sees it, and ytimg's
+    long-lived caching kept the site on the old poster forever. The cover is
+    stored as `<ytimg-url>?v=<hash>`: a new hash = a new URL = a real fetch.
+    Tries maxresdefault first (the crisp course poster); a 404 (HTTPError) or
+    a suspiciously tiny payload (YouTube's gray placeholder) steps down to
+    hqdefault, which always exists. Returns None when ytimg is unreachable —
+    the server then keeps its legacy URL-identity lane (no churn, no wrong
+    data)."""
+    if not videos:
+        return None
+    vid = videos[0]["videoId"]
+    for variant, kind in (("maxresdefault", "maxres"), ("hqdefault", "hq")):
+        try:
+            with http(f"https://i.ytimg.com/vi/{vid}/{variant}.jpg", timeout=20) as res:
+                data = res.read()
+            if kind == "maxres" and len(data) < 700:
+                continue  # gray placeholder served with a 200 — step down
+            digest = hashlib.sha256(data).hexdigest()[:16]
+            print(f"cover hash ({kind}): {digest} ({len(data)} bytes)")
+            return {"videoId": vid, "hash": digest, "variant": kind}
+        except Exception as exc:
+            print(f"cover fetch failed ({variant}): {exc}")
+    return None
+
+
 def main():
     videos = merge(parse_innertube(), parse_html())
     videos = [
@@ -216,6 +244,11 @@ def main():
         print("ERROR: zero videos parsed — relay aborts (never push an empty list)")
         sys.exit(2)
 
+    # Content-hash of the first video's thumbnail (stale-cover root cure).
+    cover = first_video_cover(videos)
+    if not cover:
+        print("cover hash unavailable (ytimg dark) — pushing without a cover hint")
+
     if "--dry-run" in sys.argv:
         print("dry-run — not posting")
         return
@@ -227,8 +260,11 @@ def main():
     failed = False
     for start in range(0, len(videos), CHUNK_SIZE):
         chunk = videos[start:start + CHUNK_SIZE]
+        payload = {"videos": chunk, "source": "gh-actions"}
+        if cover:
+            payload["cover"] = cover
         body = json.dumps(
-            {"videos": chunk, "source": "gh-actions"},
+            payload,
             ensure_ascii=False,
             separators=(",", ":"),
         ).encode("utf-8")
