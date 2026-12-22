@@ -116,6 +116,18 @@ start_local_db() {
     tail -20 "$DATA_DIR/mariadb.out" >&2 || true
     exit 1
   fi
+
+  # Provision the app database + user (loopback-only grants, random per-boot
+  # password; the app reads it from the DATABASE_URL exported below).
+  mariadb --socket="$SOCKET" -u root <<SQL
+CREATE DATABASE IF NOT EXISTS defaultdb CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS 'elbaz'@'127.0.0.1' IDENTIFIED BY '$DB_PW';
+CREATE USER IF NOT EXISTS 'elbaz'@'localhost' IDENTIFIED BY '$DB_PW';
+GRANT ALL PRIVILEGES ON defaultdb.* TO 'elbaz'@'127.0.0.1';
+GRANT ALL PRIVILEGES ON defaultdb.* TO 'elbaz'@'localhost';
+FLUSH PRIVILEGES;
+SQL
+  log "app database + user provisioned"
 }
 
 # ── 3. snapshot restore (only when the datadir is fresh) ─────────────────────
