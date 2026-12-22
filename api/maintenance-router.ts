@@ -79,7 +79,13 @@ maintenanceRouter.get("/maintenance/dump", async (c) => {
       "-- restore: gunzip -c <file>.sql.gz | mysql -h <host> -u <user> -p <dbname>",
       "SET NAMES utf8mb4;",
       "SET FOREIGN_KEY_CHECKS=0;",
-      "SET SQL_MODE='NO_AUTO_VALUE_ON_ZERO';",
+      // ✅ ROOT-CURE (2026-12-22 restore drill): the DDL is emitted with
+      // double-quoted identifiers (SHOW CREATE TABLE on an ANSI_QUOTES server),
+      // but the SQL_MODE line below did NOT include ANSI_QUOTES — so restoring
+      // on any standard MySQL server parsed the quoted identifiers as STRING
+      // literals and failed at the first CREATE TABLE. The dump must be
+      // self-contained: restore with the exact mode the server produced it in.
+      "SET SQL_MODE='NO_AUTO_VALUE_ON_ZERO,ANSI_QUOTES';",
       "",
     ];
     let totalRows = 0;
@@ -91,10 +97,33 @@ maintenanceRouter.get("/maintenance/dump", async (c) => {
       const [createRows] = await conn.query<RowDataPacket[]>(`SHOW CREATE TABLE ${name}`); // NOSONAR: intentional sequential/throttled processing
       const ddl = (createRows[0] as unknown as Record<string, string>)["Create Table"];
       if (!ddl) continue;
+      // ✅ ROOT-CURE (2026-12-22 restore drill, dump.generated-column-insert):
+      // `SELECT *` also returns STORED/VIRTUAL GENERATED columns (e.g.
+      // payments.idempotencyKey) — including them in the INSERT column list
+      // makes MySQL reject the whole INSERT ("The value specified for generated
+      // column ... is not allowed"), i.e. every backup produced since that
+      // column shipped was UN-RESTORABLE while its integrity gate stayed green.
+      // Discover the generated set once per table and exclude it from BOTH the
+      // SELECT and the INSERT column list.
+      const [columnRows] = await conn.query<RowDataPacket[]>(`SHOW COLUMNS FROM ${name}`); // NOSONAR: intentional sequential/throttled processing
+      const generatedCols = new Set(
+        (columnRows as Array<Record<string, unknown>>)
+          .filter((r) => String(r["Extra"] ?? "").toUpperCase().includes("GENERATED"))
+          .map((r) => String(r["Field"])),
+      );
+      const dataCols = (columnRows as Array<Record<string, unknown>>)
+        .map((r) => String(r["Field"]))
+        .filter((f) => !generatedCols.has(f));
+      const selectList = dataCols.map((f) => sqlEscapeId(f)).join(", ");
       parts.push(`-- ── table: ${table} ──`, `DROP TABLE IF EXISTS ${name};`, `${ddl};`, "");
-      const [rows] = await conn.query<RowDataPacket[]>(`SELECT * FROM ${name}`); // NOSONAR: intentional sequential/throttled processing
+      const [rows] = await conn.query<RowDataPacket[]>(`SELECT ${selectList} FROM ${name}`); // NOSONAR: intentional sequential/throttled processing
       if (rows.length > 0) {
-        const cols = Object.keys(rows[0] as Record<string, unknown>).map((k) => sqlEscapeId(k)).join(", ");
+        // ✅ ROOT-CURE (2026-12-22 restore drill): the INSERT column list is
+        // built from the EXPLICIT data-column list (not from the first row's
+        // keys) and every tuple projects exactly those columns — the emitted
+        // INSERT can never drift from the SELECT it sourced (and can never
+        // re-introduce a generated column).
+        const cols = dataCols.map((k) => sqlEscapeId(k)).join(", ");
         // ✅ SECURITY FIX (audit run-1, fp.dump.sqlEscape.json-objectToValues):
         // mysql2 decodes JSON columns to parsed JS objects/arrays (the pool never
         // sets jsonStrings), and sql-escaper renders a plain object as a bare
@@ -116,8 +145,9 @@ maintenanceRouter.get("/maintenance/dump", async (c) => {
           }
           return v as string | number | boolean | Date | null | Buffer;
         };
-        const values = (rows as Array<Record<string, unknown>>).map(
-          (r) => `(${Object.values(r).map((v) => sqlEscape(dumpScalar(v))).join(", ")})`
+        const rowRecords = rows as Array<Record<string, unknown>>;
+        const values = rowRecords.map(
+          (r) => `(${dataCols.map((c) => sqlEscape(dumpScalar(r[c]))).join(", ")})`
         );
         // Batch every 200 rows so a huge table never becomes one giant statement.
         for (let i = 0; i < values.length; i += 200) {
