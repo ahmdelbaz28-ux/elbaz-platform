@@ -5,6 +5,14 @@
 // plain branch blob is the reliable store). Runs every SNAPSHOT_INTERVAL_S
 // from db/entrypoint.sh so a container restart restores at most that many
 // seconds of data. Never logs credentials or dump contents.
+//
+// ✅ ROOT-CURE (2026-12-22, live run): the GitHub layer used execFileSync
+// ("curl") — and the runtime image has NO curl binary (the Dockerfile installs
+// mariadb/mariadb-client/git/tini only), so every push died with
+// `spawnSync curl ENOENT` AFTER the dump succeeded. The container went without
+// any rolling snapshot while looking healthy. Rewritten on Node's built-in
+// fetch: no external binary, no subprocess, and the 500KB base64 body travels
+// inside the request — the old E2BIG argv constraint disappears entirely.
 
 import { execFileSync } from "node:child_process";
 import zlib from "node:zlib";
@@ -27,44 +35,39 @@ function die(msg) {
   process.exit(1);
 }
 
-function ghRaw(method, url, bodyJson) {
-  // Body is piped via STDIN (`--data-binary @-`), never passed as an argv —
-  // a 500KB base64 snapshot blows the single-argument limit (E2BIG).
-  return execFileSync(
-    "curl",
-    [
-      "-sS",
-      "--max-time",
-      "120",
-      "-X",
-      method,
-      ...Object.entries(headers).flatMap(([k, v]) => ["-H", `${k}: ${v}`]),
-      url,
-      ...(bodyJson ? ["--data-binary", "@-"] : []),
-    ],
-    {
-      encoding: "utf8",
-      maxBuffer: 16 * 1024 * 1024,
-      ...(bodyJson ? { input: bodyJson } : {}),
-    },
-  );
-}
-
-function ghJson(method, url, body) {
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      const res = ghRaw(method, url, body ? JSON.stringify(body) : null);
-      if (!res.trim()) return null;
-      return JSON.parse(res);
-    } catch (e) {
-      if (attempt === 3) throw new Error(`${method} ${url}: ${e.message}`);
-      sleepSync(1500);
-    }
-  }
-}
-
 function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** GitHub REST call over fetch (3 attempts, exponential-ish backoff).
+ *  Returns the parsed JSON body (or null for an empty 2xx). A 4xx/5xx with a
+ *  JSON body still RESOLVES (callers branch on `body.message`, same contract
+ *  as the old ghJson); only transport-level failures throw. */
+async function ghApi(method, url, body) {
+  let lastErr;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch(url, {
+        method,
+        headers,
+        ...(body ? { body: JSON.stringify(body) } : {}),
+        redirect: "follow",
+        signal: AbortSignal.timeout(120_000),
+      });
+      const text = await res.text();
+      if (!text.trim()) return null;
+      try {
+        return JSON.parse(text);
+      } catch {
+        throw new Error(`${method} ${url}: non-JSON response (HTTP ${res.status}, ${text.slice(0, 80)}...)`);
+      }
+    } catch (e) {
+      lastErr = e;
+      if (attempt === 3) throw new Error(`${method} ${url}: ${e.message}`);
+      sleepSync(1500 * attempt);
+    }
+  }
+  throw new Error(`${method} ${url}: ${lastErr?.message ?? "unreachable"}`);
 }
 
 if (!GH_TOKEN) die("SNAPSHOT_GH_TOKEN not set");
@@ -119,10 +122,10 @@ console.error(
 
 // ── 2. ensure the private snapshots branch exists ───────────────────────────
 try {
-  const ref = ghJson("GET", `${API}/git/ref/heads/${BRANCH}`);
+  const ref = await ghApi("GET", `${API}/git/ref/heads/${BRANCH}`);
   if (!ref || ref.message) {
-    const main = ghJson("GET", `${API}/git/ref/heads/main`);
-    ghJson("POST", `${API}/git/refs`, {
+    const main = await ghApi("GET", `${API}/git/ref/heads/main`);
+    await ghApi("POST", `${API}/git/refs`, {
       ref: `refs/heads/${BRANCH}`,
       sha: main.object.sha,
     });
@@ -134,8 +137,8 @@ try {
 
 // ── 3. upsert the snapshot file on the branch ───────────────────────────────
 try {
-  const existing = ghJson("GET", `${API}/contents/${FILE}?ref=${BRANCH}`);
-  ghJson("PUT", `${API}/contents/${FILE}`, {
+  const existing = await ghApi("GET", `${API}/contents/${FILE}?ref=${BRANCH}`);
+  await ghApi("PUT", `${API}/contents/${FILE}`, {
     message: `chore(db-snapshot): rolling snapshot ${new Date().toISOString()}`,
     content: gz.toString("base64"),
     branch: BRANCH,
