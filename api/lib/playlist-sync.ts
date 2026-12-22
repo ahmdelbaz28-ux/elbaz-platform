@@ -624,6 +624,28 @@ async function announcePlannedInserts(plan: PlaylistPlan, summary: SyncSummary):
   }
 }
 
+/**
+ * ✅ ROOT-CURE (2026-12-22, sync-hang): the announcement pass fans out to
+ * web-push + Telegram. From throttled egress those endpoints can hang for
+ * minutes with NO error (undici has no default body timeout), which held the
+ * advisory yt-sync lock and froze every later tick — live-verified on the
+ * Space (watcher tick 2026-12-22 10:10 announced inserts that never landed
+ * while the lock stayed held). The broadcast is best-effort by contract:
+ * cap the whole pass and let a slow pass finish in the background — it holds
+ * no locks and its only side effects are the notification rows themselves.
+ */
+function withDeadline<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((resolve) => {
+      setTimeout(() => {
+        logger.warn(`[PlaylistSync] ${label} exceeded ${ms}ms — continuing, work finishes in background`);
+        resolve(undefined as T);
+      }, ms);
+    }),
+  ]);
+}
+
 /** Log the failure + persist it in the state row (best-effort) + surface it on the summary. */
 async function recordSyncFailure(err: unknown, reason: string | undefined, summary: SyncSummary): Promise<void> {
   const message = err instanceof Error ? err.message : String(err);
@@ -721,7 +743,11 @@ export async function applyPlaylistSync(
       await purgeNonPlaylistLessons(plan, replace, summary);
       await purgeDeadYouTubeLessons(plan, options.reason, summary, replace);
       await syncCourseCoverFromFirstVideo(course, videos, settings, summary);
-      await announcePlannedInserts(plan, summary);
+      await withDeadline(
+        announcePlannedInserts(plan, summary),
+        25_000,
+        "announcement pass",
+      );
 
       // ── 6. Persist state + invalidate the public course cache ──
       const nowIso = new Date().toISOString();
