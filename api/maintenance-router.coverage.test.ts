@@ -141,7 +141,15 @@ describe("maintenance-router.coverage — /maintenance/dump", () => {
     const conn = makeConn((sql) => {
       if (sql === SHOW_TABLES) return [{ t: "users" }];
       if (sql.startsWith("SHOW CREATE TABLE")) return [{ "Create Table": ddl }];
-      if (sql.startsWith("SELECT * FROM")) return rows;
+      if (sql.startsWith("SHOW COLUMNS FROM")) return [
+        { Field: "id", Extra: "" },
+        { Field: "name", Extra: "" },
+        { Field: "meta", Extra: "" },
+        { Field: "tags", Extra: "" },
+        { Field: "created", Extra: "" },
+        { Field: "note", Extra: "" },
+      ];
+      if (sql.startsWith("SELECT ")) return rows;
       throw new Error(`unexpected sql: ${sql}`);
     });
     poolMock.getConnection.mockImplementation(async () => conn);
@@ -158,6 +166,7 @@ describe("maintenance-router.coverage — /maintenance/dump", () => {
     const sqlText = gunzipSync(Buffer.from(await res.arrayBuffer())).toString("utf8");
     expect(sqlText).toContain("-- Elbaz Platform — full database backup");
     expect(sqlText).toContain("SET NAMES utf8mb4;");
+    expect(sqlText).toContain("SET SQL_MODE='NO_AUTO_VALUE_ON_ZERO,ANSI_QUOTES';");
     expect(sqlText).toContain("DROP TABLE IF EXISTS `users`;");
     expect(sqlText).toContain(`${ddl};`);
     expect(sqlText).toContain("`id`, `name`, `meta`, `tags`, `created`, `note`");
@@ -186,7 +195,8 @@ describe("maintenance-router.coverage — /maintenance/dump", () => {
     const conn = makeConn((sql) => {
       if (sql === SHOW_TABLES) return [{ t: "users" }];
       if (sql.startsWith("SHOW CREATE TABLE")) return [{ "Create Table": "CREATE TABLE `users` (`id` int)" }];
-      if (sql.startsWith("SELECT * FROM")) return rows;
+      if (sql.startsWith("SHOW COLUMNS FROM")) return [{ Field: "id", Extra: "" }, { Field: "name", Extra: "" }];
+      if (sql.startsWith("SELECT ")) return rows;
       throw new Error(`unexpected sql: ${sql}`);
     });
     poolMock.getConnection.mockImplementation(async () => conn);
@@ -199,6 +209,39 @@ describe("maintenance-router.coverage — /maintenance/dump", () => {
     expect(insertStatements).toHaveLength(2); // 200-tuple batch + 1-tuple tail batch
     const tuples = sqlText.match(/\(\d+, 'n\d+'\)/g) ?? [];
     expect(tuples).toHaveLength(201);
+  });
+
+  it("generated (STORED/VIRTUAL) columns are excluded from SELECT and INSERT — restore stays valid on MySQL", async () => {
+    envMock.BACKUP_TOKEN = OPERATOR_TOKEN;
+    const ddl = "CREATE TABLE `payments` (`id` int, `amount` decimal, `idempotencyKey` varchar(80) GENERATED ALWAYS AS (json_unquote(json_extract(`metadata`, '$.idempotencyKey'))) STORED)";
+    const rows: Row[] = [
+      { id: 1, amount: "1999.00", idempotencyKey: null },
+      { id: 2, amount: "499.00", idempotencyKey: "PAY-abc" },
+    ];
+    let selectSql = "";
+    const conn = makeConn((sql) => {
+      if (sql === SHOW_TABLES) return [{ t: "payments" }];
+      if (sql.startsWith("SHOW CREATE TABLE")) return [{ "Create Table": ddl }];
+      if (sql.startsWith("SHOW COLUMNS FROM")) return [
+        { Field: "id", Extra: "" },
+        { Field: "amount", Extra: "" },
+        { Field: "idempotencyKey", Extra: "STORED GENERATED" },
+      ];
+      if (sql.startsWith("SELECT ")) { selectSql = sql; return rows; }
+      throw new Error(`unexpected sql: ${sql}`);
+    });
+    poolMock.getConnection.mockImplementation(async () => conn);
+
+    const res = await maintenanceRouter.request("/maintenance/dump", { headers: AUTH });
+    expect(res.status).toBe(200);
+    const sqlText = gunzipSync(Buffer.from(await res.arrayBuffer())).toString("utf8");
+    // the SELECT must project only the data columns — never SELECT *
+    expect(selectSql).toContain("`id`, `amount`");
+    expect(selectSql).not.toContain("idempotencyKey");
+    // the INSERT column list excludes the generated column entirely
+    // (the DDL above legitimately still defines it — only the INSERT must not)
+    expect(sqlText).toContain("INSERT INTO `payments` (`id`, `amount`) VALUES");
+    expect(sqlText).not.toContain("(`id`, `amount`, `idempotencyKey`");
   });
 
   it("a table whose SHOW CREATE TABLE yields no DDL is skipped entirely (continue branch)", async () => {
