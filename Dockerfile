@@ -56,6 +56,21 @@ ENV NODE_OPTIONS="--max-old-space-size=1024"
 RUN set -e && \
     npm run build && \
     echo "=== Build complete ===" && \
+    # ✅ LFS MATERIALIZE FALLBACK (2026-12-23): the Space build context has
+    # repeatedly failed to materialize THIS ONE LFS object from Xet storage
+    # (every image smudged fine; the mp4 vanished from the context entirely —
+    # verified via the build log + production 404 with SPA-shell fallback
+    # body). HF pre-receive also REJECTS plain binary pushes, so the file
+    # must stay LFS. Root cure: if the build output lacks the real video,
+    # fetch it from the Space's own public resolve endpoint (different serving
+    # path than the build smudge; byte-identical object, sha-verified upstream).
+    if [ ! -f dist/public/videos/login-bg.mp4 ] || [ "$(wc -c < dist/public/videos/login-bg.mp4)" -lt 100000 ]; then \
+      echo "⚠️  login-bg.mp4 missing/pointer in build output — fetching from HF resolve fallback"; \
+      mkdir -p dist/public/videos && \
+      wget -q -O dist/public/videos/login-bg.mp4 \
+        "https://huggingface.co/spaces/ahmdelbaz28/AHMDRTAP/resolve/main/public/videos/login-bg.mp4" \
+        || { echo "❌ FATAL: resolve fallback failed"; exit 1; }; \
+    fi && \
     # ✅ LFS POINTER GUARD (2026-12-23): a partial LFS smudge in the Space
     # build shipped pointer files (131B) instead of real assets — silent 404s
     # in production (the login background video). Any surviving Git-LFS
@@ -66,11 +81,15 @@ RUN set -e && \
       grep -rl "git-lfs.github.com/spec" dist/public && \
       exit 1; \
     fi && \
-    if [ -f dist/public/videos/login-bg.mp4 ] && [ "$(wc -c < dist/public/videos/login-bg.mp4)" -lt 100000 ]; then \
+    if [ ! -f dist/public/videos/login-bg.mp4 ]; then \
+      echo "❌ FATAL: dist/public/videos/login-bg.mp4 is MISSING from the build output"; \
+      exit 1; \
+    fi && \
+    if [ "$(wc -c < dist/public/videos/login-bg.mp4)" -lt 100000 ]; then \
       echo "❌ FATAL: dist/public/videos/login-bg.mp4 is not a real video ($(wc -c < dist/public/videos/login-bg.mp4) bytes)"; \
       exit 1; \
     fi && \
-    echo "✅ LFS guard passed: no pointers in dist/public" && \
+    echo "✅ LFS guard passed: no pointers, login video present ($(wc -c < dist/public/videos/login-bg.mp4) bytes)" && \
     # ✅ SECURITY FIX (audit run-3, docker-scripts-not-in-runtime): the ops
     # scripts directory (E2E harnesses, live-probe tooling) was previously
     # shipped inside the PRODUCTION image and therefore into the public HF
