@@ -1009,23 +1009,31 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
         logger.warn("[DB] Testimonial refresh warning", { error: message });
       }
 
-      // ── Course thumbnail fix ─────────────────────────────────────────────
-      // Ensure the ETAP course uses the correct, matching thumbnail image.
-      // This UPDATE runs on every boot to keep the thumbnail in sync with
-      // the professional AI-generated image in /public/course-etap.jpg
+      // ── Course thumbnail bootstrap (fallback only — NEVER overrides sync) ─
+      // ✅ ROOT-CURE (2026-12-23, cover regression after §16): the old
+      // unconditional UPDATE reset the ETAP course cover to the static
+      // /course-etap.jpg on EVERY boot, silently wiping the YouTube-synced
+      // cover (…/maxresdefault.jpg?v=<content-hash>) written by the
+      // playlist-sync engine (applyCover). Result: every deploy reverted the
+      // owner's live YouTube art back to the placeholder — exactly the
+      // "stale course cover" complaint. The sync engine (settings.autoCover)
+      // is now the SINGLE owner of the course cover; this block only
+      // bootstraps a BARE row (NULL/empty) and still migrates the one
+      // obsolete legacy path. Existing synced covers pass through untouched.
       try {
-        logger.info("[DB] Fixing course thumbnails...");
+        logger.info("[DB] Course thumbnail bootstrap (bare rows only)...");
         await conn.execute(
-          `UPDATE courses SET thumbnail = '/course-etap.jpg' WHERE slug = 'etap-complete-course'`
+          `UPDATE courses SET thumbnail = '/course-etap.jpg'
+           WHERE slug = 'etap-complete-course' AND (thumbnail IS NULL OR thumbnail = '')`
         );
-        // Fix remaining old-format thumbnails
+        // Fix remaining old-format thumbnails (legacy path no longer produced)
         await conn.execute(
           `UPDATE courses SET thumbnail = REPLACE(thumbnail, '/images/courses/etap-thumb.jpg', '/course-etap.jpg') WHERE thumbnail LIKE '%etap-thumb%'`
         );
-        logger.info("[DB] Course thumbnails fixed");
+        logger.info("[DB] Course thumbnail bootstrap done");
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        logger.warn("[DB] Course thumbnail fix warning", { error: message });
+        logger.warn("[DB] Course thumbnail bootstrap warning", { error: message });
       }
 
       // ── Course deduplication migration ──────────────────────────────────
