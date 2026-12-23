@@ -31,8 +31,11 @@ on:
   # ✅ MINUTE-BUDGET CURE (2026-12-22): schedule removed — the Telegram worker cannot
   # reach api.telegram.org from the Space's shared egress, so there is nothing to
   # watchdog. Manual dispatch kept.
-    # Offset minute (53) — GitHub's scheduler is congested on round boundaries.
-    - cron: "53 */6 * * *"
+  # ✅ ROOT-CURE (2026-12-23, public-repo CI cleanup): the "schedule removed" commit
+  # left an ORPHANED `- cron: "53 */6 * * *"` line behind — YAML still parsed it as
+  # part of `on:`, so the workflow kept firing 4x/day (and stayed red during the
+  # private-repo spending-limit era, polluting the CI signal). The cron is now
+  # actually gone; dispatch is the only trigger, matching the documented intent.
   workflow_dispatch: {} # manual run for testing
 
 permissions:
