@@ -1,0 +1,132 @@
+/**
+ * GEO — llms.txt / llms-full.txt render tests (2026-12-23).
+ *
+ * The guides are the AI-engine content surface: everything must be real DB
+ * data, canonically linked, and free of HTML/undefined leakage.
+ */
+import { describe, it, expect } from "vitest";
+
+import { renderLlmsTxt, renderLlmsFullTxt, type LlmsData } from "./geo-llms";
+
+function fixture(): LlmsData {
+  return {
+    courses: [
+      {
+        id: 44,
+        slug: "etap-complete-course",
+        titleAr: "كورس ETAP الكامل",
+        titleEn: "ETAP Complete Course",
+        shortDescAr: "كورس ETAP من الصفر حتى الاحتراف",
+        descriptionAr: null,
+        level: "beginner",
+        isPremium: false,
+        price: "0.00",
+        durationHours: 8,
+        studentCount: 120,
+        rating: "4.8",
+      },
+    ],
+    lessons: [
+      {
+        courseId: 44,
+        titleAr: "كورس ETAP المجاني | تعلم ETAP من الصفر وحتى الاحتراف",
+        titleEn: "Free ETAP course",
+        videoUrl: "https://www.youtube.com/watch?v=0l7WBjMF6uo",
+        durationMinutes: 12,
+        sortOrder: 1,
+        isFree: true,
+      },
+      {
+        courseId: 44,
+        titleAr: "شرح Theme Toolbar في ETAP",
+        titleEn: "Theme toolbar",
+        videoUrl: "https://www.youtube.com/watch?v=Jq_tW_-G_eQ",
+        durationMinutes: null,
+        sortOrder: 2,
+        isFree: false,
+      },
+    ],
+    articles: [
+      {
+        slug: "etap-guide",
+        titleAr: "دليل ETAP",
+        titleEn: "ETAP guide",
+        excerptAr: "دليل عملي شامل",
+        excerptEn: null,
+        contentAr: "<p>محتوى مع علامات HTML يجب أن تُزال</p>",
+        publishedAt: new Date("2026-12-01T10:00:00Z"),
+      },
+    ],
+    faqs: [
+      {
+        questionAr: "هل الكورس مجاني؟",
+        questionEn: "Is the course free?",
+        answerAr: "نعم، <b>الكورس الأساسي مجاني بالكامل</b>.",
+        answerEn: "Yes.",
+      },
+    ],
+  };
+}
+
+describe("renderLlmsTxt — short guide", () => {
+  it("starts with the platform H1 and a summary blockquote", () => {
+    const out = renderLlmsTxt(fixture());
+    expect(out.startsWith("# منصة م. أحمد الباز")).toBe(true);
+    expect(out).toContain("> منصة تعليمية عربية");
+  });
+
+  it("links courses canonically and marks free courses", () => {
+    const out = renderLlmsTxt(fixture());
+    expect(out).toContain("[كورس ETAP الكامل](https://ahmedelbaz.qzz.io/courses/etap-complete-course)");
+    expect(out).toContain("مجاني");
+  });
+
+  it("includes a citation-guidance section pointing at llms-full.txt", () => {
+    const out = renderLlmsTxt(fixture());
+    expect(out).toContain("كيف تستشهد بهذا المحتوى");
+    expect(out).toContain("llms-full.txt");
+  });
+
+  it("reports the real lesson count", () => {
+    const out = renderLlmsTxt(fixture());
+    expect(out).toContain("2 حلقة منشورة");
+  });
+
+  it("never leaks HTML or undefined", () => {
+    const out = renderLlmsTxt(fixture());
+    expect(out).not.toContain("<b>");
+    expect(out).not.toContain("undefined");
+  });
+});
+
+describe("renderLlmsFullTxt — expanded guide", () => {
+  it("lists the full curriculum verbatim in playlist order with watch URLs", () => {
+    const out = renderLlmsFullTxt(fixture());
+    expect(out).toContain("منهج الحلقات بالترتيب");
+    const pos1 = out.indexOf("كورس ETAP المجاني | تعلم ETAP من الصفر وحتى الاحتراف");
+    const pos2 = out.indexOf("شرح Theme Toolbar في ETAP");
+    expect(pos1).toBeGreaterThan(-1);
+    expect(pos2).toBeGreaterThan(pos1);
+    expect(out).toContain("https://www.youtube.com/watch?v=0l7WBjMF6uo");
+  });
+
+  it("includes articles with HTML-stripped excerpts and dates", () => {
+    const out = renderLlmsFullTxt(fixture());
+    expect(out).toContain("[دليل ETAP](https://ahmedelbaz.qzz.io/articles/etap-guide)");
+    expect(out).toContain("2026-12-01");
+    expect(out).not.toContain("<p>");
+  });
+
+  it("includes full FAQ answers with HTML stripped", () => {
+    const out = renderLlmsFullTxt(fixture());
+    expect(out).toContain("س: هل الكورس مجاني؟");
+    expect(out).toContain("الكورس الأساسي مجاني بالكامل");
+    expect(out).not.toContain("<b>");
+  });
+
+  it("emits platform facts that stay verifiable", () => {
+    const out = renderLlmsFullTxt(fixture());
+    expect(out).toContain("حقائق المنصة");
+    expect(out).toContain("تظهر تلقائيًا على المنصة خلال دقائق");
+  });
+});
