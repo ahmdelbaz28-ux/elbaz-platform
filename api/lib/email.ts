@@ -159,7 +159,7 @@ export async function sendEmailWithDiagnostics(message: EmailMessage): Promise<S
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        from: `Ahmed Elbaz Platform <${env.RESEND_FROM_EMAIL}>`,
+        from: `AhmedEtap - Eng. Ahmed Elbaz <${env.RESEND_FROM_EMAIL}>`,
         to: message.to,
         subject: message.subject,
         html: message.html,

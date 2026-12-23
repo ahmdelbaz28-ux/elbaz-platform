@@ -76,7 +76,11 @@ const envSchema = z.object({
   GOOGLE_OAUTH_REDIRECT_URI: z.url().optional(),
 
   RESEND_API_KEY: z.string().optional(),
-  RESEND_FROM_EMAIL: z.string().default("noreply@ahmedelbaz.qzz.io").transform(v => {
+  // ✅ OWNER-APPROVED (2026-12-23): the platform's ONE official inbox is
+  // ahmedetap@ahmedelbaz.qzz.io (Cloudflare-routed to the owner; domain
+  // verified in Resend). Transactional mail now goes out from it — the old
+  // noreply@ alias is retired. Keep CONTACT_EMAIL (seo-content.ts) aligned.
+  RESEND_FROM_EMAIL: z.string().default("ahmedetap@ahmedelbaz.qzz.io").transform(v => {
     // 🩺 NORMALIZE (2026-11-16: "emails never arrive" — live probe captured
     // `Resend API error 422`): the secret may arrive as a full header value
     // like "Ahmed Elbaz <noreply@…>" — email.ts wraps it AGAIN into
@@ -100,7 +104,7 @@ const envSchema = z.object({
       !/\s/.test(candidate) &&
       domainLabels.length >= 2 &&
       domainLabels.every((label) => label.length > 0);
-    if (!candidate || !emailOk) return "noreply@ahmedelbaz.qzz.io";
+    if (!candidate || !emailOk) return "ahmedetap@ahmedelbaz.qzz.io";
     return candidate;
   }),
 
@@ -171,7 +175,7 @@ const envSchema = z.object({
   VAPID_PUBLIC_KEY: z.string().optional(),
   VAPID_PRIVATE_KEY: z.string().optional(),
   // Contact URI sent in the VAPID JWT (push services may use it to reach you).
-  VAPID_SUBJECT: z.string().default("mailto:contact@ahmedelbaz.qzz.io"),
+  VAPID_SUBJECT: z.string().default("mailto:ahmedetap@ahmedelbaz.qzz.io"),
 
   // ── Telegram broadcast bot — mirrors every site/YouTube announcement ──
   // to the owner's channel. Create the bot with @BotFather, add it as an

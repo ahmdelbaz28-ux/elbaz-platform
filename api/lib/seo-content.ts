@@ -44,6 +44,97 @@ export const OFFICIAL_LINK_LIST: string[] = [
   OFFICIAL_LINKS.telegram,
 ];
 
+/** ✅ OWNER-APPROVED (2026-12-23): the ONE official contact inbox of the
+ *  platform — used by the footer/support UI (via siteSettings), the mail
+ *  senders (RESEND_FROM_EMAIL + ADMIN_ALERT_EMAIL), schema contactPoint,
+ *  and llms.txt. Cloudflare Email Routing forwards it to the owner's
+ *  personal inbox; the domain is verified in Resend for outbound sends.
+ *  No other address may appear in public-facing code. */
+export const CONTACT_EMAIL = "ahmedetap@ahmedelbaz.qzz.io";
+
+/** ✅ OWNER-APPROVED display headline (visible copy — instructor card, GEO
+ *  block). Note the schema jobTitle variant below drops "Practical". */
+export const DISPLAY_JOB_TITLE =
+  "Power Systems Design Engineer & Practical ETAP Instructor";
+
+/** ✅ OWNER-APPROVED schema jobTitle (the owner-approved schema form —
+ *  intentionally without "Practical", unlike the display headline). */
+export const SCHEMA_JOB_TITLE =
+  "Power Systems Design Engineer & ETAP Instructor";
+
+/** ✅ OWNER-APPROVED English bio — VERBATIM (llms.txt + Person schema
+ *  description). Never paraphrase: engines resolve the entity from these
+ *  exact facts. */
+export const PERSON_BIO_EN =
+  "Eng. Ahmed Elbaz (AhmedEtap) is a Power Systems Design Engineer and practical ETAP instructor (B.Sc. in Electrical Engineering, Mansoura University, 2016), currently pursuing a Pre-Master in Power Analysis, with full-lifecycle experience spanning site execution, electrical design, industrial maintenance, and smart grid engineering. He currently works at Electrical Power Systems Est. (EPSE) in Saudi Arabia, contributing to major Saudi Electricity Grid and Saudi Aramco projects involving DMS, ADMS, and FLISR systems using ETAP, zenon, and PowerWorld Simulator, within a firm specializing since 1989 in smart network management, SCADA/HMI control and monitoring, real-time critical asset management, and metering. Prior to EPSE, he worked on hospital and bank ELV/electrical installations, commercial mall design (AutoCAD, DIALux, Egyptian Code), port equipment maintenance at Damietta Port, and MV/LV electrical maintenance of transformers, switchgear, turbines, and motors (11 kV, 6.6 kV, and LV) at SEGAS LNG (Damietta LNG / DLNG), one of Egypt's two LNG export complexes (5 Mt/yr capacity). Through AhmedEtap, he delivers hands-on Arabic training focused on real-world ETAP project applications.";
+
+/** Compact schema description (course/article Person blocks — carries the
+ *  same facts as the full bio without weighing down every page payload). */
+export const PERSON_DESCRIPTION_SHORT =
+  "Power Systems Design Engineer & practical ETAP instructor — B.Sc. in Electrical Engineering, Mansoura University (2016), currently pursuing a Pre-Master in Power Analysis. Works at Electrical Power Systems Est. (EPSE), Saudi Arabia.";
+
+/** ✅ OWNER-APPROVED Arabic bio — mirror of PERSON_BIO_EN (visible About
+ *  region: instructor card + raw-HTML GEO block). */
+export const PERSON_BIO_AR =
+  "المهندس أحمد الباز (أحمد إيتاب — AhmedEtap) مهندس تصميم نظم قوى كهربية ومدرّس عملي لبرنامج ETAP — بكالوريوس الهندسة الكهربية من جامعة المنصورة (دفعة 2016)، ويدرس حاليًا تمهيدي الماجستير في تحليل نظم القوى (Pre-Master in Power Analysis)، بخبرة تغطي دورة حياة المشروع الكهربي بالكامل: التنفيذ بالموقع، التصميم، الصيانة الصناعية، وهندسة الشبكات الذكية. يعمل حاليًا مهندس تصميم نظم قوى في Electrical Power Systems Est. (EPSE) — مؤسسة أنظمة الطاقة الكهربية — بالمملكة العربية السعودية، ويشارك في مشاريع كبرى لشبكة الكهرباء السعودية وأرامكو السعودية تشمل أنظمة DMS وADMS وFLISR باستخدام ETAP وzenon وPowerWorld Simulator — داخل شركة متخصصة منذ عام 1989 في الإدارة الذكية للشبكات (Smart Network Management)، وأنظمة المراقبة والتحكم SCADA/HMI، وإدارة الأصول الحرجة في الزمن الحقيقي، والعدادات وقياس جودة الطاقة. قبل الانضمام إلى EPSE: عمل في تأسيسات كهربية وأنظمة ELV بالمستشفيات والبنوك، وتصميم المراكز التجارية (AutoCAD وDIALux والكود المصري)، وصيانة معدات ميناء دمياط، وصيانة كهربية MV/LV للمحولات ولوحات المفاتيح والتوربينات والمحركات (11 ك.ف و6.6 ك.ف وجهد منخفض) في مجمّع السداس للغاز المسيل SEGAS LNG (دمياط للغاز المسيل — DLNG)، أحد مجمّعَي تصدير الغاز المسيل في مصر بطاقة 5 ملايين طن سنويًا — ومن خلال علامة AhmedEtap يقدّم تدريبًا عمليًا بالعربية يركّز على تطبيقات مشاريع ETAP الحقيقية.";
+
+/** ✅ OWNER-APPROVED knowsAbout list — the exact specialty terms AI engines
+ *  ground the entity on. */
+export const PERSON_KNOWS_ABOUT: string[] = [
+  "ETAP",
+  "Power System Analysis",
+  "Load Flow",
+  "Short Circuit",
+  "Arc Flash",
+  "DMS",
+  "ADMS",
+  "FLISR",
+  "Smart Network Management",
+  "SCADA",
+  "HMI",
+  "Real-Time Asset Monitoring",
+  "Power Quality",
+  "Metering",
+  "zenon",
+  "PowerWorld Simulator",
+  "Electrical Design",
+  "DIALux",
+  "AutoCAD",
+  "Industrial Maintenance",
+];
+
+/** Current employer — EPSE (owner-approved name + official site). */
+export const PERSON_WORKS_FOR = {
+  "@type": "Organization",
+  name: "Electrical Power Systems Est. (EPSE)",
+  url: "https://eps-est.com/",
+} as const;
+
+/** Education — Mansoura University (graduation year 2016 lives in the bio
+ *  text; schema alumniOf keeps the institution name clean). */
+export const PERSON_ALUMNI_OF = {
+  "@type": "CollegeOrUniversity",
+  name: "Mansoura University",
+} as const;
+
+/**
+ * Canonical Person JSON-LD fragment (without @type/name/alternateName so
+ * callers can attach the fields they need). One source of truth for the
+ * homepage founder block (index.html keeps a literal copy — guarded by the
+ * seo-content.test.ts cross-check) and the course/article Person blocks.
+ */
+export function buildPersonSchemaFields() {
+  return {
+    jobTitle: SCHEMA_JOB_TITLE,
+    description: PERSON_BIO_EN,
+    email: CONTACT_EMAIL,
+    worksFor: PERSON_WORKS_FOR,
+    alumniOf: PERSON_ALUMNI_OF,
+    knowsAbout: PERSON_KNOWS_ABOUT,
+    sameAs: OFFICIAL_LINK_LIST,
+  } as const;
+}
+
 export interface HomepageFaq {
   readonly q: string;
   readonly a: string;
@@ -135,19 +226,26 @@ export function buildHomepageStaticContentHtml(): string {
   ]
     .map((l) => `<a href="${l.href}" rel="me noopener" style="${linkStyle}">${l.label}</a>`)
     .join(" · ");
+  // ✅ OWNER-APPROVED bio (2026-12-23): the visible About region carries the
+  // approved Arabic bio verbatim (mirror of PERSON_BIO_EN), the approved
+  // display headline, and the official contact inbox — all server-rendered
+  // so AI crawlers read the exact approved entity facts.
   return (
     `<section id="about-ahmed-etap" dir="rtl" aria-label="من هو أحمد إيتاب" ` +
     `style="padding:48px 24px;max-width:860px;margin:0 auto;color:#f0f4f8;">` +
     `<h1 style="font-size:24px;line-height:1.6;color:#f0f4f8;margin:0 0 16px;">` +
     `من هو أحمد إيتاب (AhmedEtap - Eng. Ahmed Elbaz)؟ وأين أتعلم برنامج ETAP بالعربي؟</h1>` +
+    `<p style="line-height:1.9;color:#06b6d4;font-weight:600;margin:0 0 16px;">${DISPLAY_JOB_TITLE}</p>` +
+    `<p style="line-height:2;color:#cbd5e1;margin:0 0 12px;">${PERSON_BIO_AR}</p>` +
     `<p style="line-height:2;color:#cbd5e1;margin:0 0 12px;">` +
-    `أحمد إيتاب — المهندس أحمد الباز (Eng. Ahmed Elbaz) — مهندس قوى كهربية ومدرّس متخصص في شرح برنامج ` +
-    `<strong>ETAP بالعربي من الصفر إلى الاحتراف</strong>: تدفق الأحمال (Load Flow)، القصر على الدوائر (Short Circuit)، ` +
-    `قوس العطل (Arc Flash)، ومكتبة ETAP Library، إضافة إلى كورسات DIgSILENT PowerFactory وSKM وPVsyst وتصميم اللوحات الكهربية. ` +
+    `تخصص التدريب هنا عملي بالكامل: شرح برنامج <strong>ETAP بالعربي من الصفر إلى الاحتراف</strong> — تدفق الأحمال (Load Flow)، ` +
+    `القصر على الدوائر (Short Circuit)، قوس العطل (Arc Flash)، ومكتبة ETAP Library، إضافة إلى كورسات DIgSILENT PowerFactory وSKM وPVsyst وتصميم اللوحات الكهربية. ` +
     `كل حلقة جديدة تُرفع على قائمة تشغيل الكورس في قناة AhmedEtap على يوتيوب تظهر تلقائيًا هنا بنفس العنوان والترتيب.</p>` +
     `<p style="line-height:2;color:#cbd5e1;margin:0 0 20px;">` +
     `أين أتعلم برنامج ETAP بالعربي؟ على منصة م. أحمد الباز — شرح عملي خطوة بخطوة، شهادات إتمام موثقة قابلة للتحقق، ` +
     `ووصول مدى الحياة: ${internalLinks}</p>` +
+    `<p style="line-height:2;color:#cbd5e1;margin:0 0 20px;">` +
+    `للتواصل الرسمي: <a href="mailto:${CONTACT_EMAIL}" style="${linkStyle}">${CONTACT_EMAIL}</a></p>` +
     `<h2 style="font-size:18px;color:#f0f4f8;margin:28px 0 8px;">الأسئلة الشائعة عن الكورسات والشهادات</h2>` +
     `<div>${faqItems}</div>` +
     `<h2 style="font-size:18px;color:#f0f4f8;margin:28px 0 8px;">القنوات الرسمية — AhmedEtap</h2>` +

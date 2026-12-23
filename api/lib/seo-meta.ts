@@ -24,8 +24,14 @@
 import { logger as appLogger } from "./logger.js";
 import {
   CANONICAL_PERSON_NAME,
+  CONTACT_EMAIL,
   OFFICIAL_LINK_LIST,
+  PERSON_ALUMNI_OF,
   PERSON_AR_NAME,
+  PERSON_DESCRIPTION_SHORT,
+  PERSON_KNOWS_ABOUT,
+  PERSON_WORKS_FOR,
+  SCHEMA_JOB_TITLE,
   buildHomepageFaqJsonLd,
 } from "./seo-content.js";
 import { buildYouTubeThumbnailUrl, extractYouTubeId } from "../../src/lib/youtube-url";
@@ -602,10 +608,17 @@ export function buildCourseJsonLd(c: CourseRow, lessonTitles: string[] = []): ob
       "@type": "Person",
       name: CANONICAL_PERSON_NAME,
       alternateName: PERSON_AR_NAME,
-      jobTitle: "Power Systems Engineer",
+      // ✅ OWNER-APPROVED (2026-12-23): schema jobTitle + employer + education
+      // + specialty list + official inbox — one entity fact-set everywhere
+      // (see buildPersonSchemaFields in seo-content.ts; the homepage founder
+      // block in index.html keeps a literal copy guarded by tests).
+      jobTitle: SCHEMA_JOB_TITLE,
+      description: PERSON_DESCRIPTION_SHORT,
+      email: CONTACT_EMAIL,
       url: `${BASE_URL}/`,
-      // ✅ GEO (2026-12-23): sameAs pinned to the ONLY official profiles
-      // (seo-content.ts) — entity resolution across engines must agree.
+      worksFor: PERSON_WORKS_FOR,
+      alumniOf: PERSON_ALUMNI_OF,
+      knowsAbout: PERSON_KNOWS_ABOUT,
       sameAs: OFFICIAL_LINK_LIST,
     },
     offers: {
@@ -723,8 +736,13 @@ export function buildArticleJsonLd(article: ArticleRow, canonical: string): obje
       "@type": "Person",
       name: CANONICAL_PERSON_NAME,
       alternateName: PERSON_AR_NAME,
-      jobTitle: "Power Systems Engineer",
+      jobTitle: SCHEMA_JOB_TITLE,
+      description: PERSON_DESCRIPTION_SHORT,
+      email: CONTACT_EMAIL,
       url: `${SEO_BASE_URL}/`,
+      worksFor: PERSON_WORKS_FOR,
+      alumniOf: PERSON_ALUMNI_OF,
+      knowsAbout: PERSON_KNOWS_ABOUT,
       // ✅ GEO (2026-12-23): replaced the retired @AhmedElbazEng + dead
       // LinkedIn with the official profile set (seo-content.ts).
       sameAs: OFFICIAL_LINK_LIST,

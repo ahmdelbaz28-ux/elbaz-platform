@@ -19,7 +19,9 @@ export interface ContactSettings {
 const FALLBACKS: ContactSettings = {
   whatsappNumber: "201061857305",
   phone: "01061857305",
-  email: "ahmdelbaz28@gmail.com",
+  // ✅ OWNER-APPROVED (2026-12-23): fallback mirrors siteSettings 'contact/email'
+  // (db-init migrates the retired addresses on boot) and CONTACT_EMAIL.
+  email: "ahmedetap@ahmedelbaz.qzz.io",
   whatsappMessageEn: "Hi! I'm interested in your engineering courses. Can you help me?",
   whatsappMessageAr: "مرحباً! أنا مهتم بالكورسات الهندسية. ممكن تساعدني؟",
   // Official social platform links (also seeded into siteSettings on boot —

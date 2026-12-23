@@ -54,7 +54,7 @@ describe("isHttpUrl", () => {
   });
 
   it("rejects non-http schemes so mailto:/tel: keep native handling", () => {
-    expect(isHttpUrl("mailto:ahmdelbaz28@gmail.com")).toBe(false);
+    expect(isHttpUrl("mailto:ahmedetap@ahmedelbaz.qzz.io")).toBe(false);
     expect(isHttpUrl("tel:+201061857305")).toBe(false);
     expect(isHttpUrl("")).toBe(false);
   });
@@ -75,7 +75,7 @@ describe("shouldRerouteExternally", () => {
 
   it("never reroutes mailto even inside webviews", () => {
     const fb = WEBVIEW_UAS[0][1];
-    expect(shouldRerouteExternally("mailto:ahmdelbaz28@gmail.com", fb)).toBe(false);
+    expect(shouldRerouteExternally("mailto:ahmedetap@ahmedelbaz.qzz.io", fb)).toBe(false);
   });
 });
 

@@ -115,6 +115,27 @@ describe("renderLlmsTxt — short guide", () => {
     expect(out).not.toContain("AhmedElbazEng");
     expect(out).not.toContain("linkedin.com");
   });
+
+  it("carries the OWNER-APPROVED bilingual bios + official inbox verbatim (2026-12-23)", () => {
+    const out = renderLlmsTxt(fixture());
+    // Arabic bio section (verbatim approved facts).
+    expect(out).toContain("من هو أحمد إيتاب؟ (About — بالعربي)");
+    expect(out).toContain("جامعة المنصورة");
+    expect(out).toContain("تمهيدي الماجستير في تحليل نظم القوى");
+    expect(out).toContain("Electrical Power Systems Est. (EPSE)");
+    expect(out).toContain("SEGAS LNG");
+    // English bio verbatim (owner-approved).
+    expect(out).toContain("Pre-Master in Power Analysis");
+    expect(out).toContain("Saudi Aramco");
+    expect(out).toContain("PowerWorld Simulator");
+    // Display headline + the ONE official contact inbox.
+    expect(out).toContain("Power Systems Design Engineer & Practical ETAP Instructor");
+    expect(out).toContain("ahmedetap@ahmedelbaz.qzz.io");
+    // Retired addresses must never reappear in the AI surface.
+    expect(out).not.toContain("noreply@ahmedelbaz.qzz.io");
+    expect(out).not.toContain("contact@ahmedelbaz.com");
+    expect(out).not.toContain("ahmdelbaz28@gmail.com");
+  });
 });
 
 describe("renderLlmsFullTxt — expanded guide", () => {

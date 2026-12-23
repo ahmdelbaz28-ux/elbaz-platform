@@ -2186,6 +2186,45 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
         }
       }
 
+      // ✅ OWNER-DIRECTIVE (2026-12-23): the platform has ONE official inbox —
+      // ahmedetap@ahmedelbaz.qzz.io (Cloudflare Email Routing forwards to the
+      // owner's personal inbox; Resend-verified domain for outbound). The
+      // seedSql block below only runs on FRESH databases, so the two RETIRED
+      // public addresses are migrated here on the EVERY-restart path, guarded
+      // to exactly-once: only the exact retired values flip (ADMIN-EDITS-WIN
+      // preserved for any other admin-set email), and after the first run the
+      // condition never matches again. Settings cache is invalidated so the
+      // footer/support UI serves the new inbox immediately.
+      try {
+        const [contactEmailRows] = await conn.execute(
+          `SELECT \`value\` FROM siteSettings WHERE section = 'contact' AND \`key\` = 'email' LIMIT 1`
+        );
+        const contactEmail = String(
+          (contactEmailRows as Array<{ value?: unknown }>)[0]?.value ?? ""
+        )
+          .trim()
+          .toLowerCase();
+        if (
+          contactEmail &&
+          ["contact@ahmedelbaz.com", "contact@ahmedelbaz.qzz.io", "ahmdelbaz28@gmail.com"].includes(
+            contactEmail
+          )
+        ) {
+          await conn.execute(
+            `UPDATE siteSettings SET \`value\` = 'ahmedetap@ahmedelbaz.qzz.io', updatedAt = NOW()
+             WHERE section = 'contact' AND \`key\` = 'email'`
+          );
+          await invalidateSettingsCache();
+          logger.info(
+            "[DB] contact email migrated to the official inbox (owner directive 2026-12-23)"
+          );
+        }
+      } catch (err) {
+        logger.warn("[DB] contact email migration warning", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+
       // ✅ BOOT RACE FIX (review 2026-12-02): this is the EVERY-restart path
       // (schema already exists), and it set migrationDone but NEVER the
       // outcome — getMigrationOutcome() stayed "not-run", so boot.ts treated
@@ -2278,7 +2317,7 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
       `INSERT INTO siteSettings (section, \`key\`, value, type, sortOrder) VALUES
        ('contact', 'whatsappNumber', '201061857305', 'text', 1),
        ('contact', 'phone', '01061857305', 'text', 2),
-       ('contact', 'email', 'contact@ahmedelbaz.com', 'text', 3),
+       ('contact', 'email', 'ahmedetap@ahmedelbaz.qzz.io', 'text', 3),
        ('contact', 'whatsappMessageEn', 'Hi! I am interested in your engineering courses.', 'text', 4),
        ('contact', 'whatsappMessageAr', 'مرحباً! أنا مهتم بالكورسات الهندسية.', 'text', 5),
        ('contact', 'youtubeUrl', 'https://youtube.com/playlist?list=PLeeb5_Qjhcgc', 'url', 10),
@@ -2290,6 +2329,17 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
        ('contact', 'telegramUrl', 'https://t.me/engahmedetap', 'url', 17),
        ('contact', 'websiteUrl', 'https://ahmedelbaz.qzz.io', 'url', 16)
        ON DUPLICATE KEY UPDATE \`value\` = IF(\`value\` IN ('#', ''), VALUES(\`value\`), \`value\`)`,
+      // ✅ OWNER-DIRECTIVE (2026-12-23): the platform has ONE official inbox
+      // now — ahmedetap@ahmedelbaz.qzz.io (Cloudflare Email Routing → owner's
+      // personal inbox; Resend-verified domain for outbound). Migrate the two
+      // RETIRED public addresses in one guarded, idempotent pass. The
+      // ADMIN-EDITS-WIN invariant is preserved: only the exact retired values
+      // flip — any other admin-set email is left untouched, and after the
+      // first run the WHERE clause never matches again (exactly-once). Must
+      // run AFTER the contact-settings seed above (row may be created there).
+      `UPDATE siteSettings SET \`value\` = 'ahmedetap@ahmedelbaz.qzz.io'
+       WHERE section = 'contact' AND \`key\` = 'email'
+         AND LOWER(\`value\`) IN ('contact@ahmedelbaz.com', 'contact@ahmedelbaz.qzz.io', 'ahmdelbaz28@gmail.com')`,
     ];
 
     // Dev-only convenience: surface the generated admin password so the local

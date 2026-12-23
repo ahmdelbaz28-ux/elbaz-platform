@@ -117,11 +117,11 @@ describe("env.coverage — defaults + coercion", () => {
     expect(mod.env.JWT_REFRESH_EXPIRY).toBe("30d");
     expect(mod.env.FRONTEND_URL).toBe("https://ahmedelbaz.qzz.io");
     expect(mod.env.PAYMOB_BASE_URL).toBe("https://accept.paymob.com");
-    expect(mod.env.VAPID_SUBJECT).toBe("mailto:contact@ahmedelbaz.qzz.io");
+    expect(mod.env.VAPID_SUBJECT).toBe("mailto:ahmedetap@ahmedelbaz.qzz.io");
     expect(mod.env.EMAIL_PROVIDER).toBe("console");
     expect(mod.env.RATE_LIMIT_WINDOW_MS).toBe(60000);
     expect(mod.env.RATE_LIMIT_MAX_REQUESTS).toBe(300);
-    expect(mod.env.RESEND_FROM_EMAIL).toBe("noreply@ahmedelbaz.qzz.io");
+    expect(mod.env.RESEND_FROM_EMAIL).toBe("ahmedetap@ahmedelbaz.qzz.io");
   });
 
   it("numeric coercion (PORT '9000' → 9000) and the HF-Spaces alias fallbacks apply; explicit values are never overwritten", async () => {
@@ -158,12 +158,12 @@ describe("env.coverage — RESEND_FROM_EMAIL transform", () => {
       ["Ahmed Elbaz <alerts@x.example>", "alerts@x.example"], // angled display-name unwrap
       ["  spaced@ok.example  ", "spaced@ok.example"], // trimmed candidate stays valid
       ["valid@ok.example", "valid@ok.example"], // untouched
-      ["not-an-email", "noreply@ahmedelbaz.qzz.io"], // no @ → fallback
-      ["a@@double.example", "noreply@ahmedelbaz.qzz.io"], // two @ → fallback
-      ["@leading.example", "noreply@ahmedelbaz.qzz.io"], // local part empty (at === 0) → fallback
-      ["a@single-label", "noreply@ahmedelbaz.qzz.io"], // single domain label → fallback
-      ["has space@x.example", "noreply@ahmedelbaz.qzz.io"], // whitespace → fallback
-      ["<>", "noreply@ahmedelbaz.qzz.io"], // empty angled address → fallback
+      ["not-an-email", "ahmedetap@ahmedelbaz.qzz.io"], // no @ → fallback
+      ["a@@double.example", "ahmedetap@ahmedelbaz.qzz.io"], // two @ → fallback
+      ["@leading.example", "ahmedetap@ahmedelbaz.qzz.io"], // local part empty (at === 0) → fallback
+      ["a@single-label", "ahmedetap@ahmedelbaz.qzz.io"], // single domain label → fallback
+      ["has space@x.example", "ahmedetap@ahmedelbaz.qzz.io"], // whitespace → fallback
+      ["<>", "ahmedetap@ahmedelbaz.qzz.io"], // empty angled address → fallback
     ];
     for (const [input, expected] of cases) {
       const mod = await loadEnv({ ...REQUIRED, RESEND_FROM_EMAIL: input });

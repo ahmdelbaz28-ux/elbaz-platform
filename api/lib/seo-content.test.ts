@@ -12,7 +12,11 @@ import { readFileSync } from "node:fs";
 
 import {
   CANONICAL_PERSON_NAME,
+  CONTACT_EMAIL,
+  DISPLAY_JOB_TITLE,
   OFFICIAL_LINK_LIST,
+  PERSON_BIO_EN,
+  SCHEMA_JOB_TITLE,
   HOMEPAGE_FAQS,
   buildHomepageFaqJsonLd,
   buildHomepageStaticContentHtml,
@@ -81,5 +85,31 @@ describe("buildHomepageStaticContentHtml", () => {
     }
     expect(html).not.toContain("<script");
     expect(html).toContain('id="about-ahmed-etap"');
+  });
+
+  it("carries the OWNER-APPROVED bio, headline and official inbox (2026-12-23)", () => {
+    expect(html).toContain(CONTACT_EMAIL);
+    expect(html).toContain(`mailto:${CONTACT_EMAIL}`);
+    expect(html).toContain(DISPLAY_JOB_TITLE);
+    // Approved Arabic bio facts (verbatim region).
+    expect(html).toContain("جامعة المنصورة");
+    expect(html).toContain("تمهيدي الماجستير في تحليل نظم القوى");
+    expect(html).toContain("Electrical Power Systems Est. (EPSE)");
+    expect(html).toContain("SEGAS LNG");
+    // No retired inbox anywhere in the crawler-visible block.
+    expect(html).not.toContain("contact@ahmedelbaz.com");
+    expect(html).not.toContain("ahmdelbaz28@gmail.com");
+  });
+
+  it("keeps the index.html founder schema in sync with the canonical Person facts", () => {
+    const raw = readFileSync(new URL("../../index.html", import.meta.url), "utf-8");
+    expect(raw).toContain(CONTACT_EMAIL);
+    expect(raw).toContain(SCHEMA_JOB_TITLE);
+    expect(raw).toContain(PERSON_BIO_EN);
+    expect(raw).toContain("Electrical Power Systems Est. (EPSE)");
+    expect(raw).toContain("https://eps-est.com/");
+    expect(raw).toContain("Mansoura University");
+    expect(raw).toContain("PowerWorld Simulator");
+    expect(raw).not.toContain("AhmedElbazEng");
   });
 });

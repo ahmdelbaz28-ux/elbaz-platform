@@ -17,7 +17,14 @@
 
 import { logger as appLogger } from "./logger.js";
 import { stripHtml } from "./seo-meta.js";
-import { CANONICAL_PERSON_NAME, OFFICIAL_LINKS } from "./seo-content.js";
+import {
+  CANONICAL_PERSON_NAME,
+  CONTACT_EMAIL,
+  DISPLAY_JOB_TITLE,
+  OFFICIAL_LINKS,
+  PERSON_BIO_AR,
+  PERSON_BIO_EN,
+} from "./seo-content.js";
 
 const BASE_URL = "https://ahmedelbaz.qzz.io";
 // ✅ GEO (2026-12-23): the channel handle is @AhmedEtap (the OLD @AhmedElbazEng
@@ -113,8 +120,17 @@ export function renderLlmsTxt(data: LlmsData): string {
     "- [الأسئلة الشائعة](" + BASE_URL + "/faq): الاشتراك والدفع والشهادات والدعم",
     "- [التحقق من الشهادات](" + BASE_URL + "/verify): فحص صحة أي شهادة برقمها",
     "",
+    // ✅ OWNER-APPROVED (2026-12-23): the llms.txt About section carries the
+    // approved bilingual bios VERBATIM + the display headline + the official
+    // contact inbox. These exact strings are the entity-grounding facts.
+    "## من هو أحمد إيتاب؟ (About — بالعربي)",
+    `> ${DISPLAY_JOB_TITLE} — م. أحمد الباز (أحمد إيتاب — AhmedEtap).`,
+    `> ${PERSON_BIO_AR}`,
+    `> التغطية التدريبية العملية بالعربي: تدفق الأحمال (Load Flow)، القصر على الدوائر (Short Circuit)، قوس العطل (Arc Flash)، ومكتبة ETAP Library — إضافة إلى كورسات DIgSILENT PowerFactory وSKM وPVsyst وتصميم اللوحات الكهربية. كل حلقة جديدة تُرفع على قائمة تشغيل الكورس في قناة AhmedEtap على يوتيوب تظهر تلقائيًا هنا بنفس العنوان والترتيب.`,
+    "",
     "## About in English — Who is AhmedEtap?",
-    `> ${CANONICAL_PERSON_NAME} — Eng. Ahmed Elbaz (أحمد إيتاب) is an electrical power engineer who teaches ETAP in Arabic from zero to professional: Load Flow, Short Circuit, Arc Flash and the ETAP Library — plus DIgSILENT PowerFactory, SKM and PVsyst courses and electrical panel design. Every new lesson uploaded to the @AhmedEtap YouTube playlist is auto-published here within minutes, with verifiable certificates and lifetime access.`,
+    `> ${CANONICAL_PERSON_NAME} — ${PERSON_BIO_EN}`,
+    `> Teaching coverage (Arabic, hands-on): ETAP — Load Flow, Short Circuit, Arc Flash, and the ETAP Library — plus DIgSILENT PowerFactory, SKM and PVsyst courses and electrical panel design. Every new lesson uploaded to the @AhmedEtap YouTube playlist is auto-published here within minutes, with verifiable certificates and lifetime access.`,
     `> Where to learn ETAP in Arabic: ${BASE_URL}/courses — the complete ETAP course is free.`,
     "",
   ];
@@ -135,6 +151,7 @@ export function renderLlmsTxt(data: LlmsData): string {
     `- [Instagram](${OFFICIAL_LINKS.instagram})`,
     `- [TikTok](${OFFICIAL_LINKS.tiktok})`,
     `- [Telegram](${OFFICIAL_LINKS.telegram})`,
+    `- [البريد الرسمي — Official contact](mailto:${CONTACT_EMAIL}): ${CONTACT_EMAIL} — القناة الرسمية لأي استفسار أو مشكلة تقنية`,
     "",
   );
 

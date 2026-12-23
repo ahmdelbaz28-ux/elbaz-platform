@@ -394,12 +394,12 @@ export function verifyApprovalActionToken(token: string): ApprovalTokenVerdict {
 
 /** The owner inbox the approval alert lands in. ADMIN_ALERT_EMAIL (Space
  *  secret, rotatable without a redeploy) wins when set; otherwise the
- *  deployment's owner inbox — the platform's public identity (it appears in
- *  every email footer already), not a credential, and this repo is private. */
+ *  platform's ONE official inbox (owner-approved 2026-12-23 — Cloudflare
+ *  Email Routing forwards it to the owner's personal inbox). */
 export function adminAlertEmail(): string | null {
   const v = (env.ADMIN_ALERT_EMAIL || "").trim().toLowerCase();
   if (v.includes("@")) return v;
-  return "ahmdelbaz28@gmail.com";
+  return "ahmedetap@ahmedelbaz.qzz.io";
 }
 
 /** Equivalent to `.replace(/\/+$/, "")` without the super-linear regex (S8786): strips every trailing "/". */
