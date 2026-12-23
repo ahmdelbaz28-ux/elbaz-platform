@@ -42,6 +42,7 @@ import { useTranslation } from "@/hooks/useTranslation";
 import { useWatchTracker } from "@/hooks/useWatchTracker";
 import { trackEvent, trackLearning, trackPlatform } from "@/lib/clarity";
 import { formatNumber } from "@/lib/format";
+import { youTubeThumbnailFallback } from "@/lib/youtube-url";
 import { useScreenDetails } from "@/lib/screen-context";
 import { trpc } from "@/providers/trpc";
 
@@ -51,6 +52,27 @@ const QuizComponent = lazy(() => import("@/components/QuizComponent"));
 
 function CourseThumbnailWithFallback({ thumbnail, title }: { readonly thumbnail: string | null; readonly title: string }) {
   const [err, setErr] = useState(false);
+  const [thumbSrc, setThumbSrc] = useState(thumbnail);
+  const [prevThumbnail, setPrevThumbnail] = useState(thumbnail);
+  if (prevThumbnail !== thumbnail) {
+    setPrevThumbnail(thumbnail);
+    setThumbSrc(thumbnail);
+    setErr(false);
+  }
+
+  const onThumbError = () => {
+    // ✅ PARITY (2026-12-23, owner report "cover missing inside the course"):
+    // the course card (CourseCard) degrades maxres→hq→mq before giving up —
+    // this component gave up on the FIRST error, so the same broken ytimg
+    // size that the card healed left the player page cover-less. Mirror the
+    // card's chain before falling back to the placeholder.
+    const next = youTubeThumbnailFallback(thumbSrc);
+    if (next) {
+      setThumbSrc(next);
+      return;
+    }
+    setErr(true);
+  };
 
   if (err) {
     return (
@@ -65,9 +87,9 @@ function CourseThumbnailWithFallback({ thumbnail, title }: { readonly thumbnail:
 
   return (
     <img
-      src={thumbnail || "/hero-main.svg"}
+      src={thumbSrc || "/hero-main.svg"}
       alt={title}
-      onError={() => setErr(true)}
+      onError={onThumbError}
       className="aspect-video w-full object-cover opacity-100"
     />
   );

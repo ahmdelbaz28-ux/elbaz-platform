@@ -97,6 +97,36 @@ function fmtTeaserDate(value: Date | string | null, lang: "ar" | "en"): string {
   return lang === "ar" ? AR_DATE_FMT.format(d) : EN_DATE_FMT.format(d);
 }
 
+/* Owner format request (2026-12-23): present the instructor bio as readable
+   paragraphs instead of one wall of text. Cuts the existing string at its
+   natural sentence boundaries — every word stays byte-identical (the bio is
+   owner-approved content mirrored into seo-meta JSON-LD), only the layout
+   changes. Falls back to the whole string when a marker is absent. */
+function instructorBioParagraphs(bio: string): string[] {
+  const markers = [
+    // identity + education | current EPSE role | prior experience | mission
+    // (Arabic + English mirrors; each bio only matches its own set)
+    "وهندسة الشبكات الذكية.",
+    "وقياس جودة الطاقة.",
+    "بطاقة 5 ملايين طن سنويًا —",
+    "smart grid engineering.",
+    "real-time critical asset management, and metering.",
+    "(5 Mt/yr capacity).",
+  ];
+  let rest = bio;
+  const out: string[] = [];
+  for (const marker of markers) {
+    const idx = rest.indexOf(marker);
+    // A bio only carries its language's markers — skip the other set.
+    if (idx === -1) continue;
+    const cut = idx + marker.length;
+    out.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) out.push(rest);
+  return out.length > 1 ? out : [bio];
+}
+
 /* Home-page article teaser card — mirrors the /articles ArticleCard styling
    while matching the home grid rhythm (CourseCard-like borders + hover glow). */
 function ArticleTeaserCard({ item, lang }: { readonly item: ArticleTeaser; readonly lang: "ar" | "en" }) {
@@ -884,9 +914,18 @@ export default function Home() { // NOSONAR — landing page with hero + feature
               <p className="mb-2 text-sm font-medium uppercase tracking-wider text-accent-secondary">
                 {lang === "en" ? t("instructorRole") : t("instructorRoleAr")}
               </p>
-              <p className="text-base leading-relaxed text-text-muted lg:text-lg">
-                {lang === "en" ? t("instructorBio") : t("instructorBioAr")}
-              </p>
+              {/* ✅ OWNER FORMAT REQUEST (2026-12-23): the bio reads as one
+                  wall of text. Split it at its natural sentence boundaries
+                  into paragraphs — same words, single source of truth, only
+                  the presentation changes. */}
+              {instructorBioParagraphs(lang === "en" ? t("instructorBio") : t("instructorBioAr")).map((para, i) => (
+                <p
+                  key={i}
+                  className={`text-base leading-relaxed text-text-muted lg:text-lg ${i > 0 ? "mt-4" : ""} ${i === 0 ? "text-text-secondary" : ""}`}
+                >
+                  {para}
+                </p>
+              ))}
             </ScrollReveal>
 
             <ScrollReveal direction="right" className="grid flex-1 grid-cols-2 gap-4 lg:max-w-sm">
