@@ -1,4 +1,4 @@
-<?xml version="1" encoding="UTF-8"?>
+<?xml version="1.0" encoding="UTF-8"?>
 <!--
   Static fallback sitemap — served by /sitemap.xml ONLY when the dynamic
   (DB-driven) sitemap in api/boot.ts fails. The dynamic one is authoritative:

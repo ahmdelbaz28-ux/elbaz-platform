@@ -372,7 +372,10 @@ app.get("/sitemap.xml", async (c) => {
     const allUrls = [...staticUrls, ...courseUrls, ...articleUrls];
 
     const xml = [
-      '<?xml version="1" encoding="UTF-8"?>',
+      // ✅ SEO (2026-12-23): version must be "1.0" per the XML spec — plain
+      // "1" fails strict parsers (Python ElementTree rejects the whole
+      // document as "declaration not well-formed", and lint tools flag it).
+      '<?xml version="1.0" encoding="UTF-8"?>',
       '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
       ...allUrls.map((u) =>
         `  <url>\n    <loc>${u.loc}</loc>\n    <lastmod>${u.lastmod}</lastmod>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`
