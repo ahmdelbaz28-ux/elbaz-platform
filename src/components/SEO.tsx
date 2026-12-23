@@ -11,8 +11,10 @@ interface SEOProps {
 
 export default function SEO({ title, description, image, url, type = 'website', jsonLd }: SEOProps) {
   useEffect(() => {
-    // 1. Update Title
-    const fullTitle = `${title} | م. أحمد الباز`;
+    // 1. Update Title — suffix unified with the server-side BRAND_SUFFIX
+    // (api/lib/seo-meta.ts) so the rendered document.title (what Google
+    // indexes after JS) matches the raw-HTML title byte-for-byte.
+    const fullTitle = `${title} | م. أحمد الباز — Eng Ahmed Elbaz`;
     document.title = fullTitle;
 
     // Helper to set meta tags

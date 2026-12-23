@@ -22,6 +22,12 @@
  */
 
 import { logger as appLogger } from "./logger.js";
+import {
+  CANONICAL_PERSON_NAME,
+  OFFICIAL_LINK_LIST,
+  PERSON_AR_NAME,
+  buildHomepageFaqJsonLd,
+} from "./seo-content.js";
 import { buildYouTubeThumbnailUrl, extractYouTubeId } from "../../src/lib/youtube-url";
 
 export interface RouteSeo {
@@ -46,7 +52,6 @@ export interface RouteSeo {
 const BASE_URL = "https://ahmedelbaz.qzz.io";
 
 const BRAND_SUFFIX = " | م. أحمد الباز — Eng Ahmed Elbaz";
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Route classification
 // ─────────────────────────────────────────────────────────────────────────────
@@ -166,11 +171,16 @@ interface StaticMeta {
 
 const ROUTE_META: Record<string, StaticMeta> = {
   "/": {
-    title: "م. أحمد الباز | كورسات الهندسة الكهربية ETAP و SKM — Eng Ahmed Elbaz",
+    // ✅ GEO (2026-12-23): title + description lead with the identity the
+    // audience (and AI engines) search for — «أحمد إيتاب / AhmedEtap» — and
+    // the exact specialty terms (Load Flow / Short Circuit / Arc Flash /
+    // Library / DIgSILENT / SKM / PVsyst). Kept byte-identical to the static
+    // defaults in index.html.
+    title: "أحمد إيتاب (AhmedEtap) | كورسات ETAP وهندسة القوى بالعربي — Eng Ahmed Elbaz",
     description:
-      "كورسات احترافية في الهندسة الكهربية: ETAP، SKM، PowerFactory، PVSyst وتصميم اللوحات — شرح عملي بالعربي، شهادات موثقة، ووصول مدى الحياة. Professional electrical engineering courses.",
+      "من هو أحمد إيتاب؟ مهندس قوى كهربية يشرح ETAP بالعربي من الصفر: Load Flow، Short Circuit، Arc Flash، Library، ومع كورسات DIgSILENT PowerFactory وSKM وPVsyst وتصميم اللوحات — شهادات موثقة ووصول مدى الحياة.",
     keywords:
-      "م أحمد الباز, كورسات كهربية, كورس ETAP, كورس SKM, PowerFactory, PVSyst, هندسة قوى كهربية, electrical engineering courses, Ahmed Elbaz, كورسات هندسة اونلاين",
+      "أحمد إيتاب, AhmedEtap, م أحمد الباز, كورس ETAP بالعربي, تعلم ETAP, Load Flow, Short Circuit, Arc Flash, كورس SKM, DIgSILENT PowerFactory, PVSyst, هندسة قوى كهربية, كورسات كهربية, electrical engineering courses, Ahmed Elbaz",
   },
   "/courses": {
     title: `جميع الكورسات والكورسات المجانية${BRAND_SUFFIX}`,
@@ -505,8 +515,8 @@ function buildWebSiteJsonLd(): object {
   return {
     "@context": "https://schema.org",
     "@type": "WebSite",
-    name: "منصة م. أحمد الباز — Eng Ahmed Elbaz",
-    alternateName: ["Ahmed Elbaz Courses", "منصة أحمد الباز للهندسة الكهربية"],
+    name: "منصة م. أحمد الباز — AhmedEtap",
+    alternateName: ["AhmedEtap", "Ahmed Elbaz Courses", "منصة أحمد الباز للهندسة الكهربية"],
     url: `${BASE_URL}/`,
     inLanguage: ["ar", "en"],
     potentialAction: {
@@ -590,9 +600,13 @@ export function buildCourseJsonLd(c: CourseRow, lessonTitles: string[] = []): ob
     },
     instructor: {
       "@type": "Person",
-      name: "م. أحمد الباز",
+      name: CANONICAL_PERSON_NAME,
+      alternateName: PERSON_AR_NAME,
       jobTitle: "Power Systems Engineer",
       url: `${BASE_URL}/`,
+      // ✅ GEO (2026-12-23): sameAs pinned to the ONLY official profiles
+      // (seo-content.ts) — entity resolution across engines must agree.
+      sameAs: OFFICIAL_LINK_LIST,
     },
     offers: {
       "@type": "Offer",
@@ -707,11 +721,13 @@ export function buildArticleJsonLd(article: ArticleRow, canonical: string): obje
     inLanguage: "ar",
     author: {
       "@type": "Person",
-      name: "م. أحمد الباز",
-      alternateName: "Eng Ahmed Elbaz",
+      name: CANONICAL_PERSON_NAME,
+      alternateName: PERSON_AR_NAME,
       jobTitle: "Power Systems Engineer",
       url: `${SEO_BASE_URL}/`,
-      sameAs: ["https://www.youtube.com/@AhmedElbazEng", "https://www.linkedin.com/in/ahmed-elbaz-eng"],
+      // ✅ GEO (2026-12-23): replaced the retired @AhmedElbazEng + dead
+      // LinkedIn with the official profile set (seo-content.ts).
+      sameAs: OFFICIAL_LINK_LIST,
     },
     publisher: {
       "@type": "Organization",
@@ -868,23 +884,22 @@ export async function resolveRouteSeo(path: string): Promise<RouteSeo> {
   }
 
   // Home — WebSite (+SearchAction) on top of the static Organization data.
-  // ✅ GEO: top-5 real FAQs are ALSO injected as FAQPage JSON-LD — AI engines
-  // grounding "كورس ETAP" style questions get citable answers on the home
-  // page itself, not only on /faq.
+  // ✅ GEO (2026-12-23): the FAQPage JSON-LD is built from the SAME hardcoded
+  // list the homepage actually renders (HOMEPAGE_FAQS in seo-content.ts ↔
+  // Home.tsx faqData) — schema text == visible text by construction. The old
+  // behavior pulled the top-5 DB FAQs whose wording matched nothing visible
+  // on the page (exactly the "hidden schema" the owner asked to remove).
+  // The static raw-HTML FAQ block (spa-handler injection) emits the same
+  // strings for AI crawlers that skip JS.
   if (path === "/") {
     const meta = HOME_FALLBACK;
-    await loadFaqs();
-    const topFaqs = faqCache.items.slice(0, 5);
     return {
       title: meta.title,
       description: meta.description,
       keywords: meta.keywords,
       ogType: "website",
       canonical,
-      jsonLd:
-        topFaqs.length > 0
-          ? [buildWebSiteJsonLd(), buildFaqPageJsonLd(topFaqs)]
-          : [buildWebSiteJsonLd()],
+      jsonLd: [buildWebSiteJsonLd(), buildHomepageFaqJsonLd()],
     };
   }
 

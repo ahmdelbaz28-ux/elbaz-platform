@@ -279,7 +279,8 @@ describe("resolveRouteSeo — DB-backed routes", () => {
     // publisher), BreadcrumbList follows.
     const article = seo.jsonLd[0] as Record<string, unknown>;
     expect(article["@type"]).toBe("Article");
-    expect((article.author as Record<string, unknown>)["name"]).toBe("م. أحمد الباز");
+    // ✅ GEO (2026-12-23): canonical identity string (seo-content.ts).
+    expect((article.author as Record<string, unknown>)["name"]).toBe("AhmedEtap - أحمد إيتاب | Eng. Ahmed Elbaz");
     const breadcrumb = seo.jsonLd[1] as Record<string, unknown>;
     expect(breadcrumb["@type"]).toBe("BreadcrumbList");
   });
@@ -307,6 +308,15 @@ describe("resolveRouteSeo — DB-backed routes", () => {
     const site = seo.jsonLd[0] as Record<string, unknown>;
     expect(site["@type"]).toBe("WebSite");
     expect((site.potentialAction as Record<string, unknown>)["@type"]).toBe("SearchAction");
+    // ✅ GEO (2026-12-23): the home FAQPage is built from the SAME hardcoded
+    // strings the page renders (HOMEPAGE_FAQS ↔ Home.tsx faqData) — always
+    // present, DB-independent, and byte-identical to the visible FAQ text.
+    const faq = seo.jsonLd[1] as Record<string, unknown>;
+    expect(faq["@type"]).toBe("FAQPage");
+    const questions = (faq.mainEntity as Array<Record<string, unknown>>).map((q) => q.name);
+    expect(questions).toContain("ما مدة الوصول للكورس بعد الشراء؟");
+    expect(questions).toContain("ما هي طرق الدفع المتاحة؟");
+    expect(questions).toHaveLength(5);
   });
 
   it("uses short private titles for noindex routes with the exact robots directive", async () => {

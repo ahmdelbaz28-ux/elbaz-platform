@@ -106,7 +106,16 @@ describe("buildArticleJsonLd", () => {
       "https://ahmedelbaz.qzz.io/articles/etap-guide"
     ) as Record<string, unknown>;
     expect(out["@type"]).toBe("Article");
-    expect((out.author as Record<string, unknown>)["name"]).toBe("م. أحمد الباز");
+    // ✅ GEO (2026-12-23): identity unified — canonical person name + the
+    // ONLY official profiles (sameAs), no retired @AhmedElbazEng links.
+    expect((out.author as Record<string, unknown>)["name"]).toBe("AhmedEtap - أحمد إيتاب | Eng. Ahmed Elbaz");
+    expect((out.author as Record<string, unknown>)["sameAs"]).toEqual([
+      "https://www.youtube.com/@AhmedEtap",
+      "https://www.facebook.com/engahmedetap/",
+      "https://www.instagram.com/ahmedetap1/",
+      "https://www.tiktok.com/@ahmedetap",
+      "https://t.me/engahmedetap",
+    ]);
     expect((out.publisher as Record<string, unknown>)["name"]).toBe("منصة م. أحمد الباز");
     expect(out.datePublished).toBe("2026-12-01T10:00:00.000Z");
     expect(out.dateModified).toBe("2026-12-20T10:00:00.000Z");
@@ -122,6 +131,17 @@ describe("buildCourseJsonLd — GEO enrichment", () => {
     expect(String(out.educationalCredentialAwarded)).toContain("شهادة إتمام");
     expect(String(out.keywords)).toContain("كورس ETAP بالعربي");
     expect(String(out.keywords)).toContain("تعلم ETAP من الصفر");
+  });
+
+  it("resolves the instructor to the canonical identity + official sameAs", () => {
+    const out = buildCourseJsonLd(courseRowFixture()) as Record<string, unknown>;
+    const instructor = out.instructor as Record<string, unknown>;
+    expect(instructor["name"]).toBe("AhmedEtap - أحمد إيتاب | Eng. Ahmed Elbaz");
+    expect(instructor["alternateName"]).toBe("م. أحمد الباز");
+    expect(instructor["sameAs"]).toContain("https://www.youtube.com/@AhmedEtap");
+    expect(instructor["sameAs"]).toContain("https://t.me/engahmedetap");
+    expect(JSON.stringify(instructor)).not.toContain("AhmedElbazEng");
+    expect(JSON.stringify(instructor)).not.toContain("linkedin.com");
   });
 });
 

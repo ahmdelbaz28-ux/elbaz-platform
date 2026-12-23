@@ -248,6 +248,24 @@ describe("spa-handler.coverage — HTML shell lanes", () => {
     expect(courseHolder.selectCalls).toHaveBeenCalledTimes(1); // first render queries the count
   });
 
+  it("GEO static content (2026-12-23): the SEO_STATIC_CONTENT marker is injected on / and consumed on every other route", async () => {
+    fsHolder.state.template = TEMPLATE.replace("</body>", "<!--SEO_STATIC_CONTENT--></body>");
+    const app = makeApp();
+
+    const home = await app.request("/", { headers: HTML_ACCEPT });
+    const homeBody = await home.text();
+    expect(homeBody).not.toContain("<!--SEO_STATIC_CONTENT-->");
+    expect(homeBody).toContain('id="about-ahmed-etap"');
+    expect(homeBody).toContain("من هو أحمد إيتاب");
+    expect(homeBody).toContain("ما مدة الوصول للكورس بعد الشراء؟");
+    expect(homeBody).toContain("https://www.youtube.com/@AhmedEtap");
+
+    const courses = await app.request("/courses", { headers: HTML_ACCEPT });
+    const coursesBody = await courses.text();
+    expect(coursesBody).not.toContain("<!--SEO_STATIC_CONTENT-->");
+    expect(coursesBody).not.toContain('id="about-ahmed-etap"');
+  });
+
   it("course count and template are cached: re-read only when mtime changes, db re-query only after expiry", async () => {
     vi.setSystemTime(Date.now() + 60 * 60_000); // outlive the 5-minute count TTL warmed by earlier tests
     const app = makeApp({ nonce: "nonce-123" });

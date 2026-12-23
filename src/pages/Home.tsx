@@ -431,7 +431,10 @@ export default function Home() { // NOSONAR — landing page with hero + feature
 
   return (
     <div className="min-h-screen overflow-hidden">
-      <Seo title={lang === "en" ? "Home" : "الرئيسية"} description={lang === "en" ? "Master electrical engineering with professional courses in ETAP, SKM, PowerFactory, and PVSyst." : "أتقن الهندسة الكهربية مع كورسات احترافية في ETAP وSKM وPowerFactory وPVSyst."} />
+      {/* ✅ GEO (2026-12-23): title prop aligns with the server's ROUTE_META["/"]
+          — SEO.tsx appends the shared brand suffix so the rendered <title>
+          equals the raw-HTML title (no SEO downgrade after hydration). */}
+      <Seo title={lang === "en" ? "AhmedEtap — ETAP & Power Systems Courses" : "أحمد إيتاب (AhmedEtap) | كورسات ETAP وهندسة القوى بالعربي"} description={lang === "en" ? "Master electrical engineering with professional courses in ETAP, SKM, PowerFactory, and PVSyst." : "أتقن الهندسة الكهربية مع كورسات احترافية في ETAP وSKM وPowerFactory وPVSyst."} />
       {topPromotion && <PromoBanner promotion={topPromotion} />}
 
       {/* ═══════════════════ HERO ═══════════════════ */}

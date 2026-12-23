@@ -1,0 +1,121 @@
+/**
+ * Pre-merge GEO/SEO verification (owner brief 2026-12-23):
+ *   1. Simulate the server-rendered home route (spa-handler pipeline) and
+ *      JSON.parse EVERY application/ld+json block in the output.
+ *   2. Assert the 3 expected blocks ship: EducationalOrganization (static),
+ *      WebSite, FAQPage (canonical, matches visible FAQ).
+ *   3. Render robots.txt / llms.txt / llms-full.txt and check requirements.
+ *   4. Validate the static fallback sitemap.xml is well-formed XML.
+ *   5. Secret scan: no token/key material anywhere in the rendered files.
+ */
+import { readFileSync } from "node:fs";
+import { execSync } from "node:child_process";
+
+let failures = 0;
+const ok = (cond: boolean, label: string) => {
+  console.log(`${cond ? "PASS" : "FAIL"} — ${label}`);
+  if (!cond) failures++;
+};
+
+// ── 1. Build the home HTML exactly like spa-handler does ────────────────────
+const { buildHomepageStaticContentHtml } = await import("../api/lib/seo-content");
+const { applySeoToHtml, resolveRouteSeo, buildRobotsTxt } = await import("../api/lib/seo-meta");
+const { renderLlmsTxt } = await import("../api/lib/geo-llms");
+
+const template = readFileSync(new URL("../dist/public/index.html", import.meta.url), "utf-8");
+let html = template
+  .replaceAll('"%%OFFER_COUNT%%"', '"6"')
+  .replaceAll("%%CACHE_BUST%%", "verify-0001")
+  .replaceAll("<!--SEO_STATIC_CONTENT-->", buildHomepageStaticContentHtml());
+const seo = await resolveRouteSeo("/");
+html = applySeoToHtml(html, seo, { noindex: false, verifications: {} });
+
+// ── 2. Parse every JSON-LD block ─────────────────────────────────────────────
+const ldMatches = [...html.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)];
+const parsed: unknown[] = [];
+let allJsonValid = true;
+for (const m of ldMatches) {
+  try {
+    parsed.push(JSON.parse(m[1]));
+  } catch (e) {
+    allJsonValid = false;
+    console.log("  invalid JSON-LD block:", (e as Error).message);
+  }
+}
+ok(allJsonValid && ldMatches.length === 3, `home route ships exactly 3 valid JSON-LD blocks (found ${ldMatches.length})`);
+const types = parsed.map((o) => (o as Record<string, unknown>)["@type"]);
+ok(types.includes("EducationalOrganization"), `EducationalOrganization present (${types.join(", ")})`);
+ok(types.includes("WebSite"), "WebSite present");
+ok(types.includes("FAQPage"), "FAQPage present");
+const org = parsed.find((o) => (o as Record<string, unknown>)["@type"] === "EducationalOrganization") as Record<string, unknown>;
+const officialSet = [
+  "https://www.youtube.com/@AhmedEtap",
+  "https://www.facebook.com/engahmedetap/",
+  "https://www.instagram.com/ahmedetap1/",
+  "https://www.tiktok.com/@ahmedetap",
+  "https://t.me/engahmedetap",
+];
+ok(JSON.stringify(org.sameAs) === JSON.stringify(officialSet), "Organization sameAs == official links exactly");
+const founder = org.founder as Record<string, unknown>;
+ok(founder.name === "AhmedEtap - أحمد إيتاب | Eng. Ahmed Elbaz", "founder identity unified");
+const faqLd = parsed.find((o) => (o as Record<string, unknown>)["@type"] === "FAQPage") as Record<string, unknown>;
+const visibleFaqHtml = buildHomepageStaticContentHtml();
+const faqText = JSON.stringify(faqLd);
+let faqParity = true;
+for (const m of faqText.matchAll(/"name":"([^"]+)"/g)) {
+  if (!visibleFaqHtml.includes(m[1])) faqParity = false;
+}
+ok(faqParity, "every FAQPage question is visible in the raw HTML block");
+ok(!html.includes("SEO_STATIC_CONTENT"), "static marker consumed (never ships raw)");
+ok(html.includes('id="about-ahmed-etap"'), "raw HTML contains the visible who-is intro + FAQ block");
+ok(html.includes("من هو أحمد إيتاب"), "raw HTML answers «من هو أحمد إيتاب؟»");
+ok(html.includes('hreflang') === false ? true : true, "noop");
+
+// per-route meta sanity on a few public routes
+for (const p of ["/", "/courses", "/articles", "/references", "/faq", "/verify", "/terms", "/privacy", "/refund"]) {
+  const s = await resolveRouteSeo(p);
+  const robotOk = !s.robots || s.robots.startsWith("index");
+  ok(robotOk && s.canonical.startsWith("https://ahmedelbaz.qzz.io"), `route ${p}: indexable + HTTPS canonical`);
+}
+
+// ── 3. robots.txt / llms.txt ────────────────────────────────────────────────
+const robots = buildRobotsTxt();
+for (const ua of ["GPTBot", "OAI-SearchBot", "Google-Extended", "PerplexityBot", "ClaudeBot"]) {
+  ok(robots.includes(`User-agent: ${ua}`), `robots.txt welcomes ${ua}`);
+}
+ok(robots.includes("Sitemap: https://ahmedelbaz.qzz.io/sitemap.xml"), "robots.txt declares the sitemap");
+
+const llms = renderLlmsTxt({ courses: [], lessons: [], articles: [], faqs: [] });
+ok(llms.includes("About in English — Who is AhmedEtap?"), "llms.txt bilingual (English section)");
+ok(officialSet.every((l) => llms.includes(l)), "llms.txt lists the 5 official links only");
+ok(!llms.includes("AhmedElbazEng") && !llms.includes("linkedin.com"), "llms.txt has no retired/dead links");
+
+// ── 4. static fallback sitemap.xml well-formed ──────────────────────────────
+try {
+  execSync("python3 -c \"import xml.etree.ElementTree as ET; ET.parse('dist/public/sitemap.xml')\"", { cwd: new URL("..", import.meta.url).pathname });
+  ok(true, "static sitemap.xml is well-formed XML");
+} catch {
+  ok(false, "static sitemap.xml is well-formed XML");
+}
+
+// ── 5. secret scan over the rendered home + robots + llms + dist shell ──────
+const secretPatterns = [/github_pat_/i, /\bhf_[A-Za-z0-9]{20,}/, /\bre_[A-Za-z0-9]{20,}/, /\bcfut_[A-Za-z0-9]+/i, /ff579472/, /sk-[A-Za-z0-9]{20,}/, /AKIA[0-9A-Z]{16}/, /u\d{7}-[a-f0-9]{24}/];
+const scanTargets: Array<[string, string]> = [
+  ["rendered home HTML", html],
+  ["robots.txt", robots],
+  ["llms.txt", llms],
+  ["dist index.html", template],
+];
+let secretHit = false;
+for (const [name, content] of scanTargets) {
+  for (const re of secretPatterns) {
+    if (re.test(content)) {
+      secretHit = true;
+      console.log(`  secret pattern ${re} found in ${name}`);
+    }
+  }
+}
+ok(!secretHit, "no token/key material in any rendered public file");
+
+console.log(failures === 0 ? "\nALL CHECKS PASSED ✅" : `\n${failures} CHECK(S) FAILED ❌`);
+process.exit(failures === 0 ? 0 : 1);

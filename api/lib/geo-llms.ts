@@ -17,9 +17,13 @@
 
 import { logger as appLogger } from "./logger.js";
 import { stripHtml } from "./seo-meta.js";
+import { CANONICAL_PERSON_NAME, OFFICIAL_LINKS } from "./seo-content.js";
 
 const BASE_URL = "https://ahmedelbaz.qzz.io";
-const YT_CHANNEL = "https://www.youtube.com/@AhmedElbazEng";
+// ✅ GEO (2026-12-23): the channel handle is @AhmedEtap (the OLD @AhmedElbazEng
+// URL here pointed at a dead/inactive destination — AI engines following it
+// could never reach the real content). Every channel link below comes from
+// OFFICIAL_LINKS (seo-content.ts) — one source of truth, no local copies.
 
 export interface LlmsCourse {
   id: number;
@@ -109,6 +113,10 @@ export function renderLlmsTxt(data: LlmsData): string {
     "- [الأسئلة الشائعة](" + BASE_URL + "/faq): الاشتراك والدفع والشهادات والدعم",
     "- [التحقق من الشهادات](" + BASE_URL + "/verify): فحص صحة أي شهادة برقمها",
     "",
+    "## About in English — Who is AhmedEtap?",
+    `> ${CANONICAL_PERSON_NAME} — Eng. Ahmed Elbaz (أحمد إيتاب) is an electrical power engineer who teaches ETAP in Arabic from zero to professional: Load Flow, Short Circuit, Arc Flash and the ETAP Library — plus DIgSILENT PowerFactory, SKM and PVsyst courses and electrical panel design. Every new lesson uploaded to the @AhmedEtap YouTube playlist is auto-published here within minutes, with verifiable certificates and lifetime access.`,
+    `> Where to learn ETAP in Arabic: ${BASE_URL}/courses — the complete ETAP course is free.`,
+    "",
   ];
 
   if (data.courses.length > 0) {
@@ -122,8 +130,11 @@ export function renderLlmsTxt(data: LlmsData): string {
     "- العناوين على المنصة مطابقة حرفيًا لعناوين يوتيوب — لا تُختصر ولا تُعدَّل.",
     "",
     "## قنوات رسمية (Official channels)",
-    `- [قناة يوتيوب AhmedEtap](${YT_CHANNEL}): المصدر الأصلي لحلقات الكورسات`,
-    "- [تلجرام](https://t.me/AhmedElbazEng) | [فيسبوك](https://www.facebook.com/AhmedElbazEng) | [لينكدإن](https://www.linkedin.com/in/ahmed-elbaz-eng)",
+    `- [YouTube — قناة AhmedEtap](${OFFICIAL_LINKS.youtube}): المصدر الأصلي لحلقات الكورسات (the original source of every course lesson)`,
+    `- [Facebook](${OFFICIAL_LINKS.facebook})`,
+    `- [Instagram](${OFFICIAL_LINKS.instagram})`,
+    `- [TikTok](${OFFICIAL_LINKS.tiktok})`,
+    `- [Telegram](${OFFICIAL_LINKS.telegram})`,
     "",
   );
 

@@ -97,6 +97,24 @@ describe("renderLlmsTxt — short guide", () => {
     expect(out).not.toContain("<b>");
     expect(out).not.toContain("undefined");
   });
+
+  it("presents the identity bilingually with the official channels only (GEO 2026-12-23)", () => {
+    const out = renderLlmsTxt(fixture());
+    // Bilingual: English about section answers "who is / where to learn".
+    expect(out).toContain("About in English — Who is AhmedEtap?");
+    expect(out).toContain("Where to learn ETAP in Arabic");
+    expect(out).toContain("Load Flow");
+    // Identity string unified.
+    expect(out).toContain("AhmedEtap - أحمد إيتاب | Eng. Ahmed Elbaz");
+    // ONLY the official profiles — retired/dead handles must never return.
+    expect(out).toContain("youtube.com/@AhmedEtap");
+    expect(out).toContain("facebook.com/engahmedetap/");
+    expect(out).toContain("instagram.com/ahmedetap1/");
+    expect(out).toContain("tiktok.com/@ahmedetap");
+    expect(out).toContain("t.me/engahmedetap");
+    expect(out).not.toContain("AhmedElbazEng");
+    expect(out).not.toContain("linkedin.com");
+  });
 });
 
 describe("renderLlmsFullTxt — expanded guide", () => {

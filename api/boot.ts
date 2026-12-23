@@ -246,6 +246,28 @@ app.get("/api/env", async (c) => {
   return c.json(getPublicEnvKeys());
 });
 
+// ── Short social redirects (301, permanent) — /yt /fb /tg /ig /tt ──
+// ✅ GEO/SEO (owner brief 2026-12-23): clean short links to the ONLY official
+// profiles (seo-content.ts). Must match EXACTLY these bare paths (no
+// subpaths): the edge worker owns the /yt/* (YouTube data relay) and /tg/*
+// (Telegram transport relay) lanes, so a subpath never reaches the origin —
+// registering bare paths only cannot shadow those relay lanes.
+const SHORT_SOCIAL_REDIRECTS: Record<string, string> = {
+  "/yt": "https://www.youtube.com/@AhmedEtap",
+  "/yt/": "https://www.youtube.com/@AhmedEtap",
+  "/fb": "https://www.facebook.com/engahmedetap/",
+  "/fb/": "https://www.facebook.com/engahmedetap/",
+  "/tg": "https://t.me/engahmedetap",
+  "/tg/": "https://t.me/engahmedetap",
+  "/ig": "https://www.instagram.com/ahmedetap1/",
+  "/ig/": "https://www.instagram.com/ahmedetap1/",
+  "/tt": "https://www.tiktok.com/@ahmedetap",
+  "/tt/": "https://www.tiktok.com/@ahmedetap",
+};
+for (const [shortPath, socialTarget] of Object.entries(SHORT_SOCIAL_REDIRECTS)) {
+  app.get(shortPath, (c) => c.redirect(socialTarget, 301));
+}
+
 // ── robots.txt — declares sitemap + blocks private areas ──
 // Previously MISSING (404): Google had no crawl directives and no sitemap
 // pointer. Served with long-lived cache headers.
