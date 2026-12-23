@@ -2189,34 +2189,31 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
       // ✅ OWNER-DIRECTIVE (2026-12-23): the platform has ONE official inbox —
       // ahmedetap@ahmedelbaz.qzz.io (Cloudflare Email Routing forwards to the
       // owner's personal inbox; Resend-verified domain for outbound). The
-      // seedSql block below only runs on FRESH databases, so the two RETIRED
-      // public addresses are migrated here on the EVERY-restart path, guarded
-      // to exactly-once: only the exact retired values flip (ADMIN-EDITS-WIN
-      // preserved for any other admin-set email), and after the first run the
-      // condition never matches again. Settings cache is invalidated so the
-      // footer/support UI serves the new inbox immediately.
+      // seedSql block below only runs on FRESH databases, so RETIRED public
+      // addresses are migrated here on the EVERY-restart path: every
+      // contact-section row (email, privacyEmail, billingEmail, …) whose
+      // value is exactly one of the retired addresses flips to the official
+      // inbox. Exactly-once by WHERE clause (ADMIN-EDITS-WIN preserved for
+      // any other admin-set value); settings cache is invalidated only when
+      // something actually changed, so the footer/support UI serves the new
+      // inbox immediately.
       try {
-        const [contactEmailRows] = await conn.execute(
-          `SELECT \`value\` FROM siteSettings WHERE section = 'contact' AND \`key\` = 'email' LIMIT 1`
+        const [emailFlip] = await conn.execute(
+          `UPDATE siteSettings SET \`value\` = 'ahmedetap@ahmedelbaz.qzz.io', updatedAt = NOW()
+           WHERE section = 'contact'
+             AND LOWER(\`value\`) IN (
+               'contact@ahmedelbaz.com', 'contact@ahmedelbaz.qzz.io',
+               'privacy@ahmedelbaz.com', 'billing@ahmedelbaz.com',
+               'noreply@ahmedelbaz.qzz.io', 'ahmdelbaz28@gmail.com'
+             )`
         );
-        const contactEmail = String(
-          (contactEmailRows as Array<{ value?: unknown }>)[0]?.value ?? ""
-        )
-          .trim()
-          .toLowerCase();
-        if (
-          contactEmail &&
-          ["contact@ahmedelbaz.com", "contact@ahmedelbaz.qzz.io", "ahmdelbaz28@gmail.com"].includes(
-            contactEmail
-          )
-        ) {
-          await conn.execute(
-            `UPDATE siteSettings SET \`value\` = 'ahmedetap@ahmedelbaz.qzz.io', updatedAt = NOW()
-             WHERE section = 'contact' AND \`key\` = 'email'`
-          );
+        const flippedRows = Number(
+          (emailFlip as { affectedRows?: unknown })?.affectedRows ?? 0
+        );
+        if (flippedRows > 0) {
           await invalidateSettingsCache();
           logger.info(
-            "[DB] contact email migrated to the official inbox (owner directive 2026-12-23)"
+            `[DB] ${flippedRows} retired contact address(es) migrated to the official inbox (owner directive 2026-12-23)`
           );
         }
       } catch (err) {
@@ -2331,15 +2328,20 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
        ON DUPLICATE KEY UPDATE \`value\` = IF(\`value\` IN ('#', ''), VALUES(\`value\`), \`value\`)`,
       // ✅ OWNER-DIRECTIVE (2026-12-23): the platform has ONE official inbox
       // now — ahmedetap@ahmedelbaz.qzz.io (Cloudflare Email Routing → owner's
-      // personal inbox; Resend-verified domain for outbound). Migrate the two
-      // RETIRED public addresses in one guarded, idempotent pass. The
+      // personal inbox; Resend-verified domain for outbound). Migrate every
+      // contact-section row holding a RETIRED public address (email,
+      // privacyEmail, billingEmail, …) in one guarded, idempotent pass. The
       // ADMIN-EDITS-WIN invariant is preserved: only the exact retired values
       // flip — any other admin-set email is left untouched, and after the
       // first run the WHERE clause never matches again (exactly-once). Must
       // run AFTER the contact-settings seed above (row may be created there).
       `UPDATE siteSettings SET \`value\` = 'ahmedetap@ahmedelbaz.qzz.io'
-       WHERE section = 'contact' AND \`key\` = 'email'
-         AND LOWER(\`value\`) IN ('contact@ahmedelbaz.com', 'contact@ahmedelbaz.qzz.io', 'ahmdelbaz28@gmail.com')`,
+       WHERE section = 'contact'
+         AND LOWER(\`value\`) IN (
+           'contact@ahmedelbaz.com', 'contact@ahmedelbaz.qzz.io',
+           'privacy@ahmedelbaz.com', 'billing@ahmedelbaz.com',
+           'noreply@ahmedelbaz.qzz.io', 'ahmdelbaz28@gmail.com'
+         )`,
     ];
 
     // Dev-only convenience: surface the generated admin password so the local
