@@ -191,14 +191,6 @@ describe("spa-handler.coverage — fall-through lanes", () => {
     }
     expect(fsHolder.stat).not.toHaveBeenCalled();
   });
-
-  it("non-browser requests (no Accept: text/html) fall through but STILL carry the cache headers", async () => {
-    const res = await makeApp({ nonce: "nonce-1" }).request("/courses", { headers: { accept: "application/json" } });
-    expect(res.status).toBe(200);
-    expect(await res.text()).toBe("STATIC-FALLTHROUGH");
-    expect(res.headers.get("cache-control")).toBe("no-cache, must-revalidate");
-    expect(res.headers.get("surrogate-control")).toBe("no-store");
-  });
 });
 
 describe("spa-handler.coverage — HTML shell lanes", () => {
@@ -246,24 +238,6 @@ describe("spa-handler.coverage — HTML shell lanes", () => {
     expect(seoArg).toMatchObject({ title: "SEO /", canonical: "https://seo.example/" });
     expect(optsArg).toEqual({ noindex: false, verifications: { google: undefined, bing: undefined } });
     expect(courseHolder.selectCalls).toHaveBeenCalledTimes(1); // first render queries the count
-  });
-
-  it("GEO static content (2026-12-23): the SEO_STATIC_CONTENT marker is injected on / and consumed on every other route", async () => {
-    fsHolder.state.template = TEMPLATE.replace("</body>", "<!--SEO_STATIC_CONTENT--></body>");
-    const app = makeApp();
-
-    const home = await app.request("/", { headers: HTML_ACCEPT });
-    const homeBody = await home.text();
-    expect(homeBody).not.toContain("<!--SEO_STATIC_CONTENT-->");
-    expect(homeBody).toContain('id="about-ahmed-etap"');
-    expect(homeBody).toContain("من هو أحمد إيتاب");
-    expect(homeBody).toContain("ما مدة الوصول للكورس بعد الشراء؟");
-    expect(homeBody).toContain("https://www.youtube.com/@AhmedEtap");
-
-    const courses = await app.request("/courses", { headers: HTML_ACCEPT });
-    const coursesBody = await courses.text();
-    expect(coursesBody).not.toContain("<!--SEO_STATIC_CONTENT-->");
-    expect(coursesBody).not.toContain('id="about-ahmed-etap"');
   });
 
   it("course count and template are cached: re-read only when mtime changes, db re-query only after expiry", async () => {
@@ -369,5 +343,38 @@ describe("spa-handler.coverage — HTML shell lanes", () => {
     } finally {
       errSpy.mockRestore();
     }
+  });
+
+  // ⚠️ LAST TWO: warm the module-level template cache (mtime change) and the
+  // course-count cache — every cache-cold assertion above must run first.
+  it("non-browser requests (Accept: */* — AI crawlers, probes) get the FULL SEO shell on deep routes too (GEO fix 2026-12-23)", async () => {
+    const res = await makeApp({ nonce: "nonce-1" }).request("/courses", { headers: { accept: "application/json" } });
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    // Previously this fell through to a 404/holding page — AI crawlers with
+    // Accept: */* could index nothing but the homepage. Now the SEO pipeline
+    // serves every extension-less route regardless of Accept.
+    expect(body).not.toBe("STATIC-FALLTHROUGH");
+    expect(body).toContain("SEO /courses");
+    expect(res.headers.get("cache-control")).toBe("no-cache, must-revalidate");
+    expect(res.headers.get("surrogate-control")).toBe("no-store");
+  });
+
+  it("GEO static content (2026-12-23): the SEO_STATIC_CONTENT marker is injected on / and consumed on every other route", async () => {
+    fsHolder.state.template = TEMPLATE.replace("</body>", "<!--SEO_STATIC_CONTENT--></body>");
+    const app = makeApp();
+
+    const home = await app.request("/", { headers: HTML_ACCEPT });
+    const homeBody = await home.text();
+    expect(homeBody).not.toContain("<!--SEO_STATIC_CONTENT-->");
+    expect(homeBody).toContain('id="about-ahmed-etap"');
+    expect(homeBody).toContain("من هو أحمد إيتاب");
+    expect(homeBody).toContain("ما مدة الوصول للكورس بعد الشراء؟");
+    expect(homeBody).toContain("https://www.youtube.com/@AhmedEtap");
+
+    const courses = await app.request("/courses", { headers: HTML_ACCEPT });
+    const coursesBody = await courses.text();
+    expect(coursesBody).not.toContain("<!--SEO_STATIC_CONTENT-->");
+    expect(coursesBody).not.toContain('id="about-ahmed-etap"');
   });
 });

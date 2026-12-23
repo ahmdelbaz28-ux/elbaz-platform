@@ -379,13 +379,15 @@ describe("owner directives 2026-11-25 (revert guards)", () => {
     expect(src).toContain('if (!user) {\n    return c.json({ error: "Sign-in required" }, 401);\n  }');
   });
 
-  it("the SPA shell carries no-cache for EVERY Accept variant (stale-edge white-screen cure)", () => {
+  it("the SPA shell carries no-cache for EVERY Accept variant (stale-edge white-screen cure + GEO fix 2026-12-23)", () => {
     const src = repo("./lib/spa-handler.ts");
-    // headers are set BEFORE the wantsHtml fall-through
+    // headers are set for EVERY extension-less, non-API path: the /api skip
+    // and the asset-extension gate stay BEFORE the header block (those lanes
+    // fall through to serveStatic with their own cache rules), and the old
+    // `if (!wantsHtml)` fall-through is GONE — it 404'd deep routes for every
+    // client without a text/html Accept header (exactly what AI crawlers
+    // send), so the GEO fix serves the SEO-rewritten shell to all of them.
     const headerIdx = src.indexOf('c.header("Cache-Control", "no-cache, must-revalidate")');
-    // there are TWO !wantsHtml checks in the file — the fix requires the
-    // headers to land BEFORE the LAST one (the effective fall-through)
-    const fallthroughIdx = src.lastIndexOf("if (!wantsHtml)");
     const apiSkipIdx = src.indexOf('if (path.startsWith("/api/"))');
     // ✅ cfskill run-3: the asset gate now uses RegExp.test (Sonar S6594).
     const assetSkipIdx = src.indexOf('if (/\\.(js|css');
@@ -393,7 +395,8 @@ describe("owner directives 2026-11-25 (revert guards)", () => {
     expect(assetSkipIdx).toBeGreaterThan(-1);
     expect(apiSkipIdx).toBeLessThan(headerIdx);
     expect(assetSkipIdx).toBeLessThan(headerIdx);
-    expect(fallthroughIdx).toBeGreaterThan(headerIdx);
+    // ✅ GEO fix (2026-12-23): no Accept-based fall-through may exist anymore.
+    expect(src).not.toContain("if (!wantsHtml)");
     expect(src).toContain('c.header("Surrogate-Control", "no-store")');
   });
 });

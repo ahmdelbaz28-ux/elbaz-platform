@@ -146,8 +146,6 @@ async function applyNonce(
  */
 export function createSpaHandler(getBuildId: () => string | null) {
   return createMiddleware(async (c, next) => {
-    const accept = c.req.header("accept") ?? "";
-    const wantsHtml = accept.includes("text/html");
     const path = c.req.path;
 
     // Skip API routes
@@ -188,17 +186,23 @@ export function createSpaHandler(getBuildId: () => string | null) {
     // deleted hashed assets → the desktop-class white screen, while another
     // PoP/device (mobile, fresh cache) worked fine. The headers now travel
     // with EVERY response for an extension-less, non-API path — whichever
-    // handler ends up producing it — and are set BEFORE the wantsHtml
-    // fall-through below.
+    // handler ends up producing it.
     c.header("Cache-Control", "no-cache, must-revalidate");
     // Surrogate-Control: CDNs that cache HTML despite Cache-Control (HF Space
     // edge) must never keep the bootstrap HTML — it changes on every deploy.
     c.header("Surrogate-Control", "no-store");
 
-    // Skip if this isn't a browser navigation request
-    if (!wantsHtml) {
-      return next(); // → serveStatic handles static assets
-    }
+    // ✅ GEO fix (2026-12-23): the previous `if (!accept.includes("text/html"))
+    // return next()` fall-through meant every client WITHOUT a text/html Accept
+    // header — exactly what AI crawlers send (GPTBot/ClaudeBot/PerplexityBot
+    // use Accept: */*) — got the RAW template on / and a 404/holding page on
+    // every deep route (/courses, /faq, course pages…). Generative engines
+    // could therefore index NOTHING but the homepage, silently killing GEO.
+    // Extension-less non-API paths are now ALWAYS served through the SEO
+    // pipeline (200 + per-route meta + JSON-LD + static GEO block), whatever
+    // the client's Accept header — browsers send text/html anyway, uptime
+    // probes get a real page, and crawlers get indexable HTML. Asset
+    // extensions and /api/* still fall through via the checks above.
 
     const routePath = normalizePath(path);
     const knownRoute = isKnownSpaRoute(routePath);
