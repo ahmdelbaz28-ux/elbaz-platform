@@ -22,6 +22,7 @@
  */
 
 import { logger as appLogger } from "./logger.js";
+import { buildYouTubeThumbnailUrl, extractYouTubeId } from "../../src/lib/youtube-url";
 
 export interface RouteSeo {
   /** <title> text (Arabic-first, bilingual) */
@@ -248,6 +249,7 @@ const HOME_FALLBACK = ROUTE_META["/"];
 // ─────────────────────────────────────────────────────────────────────────────
 
 interface CourseRow {
+  id: number;
   slug: string;
   titleEn: string;
   titleAr: string;
@@ -264,6 +266,7 @@ interface CourseRow {
   reviewCount: number;
   studentCount: number;
   thumbnail: string | null;
+  learningOutcomesAr: string[] | null;
   updatedAt: Date | null;
 }
 
@@ -281,6 +284,7 @@ async function loadCourses(): Promise<void> {
     const { eq, asc } = await import("drizzle-orm");
     const rows = await db
       .select({
+        id: courses.id,
         slug: courses.slug,
         titleEn: courses.titleEn,
         titleAr: courses.titleAr,
@@ -296,6 +300,7 @@ async function loadCourses(): Promise<void> {
         reviewCount: courses.reviewCount,
         studentCount: courses.studentCount,
         thumbnail: courses.thumbnail,
+        learningOutcomesAr: courses.learningOutcomesAr,
         updatedAt: courses.updatedAt,
       })
       .from(courses)
@@ -325,6 +330,7 @@ interface ArticleRow {
   excerptEn: string | null;
   contentAr: string;
   coverImage: string | null;
+  publishedAt: Date | null;
   updatedAt: Date | null;
 }
 
@@ -348,6 +354,7 @@ async function loadArticles(): Promise<void> {
         excerptEn: articles.excerptEn,
         contentAr: articles.contentAr,
         coverImage: articles.coverImage,
+        publishedAt: articles.publishedAt,
         updatedAt: articles.updatedAt,
       })
       .from(articles)
@@ -363,6 +370,65 @@ async function loadArticles(): Promise<void> {
     // failing DB on every request.
     articlesCache.expiry = Date.now() + 30 * 1000;
     appLogger.warn("[SEO] Failed to load articles for meta", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+// ✅ GEO (2026-12-23): published lessons per course for the VideoObject
+// ItemList injected on course detail pages — AI engines and Google Video
+// rich results read verbatim lesson titles + embed URLs from the schema.
+interface LessonSeoRow {
+  id: number;
+  titleEn: string;
+  titleAr: string;
+  videoUrl: string | null;
+  durationMinutes: number | null;
+  sortOrder: number;
+  isFree: boolean;
+  createdAt: Date | null;
+}
+
+let lessonsCache: { byCourse: Map<number, LessonSeoRow[]>; expiry: number } = {
+  byCourse: new Map(),
+  expiry: 0,
+};
+
+async function loadLessonsForSeo(): Promise<void> {
+  if (Date.now() < lessonsCache.expiry) return;
+  try {
+    const { db } = await import("../queries/connection.js");
+    const { lessons } = await import("@db/schema");
+    const { asc, eq } = await import("drizzle-orm");
+    const rows = await db
+      .select({
+        id: lessons.id,
+        courseId: lessons.courseId,
+        titleEn: lessons.titleEn,
+        titleAr: lessons.titleAr,
+        videoUrl: lessons.videoUrl,
+        durationMinutes: lessons.durationMinutes,
+        sortOrder: lessons.sortOrder,
+        isFree: lessons.isFree,
+        createdAt: lessons.createdAt,
+      })
+      .from(lessons)
+      .where(eq(lessons.isPublished, true))
+      .orderBy(asc(lessons.courseId), asc(lessons.sortOrder))
+      .limit(600);
+    const byCourse = new Map<number, LessonSeoRow[]>();
+    for (const row of rows) {
+      const { courseId, ...lesson } = row;
+      const list = byCourse.get(courseId);
+      if (list) list.push(lesson);
+      else byCourse.set(courseId, [lesson]);
+    }
+    lessonsCache = { byCourse, expiry: Date.now() + 5 * 60 * 1000 };
+  } catch (err) {
+    // Keep previous cache on error; extend TTL briefly to avoid hammering a
+    // failing DB on every request.
+    lessonsCache.expiry = Date.now() + 30 * 1000;
+    appLogger.warn("[SEO] Failed to load lessons for VideoObject meta", {
       error: err instanceof Error ? err.message : String(err),
     });
   }
@@ -407,7 +473,7 @@ async function loadFaqs(): Promise<void> {
 // JSON-LD builders
 // ─────────────────────────────────────────────────────────────────────────────
 
-function stripHtml(text: string, maxLen = 300): string {
+export function stripHtml(text: string, maxLen = 300): string {
   // Tag-stripping: every "<...>" span becomes a single space. Equivalent to
   // the previous `/<[^>]*>/g` replace (first '>' closes the tag; an unmatched
   // '<' keeps the rest verbatim) but in one linear pass — the regex was
@@ -483,12 +549,19 @@ function buildBreadcrumbJsonLd(items: { name: string; url: string }[]): object {
   };
 }
 
-function buildCourseJsonLd(c: CourseRow): object {
+export function buildCourseJsonLd(c: CourseRow): object {
   const priceNum = Number.parseFloat(c.price || "0");
   const name = c.titleAr || c.titleEn;
   const description =
     stripHtml(c.shortDescAr || c.descriptionAr || c.shortDescEn || c.descriptionEn || "", 280) ||
     `كورس ${name} مع م. أحمد الباز — شرح عملي احترافي بالعربي مع شهادة موثقة.`;
+  // ✅ GEO (2026-12-23): richer course semantics for AI engines + Google rich
+  // results — what the course teaches (real DB outcomes), free-vs-paid
+  // accessibility, verifiable credential, and search keywords mirroring the
+  // phrasing real users ask AI engines for ("كورس ETAP بالعربي").
+  const teaches = Array.isArray(c.learningOutcomesAr) && c.learningOutcomesAr.length > 0
+    ? c.learningOutcomesAr.slice(0, 8)
+    : undefined;
   return {
     "@context": "https://schema.org",
     "@type": "Course",
@@ -499,6 +572,10 @@ function buildCourseJsonLd(c: CourseRow): object {
     image: c.thumbnail ? new URL(c.thumbnail, BASE_URL).toString() : `${BASE_URL}/logo.png`,
     inLanguage: ["ar", "en"],
     educationalLevel: c.level,
+    ...(teaches ? { teaches } : {}),
+    isAccessibleForFree: !c.isPremium,
+    educationalCredentialAwarded: "شهادة إتمام موثقة قابلة للتحقق (Verified certificate of completion)",
+    keywords: `${name}, ${c.titleEn}, كورس ETAP بالعربي, تعلم ETAP من الصفر, هندسة القوى الكهربية, كورسات كهربية اونلاين`,
     provider: {
       "@type": "EducationalOrganization",
       name: "منصة م. أحمد الباز",
@@ -557,6 +634,92 @@ function buildFaqPageJsonLd(items: FaqRow[]): object {
   };
 }
 
+/**
+ * ✅ GEO (2026-12-23): ItemList of VideoObject entries for a course's
+ * published lessons — verbatim YouTube titles, real embed/watch URLs and
+ * thumbnails. Only lessons WITH a usable YouTube URL are emitted (a lesson
+ * without one has nothing honest to declare). YouTube watch URLs are public
+ * data; playback on the platform still requires login (owner contract).
+ */
+export function buildVideoItemListJsonLd(
+  lessons: LessonSeoRow[],
+  courseName: string
+): object | null {
+  const withVideo = lessons
+    .map((l) => ({ lesson: l, videoId: extractYouTubeId(l.videoUrl ?? "") }))
+    .filter((x): x is { lesson: LessonSeoRow; videoId: string } => Boolean(x.videoId));
+  if (withVideo.length === 0) return null;
+  return {
+    "@context": "https://schema.org",
+    "@type": "ItemList",
+    name: `حلقات كورس ${courseName} — بالترتيب`,
+    numberOfItems: withVideo.length,
+    itemListElement: withVideo.map((x, i) => {
+      const name = x.lesson.titleAr || x.lesson.titleEn;
+      const duration = x.lesson.durationMinutes;
+      return {
+        "@type": "ListItem",
+        position: i + 1,
+        item: {
+          "@type": "VideoObject",
+          name,
+          description: `${name} — حلقة من كورس ${courseName} على منصة م. أحمد الباز (المصدر: قناة AhmedEtap على يوتيوب).`,
+          thumbnailUrl: buildYouTubeThumbnailUrl(x.videoId, "hq"),
+          ...(x.lesson.createdAt ? { uploadDate: new Date(x.lesson.createdAt).toISOString() } : {}),
+          embedUrl: `https://www.youtube.com/embed/${x.videoId}`,
+          contentUrl: `https://www.youtube.com/watch?v=${x.videoId}`,
+          inLanguage: "ar",
+          isFamilyFriendly: true,
+          ...(duration && duration > 0
+            ? { duration: `PT${duration}M` }
+            : {}),
+          provider: {
+            "@type": "EducationalOrganization",
+            name: "منصة م. أحمد الباز",
+            url: `${SEO_BASE_URL}/`,
+          },
+        },
+      };
+    }),
+  };
+}
+
+/** ✅ GEO: Article JSON-LD for article detail pages (author + publisher). */
+export function buildArticleJsonLd(article: ArticleRow, canonical: string): object {
+  const name = article.titleAr || article.titleEn;
+  return {
+    "@context": "https://schema.org",
+    "@type": "Article",
+    headline: name,
+    alternateHeadline: article.titleEn,
+    description:
+      article.excerptAr ||
+      article.excerptEn ||
+      stripHtml(article.contentAr, 280),
+    image: article.coverImage ? new URL(article.coverImage, SEO_BASE_URL).toString() : `${SEO_BASE_URL}/og-image.png`,
+    inLanguage: "ar",
+    author: {
+      "@type": "Person",
+      name: "م. أحمد الباز",
+      alternateName: "Eng Ahmed Elbaz",
+      jobTitle: "Power Systems Engineer",
+      url: `${SEO_BASE_URL}/`,
+      sameAs: ["https://www.youtube.com/@AhmedElbazEng", "https://www.linkedin.com/in/ahmed-elbaz-eng"],
+    },
+    publisher: {
+      "@type": "Organization",
+      name: "منصة م. أحمد الباز",
+      logo: {
+        "@type": "ImageObject",
+        url: `${SEO_BASE_URL}/logo-circle.png`,
+      },
+    },
+    ...(article.publishedAt ? { datePublished: new Date(article.publishedAt).toISOString() } : {}),
+    ...(article.updatedAt ? { dateModified: new Date(article.updatedAt).toISOString() } : {}),
+    mainEntityOfPage: canonical,
+  };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Route → SEO resolution
 // ─────────────────────────────────────────────────────────────────────────────
@@ -579,6 +742,11 @@ async function courseSeoFor(path: string, canonical: string): Promise<RouteSeo |
       course.shortDescAr || course.descriptionAr || course.shortDescEn || course.descriptionEn || "",
       300
     ) || HOME_FALLBACK.description;
+  await loadLessonsForSeo();
+  const lessonList = buildVideoItemListJsonLd(
+    lessonsCache.byCourse.get(course.id) ?? [],
+    name
+  );
   return {
     title: `${name}${BRAND_SUFFIX}`,
     description,
@@ -595,6 +763,7 @@ async function courseSeoFor(path: string, canonical: string): Promise<RouteSeo |
         { name: "الكورسات", url: `${BASE_URL}/courses` },
         { name, url: canonical },
       ]),
+      ...(lessonList ? [lessonList] : []),
     ],
   };
 }
@@ -623,6 +792,7 @@ async function articleSeoFor(path: string, canonical: string): Promise<RouteSeo 
       ? new URL(article.coverImage, BASE_URL).toString()
       : `${BASE_URL}/og-image.png`,
     jsonLd: [
+      buildArticleJsonLd(article, canonical),
       buildBreadcrumbJsonLd([
         { name: "الرئيسية", url: `${BASE_URL}/` },
         { name: "المقالات", url: `${BASE_URL}/articles` },
@@ -688,16 +858,24 @@ export async function resolveRouteSeo(path: string): Promise<RouteSeo> {
     };
   }
 
-  // Home — WebSite (+SearchAction) on top of the static Organization data
+  // Home — WebSite (+SearchAction) on top of the static Organization data.
+  // ✅ GEO: top-5 real FAQs are ALSO injected as FAQPage JSON-LD — AI engines
+  // grounding "كورس ETAP" style questions get citable answers on the home
+  // page itself, not only on /faq.
   if (path === "/") {
     const meta = HOME_FALLBACK;
+    await loadFaqs();
+    const topFaqs = faqCache.items.slice(0, 5);
     return {
       title: meta.title,
       description: meta.description,
       keywords: meta.keywords,
       ogType: "website",
       canonical,
-      jsonLd: [buildWebSiteJsonLd()],
+      jsonLd:
+        topFaqs.length > 0
+          ? [buildWebSiteJsonLd(), buildFaqPageJsonLd(topFaqs)]
+          : [buildWebSiteJsonLd()],
     };
   }
 
@@ -886,11 +1064,16 @@ export function jsonLdSafeStringify(obj: unknown): string {
 // robots.txt
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Build robots.txt — allow public site, block private areas, declare sitemap. */
+/** Build robots.txt — allow public site, block private areas, declare sitemap.
+ *  ✅ GEO (2026-12-23): the AI-crawler group explicitly WELCOMES the agents
+ *  of the generative engines (GPTBot/ChatGPT, Claude, Perplexity, Gemini via
+ *  Google-Extended grounding, Apple Intelligence, Meta AI, You.com, …) with
+ *  the SAME private-area disallows. Default group already allows everything
+ *  public, but an explicit group is the documented contract that we WANT
+ *  "كورس ETAP" style answers to be grounded on, and cite, this platform —
+ *  and it keeps us safe if any engine flips its default to opt-out. */
 export function buildRobotsTxt(): string {
-  return [
-    "User-agent: *",
-    "Allow: /",
+  const privateDisallows = [
     "Disallow: /api/",
     "Disallow: /dashboard",
     "Disallow: /profile",
@@ -900,6 +1083,11 @@ export function buildRobotsTxt(): string {
     "Disallow: /documents",
     "Disallow: /admin",
     "Disallow: /certificate/",
+  ];
+  return [
+    "User-agent: *",
+    "Allow: /",
+    ...privateDisallows,
     "",
     "# Explicitly welcome major search engines",
     "User-agent: Googlebot",
@@ -907,6 +1095,31 @@ export function buildRobotsTxt(): string {
     "",
     "User-agent: Bingbot",
     "Allow: /",
+    "",
+    "# ✅ GEO — generative engines: explicitly welcomed (same public/private rules)",
+    "User-agent: GPTBot",
+    "User-agent: OAI-SearchBot",
+    "User-agent: ChatGPT-User",
+    "User-agent: ClaudeBot",
+    "User-agent: Claude-User",
+    "User-agent: anthropic-ai",
+    "User-agent: PerplexityBot",
+    "User-agent: Perplexity-User",
+    "User-agent: Google-Extended",
+    "User-agent: Applebot",
+    "User-agent: Applebot-Extended",
+    "User-agent: meta-externalagent",
+    "User-agent: Amazonbot",
+    "User-agent: YouBot",
+    "User-agent: Diffbot",
+    "User-agent: Bytespider",
+    "User-agent: cohere-training-data-crawler",
+    "Allow: /",
+    ...privateDisallows,
+    "",
+    "# Machine-readable content guide for AI engines (llmstxt.org):",
+    `# llms.txt: ${BASE_URL}/llms.txt`,
+    `# llms-full.txt: ${BASE_URL}/llms-full.txt`,
     "",
     `Sitemap: ${BASE_URL}/sitemap.xml`,
     "",

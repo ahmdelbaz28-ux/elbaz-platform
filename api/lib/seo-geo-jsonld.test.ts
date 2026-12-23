@@ -1,0 +1,160 @@
+/**
+ * GEO — new JSON-LD builders + AI-crawler robots group (2026-12-23).
+ *
+ * Covers: buildVideoItemListJsonLd (course lessons → VideoObject ItemList),
+ * buildArticleJsonLd (article pages → Article with author/publisher), the
+ * enriched buildCourseJsonLd (teaches/isAccessibleForFree/credential), and
+ * the explicit generative-engine welcome group in robots.txt.
+ */
+import { describe, it, expect } from "vitest";
+
+import {
+  buildVideoItemListJsonLd,
+  buildArticleJsonLd,
+  buildCourseJsonLd,
+  buildRobotsTxt,
+} from "./seo-meta";
+
+function courseRowFixture() {
+  return {
+    id: 44,
+    slug: "etap-complete-course",
+    titleEn: "ETAP Complete Course",
+    titleAr: "كورس ETAP الكامل",
+    shortDescEn: null,
+    shortDescAr: "كورس ETAP من الصفر حتى الاحتراف",
+    descriptionEn: null,
+    descriptionAr: null,
+    level: "beginner",
+    isPremium: false,
+    price: "0.00",
+    currency: "EGP",
+    durationHours: 8,
+    rating: "4.8",
+    reviewCount: 12,
+    studentCount: 120,
+    thumbnail: "https://i.ytimg.com/vi/0l7WBjMF6uo/maxresdefault.jpg?v=e62b013e2aa0314d",
+    learningOutcomesAr: ["تحليل أنظمة القوى على ETAP", "دراسات Load Flow و Short Circuit"],
+    updatedAt: new Date("2026-12-23T00:00:00Z"),
+  };
+}
+
+describe("buildVideoItemListJsonLd", () => {
+  const lessons = [
+    {
+      id: 1,
+      titleEn: "Intro",
+      titleAr: "كورس ETAP المجاني | تعلم ETAP من الصفر وحتى الاحتراف",
+      videoUrl: "https://www.youtube.com/watch?v=0l7WBjMF6uo",
+      durationMinutes: 12,
+      sortOrder: 1,
+      isFree: true,
+      createdAt: new Date("2026-12-01T00:00:00Z"),
+    },
+    {
+      id: 2,
+      titleEn: "No video",
+      titleAr: "حلقة بلا رابط",
+      videoUrl: null,
+      durationMinutes: 0,
+      sortOrder: 2,
+      isFree: false,
+      createdAt: null,
+    },
+  ];
+
+  it("emits an ItemList of VideoObject entries with embed + watch + thumbnail", () => {
+    const out = buildVideoItemListJsonLd(lessons, "كورس ETAP الكامل") as {
+      numberOfItems: number;
+      itemListElement: Array<{ position: number; item: Record<string, unknown> }>;
+    } | null;
+    expect(out).not.toBeNull();
+    // only lessons WITH a usable YouTube URL are emitted
+    expect(out!.numberOfItems).toBe(1);
+    const item = out!.itemListElement[0].item;
+    expect(item["@type"]).toBe("VideoObject");
+    expect(item.embedUrl).toBe("https://www.youtube.com/embed/0l7WBjMF6uo");
+    expect(item.contentUrl).toBe("https://www.youtube.com/watch?v=0l7WBjMF6uo");
+    expect(String(item.thumbnailUrl)).toContain("i.ytimg.com/vi/0l7WBjMF6uo/hqdefault.jpg");
+    expect(item.uploadDate).toBe("2026-12-01T00:00:00.000Z");
+    expect(item.duration).toBe("PT12M");
+  });
+
+  it("returns null when no lesson has a video (nothing honest to declare)", () => {
+    const empty = buildVideoItemListJsonLd(
+      [lessons[1]],
+      "كورس"
+    );
+    expect(empty).toBeNull();
+  });
+});
+
+describe("buildArticleJsonLd", () => {
+  it("declares author, publisher and ISO dates", () => {
+    const out = buildArticleJsonLd(
+      {
+        slug: "etap-guide",
+        titleEn: "ETAP Guide",
+        titleAr: "دليل ETAP",
+        excerptAr: "مقدمة",
+        excerptEn: null,
+        contentAr: "<p>نص طويل</p>",
+        coverImage: null,
+        publishedAt: new Date("2026-12-01T10:00:00Z"),
+        updatedAt: new Date("2026-12-20T10:00:00Z"),
+      },
+      "https://ahmedelbaz.qzz.io/articles/etap-guide"
+    ) as Record<string, unknown>;
+    expect(out["@type"]).toBe("Article");
+    expect((out.author as Record<string, unknown>)["name"]).toBe("م. أحمد الباز");
+    expect((out.publisher as Record<string, unknown>)["name"]).toBe("منصة م. أحمد الباز");
+    expect(out.datePublished).toBe("2026-12-01T10:00:00.000Z");
+    expect(out.dateModified).toBe("2026-12-20T10:00:00.000Z");
+    expect(out.mainEntityOfPage).toBe("https://ahmedelbaz.qzz.io/articles/etap-guide");
+  });
+});
+
+describe("buildCourseJsonLd — GEO enrichment", () => {
+  it("declares teaches, free accessibility, credential and search keywords", () => {
+    const out = buildCourseJsonLd(courseRowFixture()) as Record<string, unknown>;
+    expect(out.isAccessibleForFree).toBe(true);
+    expect(out.teaches).toEqual(["تحليل أنظمة القوى على ETAP", "دراسات Load Flow و Short Circuit"]);
+    expect(String(out.educationalCredentialAwarded)).toContain("شهادة إتمام");
+    expect(String(out.keywords)).toContain("كورس ETAP بالعربي");
+    expect(String(out.keywords)).toContain("تعلم ETAP من الصفر");
+  });
+});
+
+describe("buildRobotsTxt — generative engines group", () => {
+  const robots = buildRobotsTxt();
+
+  it("explicitly welcomes the major AI crawler user-agents", () => {
+    for (const agent of [
+      "GPTBot",
+      "OAI-SearchBot",
+      "ChatGPT-User",
+      "ClaudeBot",
+      "PerplexityBot",
+      "Perplexity-User",
+      "Google-Extended",
+      "Applebot-Extended",
+      "meta-externalagent",
+      "YouBot",
+      "Bytespider",
+    ]) {
+      expect(robots).toContain(`User-agent: ${agent}`);
+    }
+  });
+
+  it("keeps private areas blocked for AI agents too", () => {
+    const geoBlock = robots.slice(robots.indexOf("GEO"));
+    expect(geoBlock).toContain("Disallow: /admin");
+    expect(geoBlock).toContain("Disallow: /dashboard");
+  });
+
+  it("points AI engines at the llms guides and keeps the sitemap", () => {
+    expect(robots).toContain("llms.txt: https://ahmedelbaz.qzz.io/llms.txt");
+    expect(robots).toContain("llms-full.txt: https://ahmedelbaz.qzz.io/llms-full.txt");
+    expect(robots).toContain("Sitemap: https://ahmedelbaz.qzz.io/sitemap.xml");
+  });
+});

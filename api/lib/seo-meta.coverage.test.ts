@@ -275,7 +275,12 @@ describe("resolveRouteSeo — DB-backed routes", () => {
     expect(seo.description).toBe("مقدمة عن أنظمة القوى وتحليل الأعطال"); // content stripped
     expect(seo.ogImage).toBe(`${BASE}/img/cover.jpg`);
     expect(seo.ogType).toBe("article");
-    const breadcrumb = seo.jsonLd[0] as Record<string, unknown>;
+    // ✅ GEO (2026-12-23): jsonLd[0] is now the Article schema (author +
+    // publisher), BreadcrumbList follows.
+    const article = seo.jsonLd[0] as Record<string, unknown>;
+    expect(article["@type"]).toBe("Article");
+    expect((article.author as Record<string, unknown>)["name"]).toBe("م. أحمد الباز");
+    const breadcrumb = seo.jsonLd[1] as Record<string, unknown>;
     expect(breadcrumb["@type"]).toBe("BreadcrumbList");
   });
 

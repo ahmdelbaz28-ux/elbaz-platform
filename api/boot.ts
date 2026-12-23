@@ -48,6 +48,7 @@ async function loadBuildId() {
 }
 
 import { buildRobotsTxt } from "./lib/seo-meta.js";
+import { llmsFullTxt, llmsTxt } from "./lib/geo-llms.js";
 import { createSpaHandler } from "./lib/spa-handler.js";
 import { cacheMiddleware } from "./middleware/cache.js";
 
@@ -252,6 +253,25 @@ app.get("/robots.txt", (c) => {
   c.header("Content-Type", "text/plain; charset=UTF-8");
   c.header("Cache-Control", "public, max-age=3600");
   return c.body(buildRobotsTxt());
+});
+
+// ── llms.txt / llms-full.txt — GEO content guides for AI engines ──
+// llmstxt.org convention: a concise Markdown guide at /llms.txt plus the
+// expanded /llms-full.txt (full curriculum, articles, FAQs). 100% DB-driven
+// (published-only), cached server-side; browsers never need it so a 1h
+// client cache keeps it off the hot path.
+app.get("/llms.txt", async (c) => {
+  c.header("Content-Type", "text/plain; charset=UTF-8");
+  c.header("Cache-Control", "public, max-age=3600");
+  c.header("X-Robots-Tag", "noindex");
+  return c.body(await llmsTxt());
+});
+
+app.get("/llms-full.txt", async (c) => {
+  c.header("Content-Type", "text/plain; charset=UTF-8");
+  c.header("Cache-Control", "public, max-age=3600");
+  c.header("X-Robots-Tag", "noindex");
+  return c.body(await llmsFullTxt());
 });
 
 // ── Dynamic Sitemap ──
