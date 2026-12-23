@@ -24,10 +24,18 @@ import sys
 import urllib.request
 
 PLAYLIST_ID = os.environ.get("YOUTUBE_PLAYLIST_ID", "PLeeb5_Qjhcgc")
+# ✅ ROOT-CURE (2026-12-23, bridge lane outage): the default ingress URL used
+# to be the raw *.hf.space origin. Measured live from the sandbox network,
+# direct egress to the HF AWS ingress started hanging (TCP connect timeouts)
+# while the canonical domain (Cloudflare-fronted) answers in ~1s — so every
+# sandbox bridge push silently died in transport. The canonical domain is now
+# the default; the raw origin stays as an automatic per-chunk fallback so a
+# future edge problem can never take the lane down again.
 INGEST_URL = os.environ.get(
     "YT_INGEST_URL",
-    "https://ahmdelbaz28-ahmdrtap.hf.space/api/yt-sync/ingest",
+    "https://ahmedelbaz.qzz.io/api/yt-sync/ingest",
 )
+INGEST_URL_FALLBACK = "https://ahmdelbaz28-ahmdrtap.hf.space/api/yt-sync/ingest"
 SECRET = os.environ.get("SYNC_INGEST_SECRET", "")
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 VIDEO_ID_RE = re.compile(r"^[\w-]{11}$")
@@ -270,23 +278,29 @@ def main():
         ).encode("utf-8")
         ts = str(int(time.time() * 1000))
         sig = hmac.new(SECRET.encode(), body + b"." + ts.encode(), hashlib.sha256).hexdigest()
-        try:
-            with http(
-                INGEST_URL,
-                data=body,
-                headers={
-                    "Content-Type": "application/json",
-                    "x-sync-signature": sig,
-                    "x-sync-ts": ts,
-                    # shield middleware requires the platform host on server-to-server calls
-                    "x-forwarded-host": "ahmedelbaz.qzz.io",
-                },
-            ) as res:
-                print(f"ingest status: {res.status} (videos {start + 1}-{start + len(chunk)})")
-                print(res.read().decode()[:600])
-        except Exception as exc:
-            print(f"ERROR: ingest POST failed: {exc}")
-            failed = True
+        push_headers = {
+            "Content-Type": "application/json",
+            "x-sync-signature": sig,
+            "x-sync-ts": ts,
+            # shield middleware requires the platform host on server-to-server calls
+            "x-forwarded-host": "ahmedelbaz.qzz.io",
+        }
+        # ✅ ROOT-CURE (2026-12-23): per-chunk fallback — the canonical domain
+        # first, then the raw HF origin. The signature covers body+ts only, so
+        # the same signed request is valid against both ingress URLs while the
+        # ts stays inside the 10-minute window.
+        for url in (INGEST_URL, INGEST_URL_FALLBACK):
+            try:
+                with http(url, data=body, headers=push_headers) as res:
+                    status_line = f"ingest status: {res.status} via {url.split('/')[2]} (videos {start + 1}-{start + len(chunk)})"
+                    print(status_line)
+                    print(res.read().decode()[:600])
+                break
+            except Exception as exc:
+                print(f"WARN: ingest POST to {url.split('/')[2]} failed: {exc}")
+                if url == INGEST_URL_FALLBACK:
+                    print(f"ERROR: ingest POST failed on both ingress URLs")
+                    failed = True
     if failed:
         sys.exit(4)
 
