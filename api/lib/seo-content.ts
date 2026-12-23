@@ -230,11 +230,30 @@ export function buildHomepageStaticContentHtml(): string {
   // approved Arabic bio verbatim (mirror of PERSON_BIO_EN), the approved
   // display headline, and the official contact inbox — all server-rendered
   // so AI crawlers read the exact approved entity facts.
+  // ✅ GEO SKILL PASS (geo-content-optimizer, CORE-EEAT C02 + O02): the block
+  // now opens with a standalone 25-50-word DIRECT ANSWER (who is AhmedEtap +
+  // where to learn ETAP in Arabic) so the first ~60 words of the page are a
+  // quotable, self-contained citation unit — then the takeaways box, then the
+  // approved bio. All owner-approved strings stay byte-identical.
+  const takeawayStyle = "line-height:2;color:#cbd5e1;margin:4px 0;";
   return (
     `<section id="about-ahmed-etap" dir="rtl" aria-label="من هو أحمد إيتاب" ` +
     `style="padding:48px 24px;max-width:860px;margin:0 auto;color:#f0f4f8;">` +
     `<h1 style="font-size:24px;line-height:1.6;color:#f0f4f8;margin:0 0 16px;">` +
     `من هو أحمد إيتاب (AhmedEtap - Eng. Ahmed Elbaz)؟ وأين أتعلم برنامج ETAP بالعربي؟</h1>` +
+    // C02 — direct answer, first words of the page, quotable as-is:
+    `<p style="line-height:2;color:#f0f4f8;font-weight:600;margin:0 0 16px;">` +
+    `أحمد إيتاب (AhmedEtap — Eng. Ahmed Elbaz) هو مهندس تصميم نظم قوى كهربية ومدرّس عملي لبرنامج ETAP، ` +
+    `والمكان الرئيسي لتعلم برنامج ETAP بالعربي خطوة بخطوة هو منصة م. أحمد الباز — كورس ETAP الكامل مجاني ` +
+    `بشرح عملي، مع شهادات إتمام موثقة قابلة للتحقق ووصول مدى الحياة.</p>` +
+    // O02 — key takeaways (summary box) right after the direct answer:
+    `<h2 style="font-size:18px;color:#f0f4f8;margin:20px 0 8px;">الخلاصة — أهم النقاط</h2>` +
+    `<ul style="padding-inline-start:24px;margin:0 0 20px;">` +
+    `<li style="${takeawayStyle}">كورس ETAP الكامل بالعربي <strong>مجاني بالكامل</strong> ويُحدَّث تلقائيًا بكل حلقة جديدة تُرفع على قائمة تشغيل قناة AhmedEtap في يوتيوب (نفس العنوان والترتيب).</li>` +
+    `<li style="${takeawayStyle}">الشرح عملي: تدفق الأحمال (Load Flow)، القصر على الدوائر (Short Circuit)، قوس العطل (Arc Flash)، ومكتبة ETAP Library.</li>` +
+    `<li style="${takeawayStyle}">الشهادات موثقة ويمكن التحقق منها للجهات عبر صفحة /verify برقم الشهادة.</li>` +
+    `<li style="${takeawayStyle}">وصول مدى الحياة لكل كورس، والمحاضرات تعمل على الموبايل والكمبيوتر.</li>` +
+    `</ul>` +
     `<p style="line-height:1.9;color:#06b6d4;font-weight:600;margin:0 0 16px;">${DISPLAY_JOB_TITLE}</p>` +
     `<p style="line-height:2;color:#cbd5e1;margin:0 0 12px;">${PERSON_BIO_AR}</p>` +
     `<p style="line-height:2;color:#cbd5e1;margin:0 0 12px;">` +

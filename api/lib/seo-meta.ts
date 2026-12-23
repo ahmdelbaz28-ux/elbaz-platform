@@ -180,11 +180,12 @@ const ROUTE_META: Record<string, StaticMeta> = {
     // ✅ GEO (2026-12-23): title + description lead with the identity the
     // audience (and AI engines) search for — «أحمد إيتاب / AhmedEtap» — and
     // the exact specialty terms (Load Flow / Short Circuit / Arc Flash /
-    // Library / DIgSILENT / SKM / PVsyst). Kept byte-identical to the static
-    // defaults in index.html.
-    title: "أحمد إيتاب (AhmedEtap) | كورسات ETAP وهندسة القوى بالعربي — Eng Ahmed Elbaz",
+    // SKM / PVsyst). Kept byte-identical to the static defaults in index.html.
+    // ✅ LENGTH PASS (2026-12-23): title 57 chars (≤60 SERP limit) and
+    // description 158 chars (140–160 snippet limit) — no truncation.
+    title: "أحمد إيتاب (AhmedEtap) | كورسات ETAP وهندسة القوى بالعربي",
     description:
-      "من هو أحمد إيتاب؟ مهندس قوى كهربية يشرح ETAP بالعربي من الصفر: Load Flow، Short Circuit، Arc Flash، Library، ومع كورسات DIgSILENT PowerFactory وSKM وPVsyst وتصميم اللوحات — شهادات موثقة ووصول مدى الحياة.",
+      "من هو أحمد إيتاب؟ مهندس قوى كهربية يشرح كورس ETAP بالعربي من الصفر: Load Flow وShort Circuit وArc Flash مع كورسات SKM وPVsyst — شهادات موثقة ووصول مدى الحياة.",
     keywords:
       "أحمد إيتاب, AhmedEtap, م أحمد الباز, كورس ETAP بالعربي, تعلم ETAP, Load Flow, Short Circuit, Arc Flash, كورس SKM, DIgSILENT PowerFactory, PVSyst, هندسة قوى كهربية, كورسات كهربية, electrical engineering courses, Ahmed Elbaz",
   },
