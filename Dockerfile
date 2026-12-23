@@ -39,16 +39,13 @@ COPY scripts/ ./scripts/
 COPY contracts/ ./contracts/
 COPY index.html vite.config.ts tsconfig*.json tailwind.config.js postcss.config.js capacitor.config.ts drizzle.config.ts vitest.config.ts ./
 
-# Initialize git (needed for LFS checkout) and convert LFS pointers to real files
-# ✅ FIX: Use set -e to fail fast if LFS checkout fails (was silently ignored before)
-# hadolint ignore=SC2015,DL4006
-RUN set -e && \
-    git init 2>/dev/null || true && \
-    git lfs install --skip-smudge 2>/dev/null || true && \
-    git lfs fetch --all 2>/dev/null || true && \
-    git lfs checkout 2>/dev/null || true && \
-    echo "=== Checking LFS files ===" && \
-    ls -la public/hero-main.webp public/course-cable.jpg 2>/dev/null || true
+# LFS NOTE (2026-12-23): HF Spaces smudges LFS files in the build context, so
+# the COPY above receives real binaries. The previous `git init && git lfs
+# fetch --all && git lfs checkout` block here was a NO-OP (empty repo, no
+# remote, every step `|| true`) that merely LOOKED like an LFS fix — one
+# failed Space build shipped 131-byte pointers for public/videos/* while
+# every image smudged fine, and nothing caught it. The REAL guard now runs
+# after `npm run build` below: any surviving pointer FAILS the image build.
 
 ENV NODE_ENV=production
 ENV NODE_OPTIONS="--max-old-space-size=1024"
@@ -59,6 +56,21 @@ ENV NODE_OPTIONS="--max-old-space-size=1024"
 RUN set -e && \
     npm run build && \
     echo "=== Build complete ===" && \
+    # ✅ LFS POINTER GUARD (2026-12-23): a partial LFS smudge in the Space
+    # build shipped pointer files (131B) instead of real assets — silent 404s
+    # in production (the login background video). Any surviving Git-LFS
+    # pointer in the build output now FAILS the image build loudly.
+    if grep -rlI "git-lfs.github.com/spec" dist/public --include="*" >/dev/null 2>&1 || \
+       grep -rl "git-lfs.github.com/spec" dist/public >/dev/null 2>&1; then \
+      echo "❌ FATAL: Git-LFS pointers leaked into dist/public:" && \
+      grep -rl "git-lfs.github.com/spec" dist/public && \
+      exit 1; \
+    fi && \
+    if [ -f dist/public/videos/login-bg.mp4 ] && [ "$(wc -c < dist/public/videos/login-bg.mp4)" -lt 100000 ]; then \
+      echo "❌ FATAL: dist/public/videos/login-bg.mp4 is not a real video ($(wc -c < dist/public/videos/login-bg.mp4) bytes)"; \
+      exit 1; \
+    fi && \
+    echo "✅ LFS guard passed: no pointers in dist/public" && \
     # ✅ SECURITY FIX (audit run-3, docker-scripts-not-in-runtime): the ops
     # scripts directory (E2E harnesses, live-probe tooling) was previously
     # shipped inside the PRODUCTION image and therefore into the public HF
