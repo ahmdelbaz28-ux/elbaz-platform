@@ -1322,9 +1322,9 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
         // platform URLs — real URLs saved from the admin dashboard are never
         // overwritten (IF guard in ON DUPLICATE KEY UPDATE).
         const SOCIAL_LINK_DEFAULTS: [string, string, number][] = [
-          ["youtubeUrl", "https://youtube.com/playlist?list=PLeeb5_Qjhcgc", 10],
-          ["facebookUrl", "https://www.facebook.com/share/14zCVQBJ6ha/", 12],
-          ["instagramUrl", "https://www.instagram.com/ahmedetap1", 13],
+          ["youtubeUrl", "https://www.youtube.com/@AhmedEtap", 10],
+          ["facebookUrl", "https://www.facebook.com/engahmedetap/", 12],
+          ["instagramUrl", "https://www.instagram.com/ahmedetap1/", 13],
           ["tiktokUrl", "https://www.tiktok.com/@ahmedetap", 14],
           ["telegramUrl", "https://t.me/engahmedetap", 17],
         ];
@@ -2222,6 +2222,48 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
         });
       }
 
+      // ✅ OWNER-DIRECTIVE (2026-12-23): official social links — the footer
+      // icons must open the owner's CANONICAL profiles. The seedSql block
+      // below only runs on FRESH databases, so RETIRED values on the
+      // every-restart path are migrated here: the youtube playlist link ->
+      // the @AhmedEtap channel, the Facebook share wrapper -> the canonical
+      // page URL, Instagram without the trailing slash -> canonical form.
+      // Exactly-once by WHERE clause (any other admin-set value is never
+      // touched); settings cache invalidated only when something changed.
+      try {
+        const [socialFlip] = await conn.execute(
+          `UPDATE siteSettings SET \`value\` = CASE \`key\`
+              WHEN 'youtubeUrl'  THEN 'https://www.youtube.com/@AhmedEtap'
+              WHEN 'facebookUrl' THEN 'https://www.facebook.com/engahmedetap/'
+              WHEN 'instagramUrl' THEN 'https://www.instagram.com/ahmedetap1/'
+              ELSE \`value\`
+            END, updatedAt = NOW()
+           WHERE section = 'contact'
+             AND (
+               (\`key\` = 'youtubeUrl'
+                 AND \`value\` IN ('https://youtube.com/playlist?list=PLeeb5_Qjhcgc',
+                                   'https://www.youtube.com/playlist?list=PLeeb5_Qjhcgc'))
+               OR (\`key\` = 'facebookUrl'
+                 AND \`value\` = 'https://www.facebook.com/share/14zCVQBJ6ha/')
+               OR (\`key\` = 'instagramUrl'
+                 AND \`value\` = 'https://www.instagram.com/ahmedetap1')
+             )`
+        );
+        const flippedSocial = Number(
+          (socialFlip as { affectedRows?: unknown })?.affectedRows ?? 0
+        );
+        if (flippedSocial > 0) {
+          await invalidateSettingsCache();
+          logger.info(
+            `[DB] ${flippedSocial} retired social link(s) migrated to the official profiles (owner directive 2026-12-23)`
+          );
+        }
+      } catch (err) {
+        logger.warn("[DB] social links migration warning", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+
       // ✅ BOOT RACE FIX (review 2026-12-02): this is the EVERY-restart path
       // (schema already exists), and it set migrationDone but NEVER the
       // outcome — getMigrationOutcome() stayed "not-run", so boot.ts treated
@@ -2317,10 +2359,10 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
        ('contact', 'email', 'ahmedetap@ahmedelbaz.qzz.io', 'text', 3),
        ('contact', 'whatsappMessageEn', 'Hi! I am interested in your engineering courses.', 'text', 4),
        ('contact', 'whatsappMessageAr', 'مرحباً! أنا مهتم بالكورسات الهندسية.', 'text', 5),
-       ('contact', 'youtubeUrl', 'https://youtube.com/playlist?list=PLeeb5_Qjhcgc', 'url', 10),
+       ('contact', 'youtubeUrl', 'https://www.youtube.com/@AhmedEtap', 'url', 10),
        ('contact', 'linkedinUrl', '#', 'url', 11),
-       ('contact', 'facebookUrl', 'https://www.facebook.com/share/14zCVQBJ6ha/', 'url', 12),
-       ('contact', 'instagramUrl', 'https://www.instagram.com/ahmedetap1', 'url', 13),
+       ('contact', 'facebookUrl', 'https://www.facebook.com/engahmedetap/', 'url', 12),
+       ('contact', 'instagramUrl', 'https://www.instagram.com/ahmedetap1/', 'url', 13),
        ('contact', 'tiktokUrl', 'https://www.tiktok.com/@ahmedetap', 'url', 14),
        ('contact', 'twitterUrl', '', 'url', 15),
        ('contact', 'telegramUrl', 'https://t.me/engahmedetap', 'url', 17),

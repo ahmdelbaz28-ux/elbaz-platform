@@ -24,14 +24,14 @@ const FALLBACKS: ContactSettings = {
   email: "ahmedetap@ahmedelbaz.qzz.io",
   whatsappMessageEn: "Hi! I'm interested in your engineering courses. Can you help me?",
   whatsappMessageAr: "مرحباً! أنا مهتم بالكورسات الهندسية. ممكن تساعدني؟",
-  // Official social platform links (also seeded into siteSettings on boot —
-  // DB values win once present; these keep the icons alive if the query fails).
-  // facebookUrl/email mirror the owner's CURRENT live values so a slow
-  // settings query never flashes stale defaults.
-  youtubeUrl: "https://youtube.com/playlist?list=PLeeb5_Qjhcgc",
+  // ✅ OWNER-DIRECTIVE (2026-12-23): official social profiles — canonical
+  // URLs, mirrored from api/lib/seo-content.ts OFFICIAL_LINKS. DB values win
+  // once present (db-init migrates retired values on boot); these keep the
+  // icons alive and canonical if the query fails.
+  youtubeUrl: "https://www.youtube.com/@AhmedEtap",
   linkedinUrl: "#",
-  facebookUrl: "https://www.facebook.com/share/14zCVQBJ6ha/",
-  instagramUrl: "https://www.instagram.com/ahmedetap1",
+  facebookUrl: "https://www.facebook.com/engahmedetap/",
+  instagramUrl: "https://www.instagram.com/ahmedetap1/",
   tiktokUrl: "https://www.tiktok.com/@ahmedetap",
   twitterUrl: "",
   telegramUrl: "https://t.me/engahmedetap",
