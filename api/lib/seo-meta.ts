@@ -549,7 +549,7 @@ function buildBreadcrumbJsonLd(items: { name: string; url: string }[]): object {
   };
 }
 
-export function buildCourseJsonLd(c: CourseRow): object {
+export function buildCourseJsonLd(c: CourseRow, lessonTitles: string[] = []): object {
   const priceNum = Number.parseFloat(c.price || "0");
   const name = c.titleAr || c.titleEn;
   const description =
@@ -562,6 +562,13 @@ export function buildCourseJsonLd(c: CourseRow): object {
   const teaches = Array.isArray(c.learningOutcomesAr) && c.learningOutcomesAr.length > 0
     ? c.learningOutcomesAr.slice(0, 8)
     : undefined;
+  // ✅ GEO fallback: when the admin hasn't filled learning outcomes, the
+  // VERBATIM lesson titles are the honest "what this course teaches" signal
+  // (real published curriculum topics — never invented marketing copy).
+  const teachesFallback =
+    !teaches && lessonTitles.length > 0
+      ? Array.from(new Set(lessonTitles)).slice(0, 8)
+      : undefined;
   return {
     "@context": "https://schema.org",
     "@type": "Course",
@@ -572,7 +579,7 @@ export function buildCourseJsonLd(c: CourseRow): object {
     image: c.thumbnail ? new URL(c.thumbnail, BASE_URL).toString() : `${BASE_URL}/logo.png`,
     inLanguage: ["ar", "en"],
     educationalLevel: c.level,
-    ...(teaches ? { teaches } : {}),
+    ...(teaches ? { teaches } : teachesFallback ? { teaches: teachesFallback } : {}),
     isAccessibleForFree: !c.isPremium,
     educationalCredentialAwarded: "شهادة إتمام موثقة قابلة للتحقق (Verified certificate of completion)",
     keywords: `${name}, ${c.titleEn}, كورس ETAP بالعربي, تعلم ETAP من الصفر, هندسة القوى الكهربية, كورسات كهربية اونلاين`,
@@ -743,9 +750,11 @@ async function courseSeoFor(path: string, canonical: string): Promise<RouteSeo |
       300
     ) || HOME_FALLBACK.description;
   await loadLessonsForSeo();
-  const lessonList = buildVideoItemListJsonLd(
-    lessonsCache.byCourse.get(course.id) ?? [],
-    name
+  const courseLessons = lessonsCache.byCourse.get(course.id) ?? [];
+  const lessonList = buildVideoItemListJsonLd(courseLessons, name);
+  const courseLd = buildCourseJsonLd(
+    course,
+    courseLessons.map((l) => l.titleAr || l.titleEn)
   );
   return {
     title: `${name}${BRAND_SUFFIX}`,
@@ -757,7 +766,7 @@ async function courseSeoFor(path: string, canonical: string): Promise<RouteSeo |
       ? new URL(course.thumbnail, BASE_URL).toString()
       : `${BASE_URL}/og-image.png`,
     jsonLd: [
-      buildCourseJsonLd(course),
+      courseLd,
       buildBreadcrumbJsonLd([
         { name: "الرئيسية", url: `${BASE_URL}/` },
         { name: "الكورسات", url: `${BASE_URL}/courses` },
