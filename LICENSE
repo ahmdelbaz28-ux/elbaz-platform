@@ -21,6 +21,20 @@ Official contact: ahmedetap@ahmedelbaz.qzz.io
 3. إنشاء أعمال مشتقة أو تعديلات تُنشر أو تُوزع بأي شكل.
 4. أي استخدام تجاري أو إنتاجي خارج نطاق تشغيل المنصة الرسمية الوحيدة:
    https://ahmedelbaz.qzz.io
+5. تحميل أو جمع أي ملف من هذا المستودع بأي طريقة — يدوية أو آلية — بما
+   في ذلك على سبيل المثال لا الحصر: أدوات الجمع الآلي (scrapers/crawlers)،
+   عمل مرايا (mirroring)، استنساخ المستودع (git clone) لإعادة الاستخدام،
+   أو تضمين أي ملف في مجموعة بيانات أو أرشيف يُعاد توزيعه.
+6. إدخال أي ملف من هذا المستودع — بنصه أو بنسخة معدّلة — إلى أي نظام ذكاء
+   اصطناعي، بما في ذلك: التدريب، الضبط الدقيق (fine-tuning)، استرجاع السياق
+   (RAG)، التلخيص الآلي، أو استخراج الكود/المحتوى بواسطة وكلاء الذكاء
+   الاصطناعي (AI agents). الاستثناء الوحيد: الفهرسة والاستشهاد الكانوني
+   بصفحات المنصة العامة الوحيدة (الكورسات والمقالات وملفات llms.txt)
+   وفق إرشادات الاستشهاد المنشورة داخل الموقع — بالروابط فقط، دون تخزين
+   أو إعادة نقل أي نص أو ملف أو كود من هذا المستودع.
+7. أي محاولة للتحايل على القيود أعلاه عبر التفريع (fork) لإعادة الاستخدام،
+   أو إنشاء مرايا، أو إعادة رفع الملفات إلى أي منصة أو مساحة استضافة أو
+   خدمة ذكاء اصطناعي أخرى.
 
 المسموح به فقط:
 - تشغيل الكود داخل البنية التحتية الرسمية للمنصة لأغراض تشغيل المنصة نفسها.
@@ -41,6 +55,19 @@ own official infrastructure (https://ahmedelbaz.qzz.io). Public pages may be
 linked canonically per the site's published citation guidance; nothing may
 be copied out of this repository. Written permission from the owner is
 required for any other use.
+
+BINDING PROHIBITIONS (automation & AI):
+(a) No downloading or bulk collection of any file by any means, manual or
+    automated (scrapers, crawlers, mirroring, git clone for reuse, dataset
+    or archive inclusion).
+(b) No ingestion of any repository file, verbatim or modified, into any AI
+    system: training, fine-tuning, RAG context storage, automated
+    summarization, or agent-based code/content extraction. The sole
+    exception is canonical indexing of the platform's own public pages
+    (courses, articles, llms.txt) per the site's published citation
+    guidance — links only, with no storage or re-transmission of content.
+(c) No circumvention via forking for reuse, mirrors, or re-uploading files
+    to any other hosting platform or AI service.
 
 THIS IS NOT AN OPEN-SOURCE LICENSE. NO WARRANTY OF ANY KIND IS PROVIDED;
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR

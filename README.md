@@ -114,5 +114,8 @@ On every push to `main`, GitHub Actions automatically:
 
 Proprietary — All Rights Reserved © Eng. Ahmed Elbaz (AhmedEtap), 2026.
 This repository's code and files may not be copied, quoted, redistributed, or
-used to create derivative works. See [LICENSE](./LICENSE) for the full terms.
+used to create derivative works. Downloading, scraping, mirroring, or feeding
+any file into AI systems (training, fine-tuning, RAG, agents) is prohibited.
+Canonical linking to the platform's public pages is the only permitted
+reference. See [LICENSE](./LICENSE) for the full binding terms.
 Official contact: ahmedetap@ahmedelbaz.qzz.io

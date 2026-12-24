@@ -2514,7 +2514,7 @@ export default function Admin() { // NOSONAR — admin dashboard with many CMS/C
                       </div>
                       <div className="grid gap-1.5 sm:max-w-md">
                         <Label className="text-sm text-text-muted">{isRTL ? "البريد الإلكتروني" : "Email Address"}</Label>
-                        <Input value={contactValues.email || ""} onChange={(e) => setContactValues((p) => ({ ...p, email: e.target.value }))} placeholder="contact@example.com" className="border-border bg-background text-foreground" dir="ltr" />
+                        <Input value={contactValues.email || ""} onChange={(e) => setContactValues((p) => ({ ...p, email: e.target.value }))} placeholder="ahmedetap@ahmedelbaz.qzz.io" className="border-border bg-background text-foreground" dir="ltr" />
                       </div>
                       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         {(["youtubeUrl", "linkedinUrl", "facebookUrl", "instagramUrl", "tiktokUrl", "twitterUrl", "telegramUrl"] as const).map((key) => (
