@@ -60,6 +60,7 @@ vi.mock("drizzle-orm", () => ({
 
 import {
   applySeoToHtml,
+  bestDescription,
   buildRobotsTxt,
   isKnownSpaRoute,
   isNoindexPath,
@@ -456,3 +457,36 @@ function escapeAttr(value: string): string {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 }
+
+describe("bestDescription — rich-results description gate (2026-12-24)", () => {
+  const LONG_AR =
+    "أتقن برنامج ETAP لتحليل أنظمة الطاقة بما في ذلك تدفق الأحمال والدوائر القصيرة وقوس الكهرباء وتنسيق الريليه.";
+
+  it("skips a thin shortDesc and surfaces the full descriptionAr (real DB data only)", () => {
+    const out = bestDescription(["أصبح خبير ETAP", LONG_AR, null, null], 280, "FB");
+    expect(out).toBe(LONG_AR);
+  });
+
+  it("still honors a proper shortDesc when it meets the minimum length", () => {
+    const good = "كورس عملي شامل على ETAP يغطي تدفق الأحمال والقصر على الدوائر وقوس العطل ومكتبة ETAP Library بالعربي خطوة بخطوة مع شهادة موثقة.";
+    expect(good.length).toBeGreaterThanOrEqual(80);
+    const out = bestDescription([good, LONG_AR], 280, "FB");
+    expect(out).toBe(good);
+  });
+
+  it("falls back to the longest candidate when none meets the minimum", () => {
+    const out = bestDescription(["قصير", "وصف أطول قليلاً هنا"], 280, "FB");
+    expect(out).toBe("وصف أطول قليلاً هنا");
+  });
+
+  it("uses the fallback when all candidates are empty", () => {
+    expect(bestDescription([null, "", undefined], 280, "FB")).toBe("FB");
+  });
+
+  it("respects the cap and never returns HTML", () => {
+    const html = "<p>" + "نص طويل جداً ".repeat(40) + "</p>";
+    const out = bestDescription([html, LONG_AR], 60, "FB");
+    expect(out.length).toBeLessThanOrEqual(60);
+    expect(out).not.toContain("<p>");
+  });
+});

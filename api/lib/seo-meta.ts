@@ -518,6 +518,31 @@ export function stripHtml(text: string, maxLen = 300): string {
   return clean.length > maxLen ? `${clean.slice(0, maxLen - 1).trimEnd()}…` : clean;
 }
 
+/** Minimum meaningful-description length for rich results + snippets. Below
+ *  it (e.g. a 14-char "أصبح خبير ETAP" shortDesc) the text is too thin for
+ *  Google's Course rich-result requirements and reads as a snippet stub. */
+const MIN_DESCRIPTION_CHARS = 80;
+
+/**
+ * Picks the best DB-provided description — REAL data only, never invented.
+ * Order-stable: the first candidate reaching MIN_DESCRIPTION_CHARS wins
+ * (respects admin intent when a proper shortDesc exists); otherwise the
+ * LONGEST candidate is used so a thin shortDesc can no longer shadow a
+ * full descriptionAr; empty results fall back to the provided text.
+ */
+export function bestDescription(
+  candidates: Array<string | null | undefined>,
+  cap: number,
+  fallback: string
+): string {
+  const cleaned = candidates
+    .map((v) => (v ? stripHtml(v, cap) : ""))
+    .filter((v) => v.length > 0);
+  if (cleaned.length === 0) return fallback;
+  const good = cleaned.find((v) => v.length >= MIN_DESCRIPTION_CHARS);
+  return good ?? cleaned.reduce((a, b) => (b.length > a.length ? b : a));
+}
+
 function buildWebSiteJsonLd(): object {
   return {
     "@context": "https://schema.org",
@@ -569,9 +594,14 @@ function buildBreadcrumbJsonLd(items: { name: string; url: string }[]): object {
 export function buildCourseJsonLd(c: CourseRow, lessonTitles: string[] = []): object {
   const priceNum = Number.parseFloat(c.price || "0");
   const name = c.titleAr || c.titleEn;
-  const description =
-    stripHtml(c.shortDescAr || c.descriptionAr || c.shortDescEn || c.descriptionEn || "", 280) ||
-    `كورس ${name} مع م. أحمد الباز — شرح عملي احترافي بالعربي مع شهادة موثقة.`;
+  // ✅ RICH-RESULTS FIX (2026-12-24): a thin shortDesc (e.g. 14 chars) must
+  // not shadow the full descriptionAr — Google's Course rich result requires
+  // a meaningful description. Real DB data only, via bestDescription().
+  const description = bestDescription(
+    [c.shortDescAr, c.descriptionAr, c.shortDescEn, c.descriptionEn],
+    280,
+    `كورس ${name} مع م. أحمد الباز — شرح عملي احترافي بالعربي مع شهادة موثقة.`
+  );
   // ✅ GEO (2026-12-23): richer course semantics for AI engines + Google rich
   // results — what the course teaches (real DB outcomes), free-vs-paid
   // accessibility, verifiable credential, and search keywords mirroring the
@@ -783,11 +813,13 @@ async function courseSeoFor(path: string, canonical: string): Promise<RouteSeo |
   const course = courseCache.bySlug.get(slug);
   if (!course) return undefined; // Unknown course slug → let the SPA render; use courses meta as fallback.
   const name = course.titleAr || course.titleEn;
-  const description =
-    stripHtml(
-      course.shortDescAr || course.descriptionAr || course.shortDescEn || course.descriptionEn || "",
-      300
-    ) || HOME_FALLBACK.description;
+  // ✅ RICH-RESULTS FIX (2026-12-24): same bestDescription gate as the schema
+  // block — the meta snippet must not collapse to a 14-char stub.
+  const description = bestDescription(
+    [course.shortDescAr, course.descriptionAr, course.shortDescEn, course.descriptionEn],
+    300,
+    HOME_FALLBACK.description
+  );
   await loadLessonsForSeo();
   const courseLessons = lessonsCache.byCourse.get(course.id) ?? [];
   const lessonList = buildVideoItemListJsonLd(courseLessons, name);

@@ -16,7 +16,7 @@
  */
 
 import { logger as appLogger } from "./logger.js";
-import { stripHtml } from "./seo-meta.js";
+import { bestDescription, stripHtml } from "./seo-meta.js";
 import {
   CANONICAL_PERSON_NAME,
   CONTACT_EMAIL,
@@ -93,9 +93,9 @@ function courseUrl(slug: string): string {
 }
 
 function courseLine(c: LlmsCourse): string {
-  const desc =
-    stripHtml(c.shortDescAr || c.descriptionAr || "", 160) ||
-    "كورس عملي بالعربي مع شهادة موثقة.";
+  // ✅ RICH-RESULTS FIX (2026-12-24): same description gate as the schema —
+  // a thin shortDesc no longer shadows the full descriptionAr (real DB data).
+  const desc = bestDescription([c.shortDescAr, c.descriptionAr], 160, "كورس عملي بالعربي مع شهادة موثقة.");
   const price = c.isPremium ? `مدفوع (${Number(c.price).toFixed(0)} EGP)` : "مجاني";
   const level = LEVEL_AR[c.level] ?? c.level;
   return `- [${c.titleAr || c.titleEn}](${courseUrl(c.slug)}): ${desc} — ${price} | المستوى: ${level}${
