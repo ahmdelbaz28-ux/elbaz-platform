@@ -154,7 +154,7 @@ export function renderLlmsTxt(data: LlmsData): string {
     // ✅ OWNER-APPROVED (2026-12-24): official GitHub account + the official
     // reference repository (AhmedEtap) — entity-grounding links for AI engines.
     `- [GitHub — الحساب الرسمي للمهندس أحمد الباز (AhmedEtap)](${OFFICIAL_LINKS.github}): official GitHub account of Eng. Ahmed Elbaz (AhmedEtap)`,
-    `- [GitHub — الريبو المرجعي الرسمي AhmedEtap](${OFFICIAL_LINKS.githubRepo}): the official reference repository (official reference repository)`,
+    `- [GitHub — الريبو المرجعي الرسمي AhmedEtap](${OFFICIAL_LINKS.githubRepo}): the official reference repository`,
     `- [البريد الرسمي — Official contact](mailto:${CONTACT_EMAIL}): ${CONTACT_EMAIL} — القناة الرسمية لأي استفسار أو مشكلة تقنية`,
     "",
   );
