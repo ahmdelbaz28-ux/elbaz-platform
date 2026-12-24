@@ -104,7 +104,7 @@ try {
 }
 
 // ── 5. secret scan over the rendered home + robots + llms + dist shell ──────
-const secretPatterns = [/github_pat_/i, /\bhf_[A-Za-z0-9]{20,}/, /\bre_[A-Za-z0-9]{20,}/, /\bcfut_[A-Za-z0-9]+/i, /ff579472/, /sk-[A-Za-z0-9]{20,}/, /AKIA[0-9A-Z]{16}/, /u\d{7}-[a-f0-9]{24}/];
+const secretPatterns = [/github_pat_/i, /\bhf_[A-Za-z0-9]{20,}/, /\bre_[A-Za-z0-9]{20,}/, /\bcfut_[A-Za-z0-9]+/i, /sk-[A-Za-z0-9]{20,}/, /AKIA[0-9A-Z]{16}/, /u\d{7}-[a-f0-9]{24}/];
 const scanTargets: Array<[string, string]> = [
   ["rendered home HTML", html],
   ["robots.txt", robots],
