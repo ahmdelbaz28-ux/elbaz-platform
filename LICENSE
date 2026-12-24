@@ -1,0 +1,48 @@
+منصة م. أحمد الباز (AhmedEtap) — رخصة ملكية خاصة
+====================================================
+
+Proprietary License — All Rights Reserved
+Effective date: 2026-12-24
+
+Copyright (c) 2026 Eng. Ahmed Elbaz (AhmedEtap) — ahmedelbaz.qzz.io
+Official contact: ahmedetap@ahmedelbaz.qzz.io
+
+──────────────────────────────────────────────────────────────────────────────
+
+هذا المستودع ومحتواه (بما في ذلك على سبيل المثال لا الحصر: الكود المصدري،
+ملفات التهيئة والبناء، السكربتات، الوثائق، محتوى المقالات، النصوص، والشعارات)
+هي ملكية خاصة للمهندس أحمد الباز (AhmedEtap) ومحمية بحقوق النشر.
+
+لا تمنح هذه الرخصة أي حق لأي شخص في:
+
+1. نسخ أو إعادة نشر أو توزيع أي ملف أو جزء من ملفات هذا المستودع.
+2. الاقتباس من الكود أو الملفات أو توثيقها في عمل آخر — بما في ذلك المقالات
+   والمنشورات والمنتجات المشتقة أو المدربة عليها.
+3. إنشاء أعمال مشتقة أو تعديلات تُنشر أو تُوزع بأي شكل.
+4. أي استخدام تجاري أو إنتاجي خارج نطاق تشغيل المنصة الرسمية الوحيدة:
+   https://ahmedelbaz.qzz.io
+
+المسموح به فقط:
+- تشغيل الكود داخل البنية التحتية الرسمية للمنصة لأغراض تشغيل المنصة نفسها.
+- الروابط العامة لصفحات المنصة (الكورسات والمقالات وملفات llms.txt) تُستشهد
+  بها كروابط كانونية وفق إرشادات الاستشهاد المنشورة داخل الموقع، دون نقل
+  نصوص أو ملفات أو كود من هذا المستودع.
+
+أي استخدام آخر يتطلب موافقة خطية مسبقة من المالك عبر البريد الرسمي أعلاه.
+
+ENGLISH SUMMARY (binding interpretation):
+This repository and its contents (source code, configuration, scripts,
+documentation, article content, and assets) are proprietary to Eng. Ahmed
+Elbaz (AhmedEtap) and protected by copyright. No license to copy, reproduce,
+redistribute, quote, fork publicly, create derivative works from, train
+models on, or commercially use any file or portion of it is granted to any
+party. The only permitted use is running the code as part of the platform's
+own official infrastructure (https://ahmedelbaz.qzz.io). Public pages may be
+linked canonically per the site's published citation guidance; nothing may
+be copied out of this repository. Written permission from the owner is
+required for any other use.
+
+THIS IS NOT AN OPEN-SOURCE LICENSE. NO WARRANTY OF ANY KIND IS PROVIDED;
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY ARISING FROM THE USE OF THE SOFTWARE.

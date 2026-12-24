@@ -29,6 +29,7 @@ import { type DbMigrationConn, columnExists as dbColumnExists, indexExists as db
 import { env } from "./env.js";
 import { logger } from "./logger.js";
 import { hashPassword } from "./password.js";
+import { ETAP_LOAD_FLOW_CONVERGENCE_ARTICLE } from "../../db/seed-content/article-etap-load-flow-convergence.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -2406,6 +2407,35 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
           logger.warn("[DB] Seed warning", { error: message });
         }
       }
+    }
+
+    // ✅ OWNER-COMMISSIONED TECHNICAL ARTICLE SEED (2026-12-24):
+    // "حل مشكلة عدم تقارب Load Flow في برنامج ETAP" — versioned repository
+    // content (db/seed-content/) seeded insert-if-missing by the unique slug.
+    // INVARIANT: an existing row is NEVER updated — dashboard edits win after
+    // the first seed (same admin-edits-win invariant as every other seed).
+    // Parameterized query — the Arabic body never enters the SQL text.
+    try {
+      const a = ETAP_LOAD_FLOW_CONVERGENCE_ARTICLE;
+      const [articleRows] = await conn.execute(
+        "SELECT id FROM articles WHERE slug = ? LIMIT 1",
+        [a.slug]
+      ) as unknown as [{ id: number }[]];
+      if (articleRows.length === 0) {
+        await conn.execute(
+          `INSERT INTO articles
+           (slug, titleAr, titleEn, excerptAr, excerptEn, contentAr, coverImage,
+            category, tags, authorName, isPublished, publishedAt, readMinutes, sortOrder)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NOW(), ?, 1)`,
+          [a.slug, a.titleAr, a.titleEn, a.excerptAr, a.excerptEn, a.contentAr,
+           a.coverImage, a.category, a.tags, a.authorName, a.readMinutes]
+        );
+        logger.info("[DB] Seeded owner-commissioned technical article", { slug: a.slug });
+      }
+    } catch (err) {
+      // A seed failure must never block boot — the admin can still create the
+      // article from the dashboard; warn and continue.
+      logger.warn("[DB] Technical article seed warning", { error: (err as Error).message });
     }
 
     logger.info("[DB] Seed data inserted (admin user, 4 categories, 4 courses, testimonials, contact settings)");

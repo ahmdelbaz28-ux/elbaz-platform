@@ -27,6 +27,12 @@
     <priority>0.6</priority>
   </url>
   <url>
+    <loc>https://ahmedelbaz.qzz.io/articles/etap-load-flow-convergence</loc>
+    <lastmod>2026-12-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.6</priority>
+  </url>
+  <url>
     <loc>https://ahmedelbaz.qzz.io/references</loc>
     <lastmod>2026-12-23</lastmod>
     <changefreq>weekly</changefreq>

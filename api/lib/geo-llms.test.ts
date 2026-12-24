@@ -140,6 +140,22 @@ describe("renderLlmsTxt — short guide", () => {
     expect(out).not.toContain("contact@ahmedelbaz.com");
     expect(out).not.toContain("ahmdelbaz28@gmail.com");
   });
+
+  // ✅ OWNER BRIEF (2026-12-24): the short guide surfaces the latest articles.
+  it("lists the latest published articles with canonical links and dates", () => {
+    const out = renderLlmsTxt(fixture());
+    expect(out).toContain("أحدث المقالات الهندسية (Latest engineering articles)");
+    expect(out).toContain("[دليل ETAP](https://ahmedelbaz.qzz.io/articles/etap-guide)");
+    expect(out).toContain("2026-12-01");
+    // HTML in the source content must be stripped, never leaked.
+    expect(out).not.toContain("<p>");
+  });
+
+  it("omits the articles section entirely when no articles are published", () => {
+    const empty = { ...fixture(), articles: [] };
+    const out = renderLlmsTxt(empty);
+    expect(out).not.toContain("أحدث المقالات الهندسية");
+  });
 });
 
 describe("renderLlmsFullTxt — expanded guide", () => {

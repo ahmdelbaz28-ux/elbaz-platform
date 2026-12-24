@@ -112,4 +112,7 @@ On every push to `main`, GitHub Actions automatically:
 
 ## 📄 License
 
-All rights reserved — Eng. Ahmed Elbaz (last sync: 2026-07-19T00:17:00Z)
+Proprietary — All Rights Reserved © Eng. Ahmed Elbaz (AhmedEtap), 2026.
+This repository's code and files may not be copied, quoted, redistributed, or
+used to create derivative works. See [LICENSE](./LICENSE) for the full terms.
+Official contact: ahmedetap@ahmedelbaz.qzz.io

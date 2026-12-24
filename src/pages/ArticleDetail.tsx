@@ -5,13 +5,17 @@ import Seo from "@/components/SEO";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/hooks/useTranslation";
 import { type ScreenDetails, useScreenDetails } from "@/lib/screen-context";
+import { parsePipeTableBlock } from "@/lib/richtext-tables";
 import { trpc } from "@/providers/trpc";
 
 /* ── Helpers ── */
 
 /**
  * Safe text renderer — converts plain-text blocks into JSX (no raw HTML).
- * Supported markers: "## heading", "- list item", blank-line paragraph splits.
+ * Supported markers: "## heading", "- list item", "|" pipe-table blocks,
+ * blank-line paragraph splits. Table parsing lives in richtext-tables.ts
+ * (pure + unit-tested) — cell text stays plain text, so this stays
+ * XSS-safe by construction.
  */
 function renderContent(content: string, isRTL: boolean): ReactNode {
   // Keys are derived from block/item CONTENT (deterministic, index-free) so
@@ -24,6 +28,36 @@ function renderContent(content: string, isRTL: boolean): ReactNode {
         <h2 key={block} className="mt-8 mb-3 text-xl font-bold text-foreground md:text-2xl">
           {heading}
         </h2>
+      );
+    }
+    const table = parsePipeTableBlock(block);
+    if (table) {
+      return (
+        <div key={block} className="mt-4 mb-6 overflow-x-auto">
+          <table className="w-full border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-border bg-muted/50">
+                {table.header.map((cell) => (
+                  <th key={cell} className="px-3 py-2 text-start font-semibold text-foreground">{cell}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {table.rows.map((row) => (
+                <tr key={row.join("\u0001")} className="border-b border-border/60">
+                  {row.map((cell, ci) => (
+                    <td
+                      key={cell}
+                      className={`px-3 py-2 align-top leading-relaxed text-text-muted ${ci === 0 ? "font-medium text-foreground" : ""}`}
+                    >
+                      {cell}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       );
     }
     if (block.split("\n").every((line) => line.trim().startsWith("-"))) {

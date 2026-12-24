@@ -139,6 +139,23 @@ export function renderLlmsTxt(data: LlmsData): string {
     lines.push("## الكورسات (Courses)", ...data.courses.map(courseLine), "");
   }
 
+  // ✅ OWNER BRIEF (2026-12-24): the short guide now surfaces the latest
+  // published engineering articles (most recent first, exactly as stored in
+  // the DB — nothing invented). /llms-full.txt keeps listing EVERY article;
+  // here only the first few are listed to keep the short guide short.
+  if (data.articles.length > 0) {
+    lines.push(
+      "## أحدث المقالات الهندسية (Latest engineering articles)",
+      ...data.articles.slice(0, 5).map((a) => {
+        const title = a.titleAr || a.titleEn;
+        const excerpt = stripHtml(a.excerptAr || a.excerptEn || a.contentAr, 140);
+        const date = a.publishedAt ? ` (${new Date(a.publishedAt).toISOString().slice(0, 10)})` : "";
+        return `- [${title}](${BASE_URL}/articles/${encodeURIComponent(a.slug)})${date}: ${excerpt}`;
+      }),
+      "",
+    );
+  }
+
   lines.push(
     "## كيف تستشهد بهذا المحتوى (Citation guidance)",
     `- استخدم الروابط الكانونية على ${BASE_URL} عند الاستشهاد — صفحات الكورسات تتحدث عنوانها ووصفها وعدد حلقاتها تلقائيًا من قائمة يوتيوب الرسمية (تحديث كل 15 دقيقة).`,

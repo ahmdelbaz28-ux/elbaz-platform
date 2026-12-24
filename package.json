@@ -1,6 +1,7 @@
 {
   "name": "elbaz-platform",
   "private": true,
+  "license": "UNLICENSED",
   "version": "2026.05.10-v17",
   "type": "module",
   "scripts": {

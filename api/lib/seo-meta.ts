@@ -848,6 +848,48 @@ async function courseSeoFor(path: string, canonical: string): Promise<RouteSeo |
   };
 }
 
+/**
+ * ✅ GEO (2026-12-24): extract FAQ Q/A pairs from a published article's OWN
+ * plain-text content. Convention (same block rules as the safe renderer):
+ * a "## الأسئلة الشائعة" heading followed by "س: …" question blocks, each
+ * answered by the next "ج: …" block, until the next "## " heading.
+ *
+ * Pure + deterministic: the FAQPage JSON-LD for an article page is built from
+ * THIS text only — never invented, never fetched from elsewhere — so schema
+ * text == the text users actually read inside the article.
+ */
+export function extractArticleFaq(contentAr: string): Array<{ question: string; answer: string }> {
+  if (!contentAr) return [];
+  const blocks = contentAr
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  const pairs: Array<{ question: string; answer: string }> = [];
+  let inFaqSection = false;
+  let pendingQuestion: string | null = null;
+  for (const block of blocks) {
+    if (block.startsWith("##")) {
+      const heading = block.replace(/^#+\s*/, "");
+      inFaqSection = heading.includes("الأسئلة الشائعة");
+      if (!inFaqSection && pendingQuestion) {
+        // Section ended mid-pair: drop the dangling question (an unanswered
+        // question has no honest FAQPage answer to declare).
+        pendingQuestion = null;
+      }
+      continue;
+    }
+    if (!inFaqSection) continue;
+    if (block.startsWith("س:") || block.startsWith("سـ:")) {
+      pendingQuestion = block.replace(/^سـ?:\s*/, "").trim();
+    } else if ((block.startsWith("ج:") || block.startsWith("جـ:")) && pendingQuestion) {
+      const answer = block.replace(/^جـ?:\s*/, "").trim();
+      if (pendingQuestion && answer) pairs.push({ question: pendingQuestion, answer });
+      pendingQuestion = null;
+    }
+  }
+  return pairs;
+}
+
 /** Article detail route SEO from the live DB — undefined lets the SPA fall through. */
 async function articleSeoFor(path: string, canonical: string): Promise<RouteSeo | undefined> {
   const articleMatch = ARTICLE_DETAIL_RE.exec(path);
@@ -862,8 +904,19 @@ async function articleSeoFor(path: string, canonical: string): Promise<RouteSeo 
     article.excerptEn ||
     stripHtml(article.contentAr, 300) ||
     ROUTE_META["/articles"].description;
+  // ✅ SEO DISCIPLINE (2026-12-24): keep the rendered <title> within the ~60
+  // character display budget. Long article titles no longer get the brand
+  // suffix appended (which pushed every article title past 100 chars) — the
+  // bare title stays the clean, fully-visible, answer-first heading.
+  const fullTitle = `${name}${BRAND_SUFFIX}`;
+  // ✅ GEO (2026-12-24): articles MAY carry an FAQ section ("س:" / "ج:"
+  // block convention after the "## الأسئلة الشائعة" heading). When the
+  // published text contains one, a FAQPage JSON-LD built from the article's
+  // OWN text ships next to the Article JSON-LD — schema text == visible text
+  // (same platform invariant as the homepage FAQ block).
+  const faqPairs = extractArticleFaq(article.contentAr);
   return {
-    title: `${name}${BRAND_SUFFIX}`,
+    title: fullTitle.length <= 60 ? fullTitle : name,
     description,
     keywords: `${name}, ${article.titleEn}, مقالات هندسية, م أحمد الباز`,
     ogType: "article",
@@ -878,6 +931,7 @@ async function articleSeoFor(path: string, canonical: string): Promise<RouteSeo 
         { name: "المقالات", url: `${BASE_URL}/articles` },
         { name, url: canonical },
       ]),
+      ...(faqPairs.length > 0 ? [buildFaqPageJsonLd(faqPairs.map((p) => ({ questionEn: "", questionAr: p.question, answerEn: "", answerAr: p.answer })))] : []),
     ],
   };
 }

@@ -13,6 +13,7 @@ import {
   buildArticleJsonLd,
   buildCourseJsonLd,
   buildRobotsTxt,
+  extractArticleFaq,
 } from "./seo-meta";
 
 function courseRowFixture() {
@@ -147,6 +148,38 @@ describe("buildCourseJsonLd — GEO enrichment", () => {
     expect(instructor["sameAs"]).toContain("https://github.com/ahmedetap");
     expect(JSON.stringify(instructor)).not.toContain("AhmedElbazEng");
     expect(JSON.stringify(instructor)).not.toContain("linkedin.com");
+  });
+});
+
+describe("extractArticleFaq — article FAQPage source (2026-12-24)", () => {
+  const faqContent = [
+    "## مقدمة",
+    "نص تمهيدي.",
+    "## الأسئلة الشائعة",
+    "س: هل تصلح نتيجة غير متقاربة؟",
+    "ج: لا — النتيجة غير المتقاربة غير صالحة للاعتماد.",
+    "س: ما أول فحص؟",
+    "ج: تقرير التشغيل ورسائل البرنامج.",
+    "## المصادر",
+    "- IEEE 3002.2",
+  ].join("\n\n");
+
+  it("extracts only complete س:/ج: pairs inside the FAQ section", () => {
+    const pairs = extractArticleFaq(faqContent);
+    expect(pairs).toEqual([
+      { question: "هل تصلح نتيجة غير متقاربة؟", answer: "لا — النتيجة غير المتقاربة غير صالحة للاعتماد." },
+      { question: "ما أول فحص؟", answer: "تقرير التشغيل ورسائل البرنامج." },
+    ]);
+  });
+
+  it("drops a dangling question when the section ends without an answer", () => {
+    const dangling = "## الأسئلة الشائعة\n\nس: سؤال بلا جواب؟\n\n## المراجع\n\n- مرجع";
+    expect(extractArticleFaq(dangling)).toEqual([]);
+  });
+
+  it("returns nothing for articles without an FAQ section", () => {
+    expect(extractArticleFaq("## مقدمة\n\nنص فقط.")).toEqual([]);
+    expect(extractArticleFaq("")).toEqual([]);
   });
 });
 
