@@ -108,6 +108,7 @@ describe("buildArticleJsonLd", () => {
     expect(out["@type"]).toBe("Article");
     // ✅ GEO (2026-12-23): identity unified — canonical person name + the
     // ONLY official profiles (sameAs), no retired @AhmedElbazEng links.
+    // ✅ ENTITY-SEO (2026-12-24): official GitHub account appended.
     expect((out.author as Record<string, unknown>)["name"]).toBe("AhmedEtap - أحمد إيتاب | Eng. Ahmed Elbaz");
     expect((out.author as Record<string, unknown>)["sameAs"]).toEqual([
       "https://www.youtube.com/@AhmedEtap",
@@ -115,6 +116,7 @@ describe("buildArticleJsonLd", () => {
       "https://www.instagram.com/ahmedetap1/",
       "https://www.tiktok.com/@ahmedetap",
       "https://t.me/engahmedetap",
+      "https://github.com/ahmedetap",
     ]);
     expect((out.publisher as Record<string, unknown>)["name"]).toBe("منصة م. أحمد الباز");
     expect(out.datePublished).toBe("2026-12-01T10:00:00.000Z");
@@ -140,6 +142,9 @@ describe("buildCourseJsonLd — GEO enrichment", () => {
     expect(instructor["alternateName"]).toBe("م. أحمد الباز");
     expect(instructor["sameAs"]).toContain("https://www.youtube.com/@AhmedEtap");
     expect(instructor["sameAs"]).toContain("https://t.me/engahmedetap");
+    // ✅ ENTITY-SEO (2026-12-24): the official GitHub account must be present
+    // in every instructor Person block.
+    expect(instructor["sameAs"]).toContain("https://github.com/ahmedetap");
     expect(JSON.stringify(instructor)).not.toContain("AhmedElbazEng");
     expect(JSON.stringify(instructor)).not.toContain("linkedin.com");
   });

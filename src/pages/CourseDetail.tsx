@@ -1314,9 +1314,11 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
     "name": title,
     "description": description,
     "provider": {
-      "@type": "Organization",
+      "@type": "EducationalOrganization",
       "name": "Eng Ahmed Elbaz",
-      "sameAs": "https://ahmedelbaz.qzz.io"
+      // ✅ OWNER-APPROVED (2026-12-24): sameAs as an array — keeps the
+      // existing site link and adds the official GitHub account (entity SEO).
+      "sameAs": ["https://ahmedelbaz.qzz.io", "https://github.com/ahmedetap"]
     },
     "offers": {
       "@type": "Offer",

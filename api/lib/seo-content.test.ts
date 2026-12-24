@@ -48,6 +48,19 @@ describe("HOMEPAGE_FAQS ↔ Home.tsx visible FAQ parity", () => {
       expect(link.startsWith("https://")).toBe(true);
     }
   });
+
+  it("carries the official GitHub account exactly once (entity SEO 2026-12-24)", () => {
+    expect(OFFICIAL_LINK_LIST).toContain("https://github.com/ahmedetap");
+    expect(OFFICIAL_LINK_LIST.filter((l) => l === "https://github.com/ahmedetap")).toHaveLength(1);
+    // The legacy official links keep their order — append-only contract.
+    expect(OFFICIAL_LINK_LIST.slice(0, 5)).toEqual([
+      "https://www.youtube.com/@AhmedEtap",
+      "https://www.facebook.com/engahmedetap/",
+      "https://www.instagram.com/ahmedetap1/",
+      "https://www.tiktok.com/@ahmedetap",
+      "https://t.me/engahmedetap",
+    ]);
+  });
 });
 
 describe("buildHomepageFaqJsonLd", () => {
@@ -110,6 +123,10 @@ describe("buildHomepageStaticContentHtml", () => {
     expect(raw).toContain("https://eps-est.com/");
     expect(raw).toContain("Mansoura University");
     expect(raw).toContain("PowerWorld Simulator");
+    // ✅ ENTITY-SEO (2026-12-24): both sameAs arrays in the static block carry
+    // the official GitHub account (once per array, never duplicated).
+    expect(raw).toContain("https://github.com/ahmedetap");
+    expect(raw.split("https://github.com/ahmedetap").length - 1).toBe(2);
     expect(raw).not.toContain("AhmedElbazEng");
   });
 });

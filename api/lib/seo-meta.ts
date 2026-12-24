@@ -604,6 +604,10 @@ export function buildCourseJsonLd(c: CourseRow, lessonTitles: string[] = []): ob
       "@type": "EducationalOrganization",
       name: "منصة م. أحمد الباز",
       url: `${BASE_URL}/`,
+      // ✅ OWNER-APPROVED (2026-12-24): entity-SEO sameAs on every
+      // EducationalOrganization block — official profiles from the single
+      // source of truth (seo-content.ts), incl. the official GitHub account.
+      sameAs: OFFICIAL_LINK_LIST,
     },
     instructor: {
       "@type": "Person",

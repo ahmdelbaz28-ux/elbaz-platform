@@ -48,15 +48,19 @@ ok(types.includes("EducationalOrganization"), `EducationalOrganization present (
 ok(types.includes("WebSite"), "WebSite present");
 ok(types.includes("FAQPage"), "FAQPage present");
 const org = parsed.find((o) => (o as Record<string, unknown>)["@type"] === "EducationalOrganization") as Record<string, unknown>;
+// ✅ ENTITY-SEO (2026-12-24): the official GitHub account joined the official
+// set — sameAs arrays must carry it exactly (append-only, no duplicates).
 const officialSet = [
   "https://www.youtube.com/@AhmedEtap",
   "https://www.facebook.com/engahmedetap/",
   "https://www.instagram.com/ahmedetap1/",
   "https://www.tiktok.com/@ahmedetap",
   "https://t.me/engahmedetap",
+  "https://github.com/ahmedetap",
 ];
-ok(JSON.stringify(org.sameAs) === JSON.stringify(officialSet), "Organization sameAs == official links exactly");
+ok(JSON.stringify(org.sameAs) === JSON.stringify(officialSet), "Organization sameAs == official links exactly (incl. GitHub)");
 const founder = org.founder as Record<string, unknown>;
+ok(JSON.stringify(founder.sameAs) === JSON.stringify(officialSet), "founder Person sameAs == official links exactly (incl. GitHub)");
 ok(founder.name === "AhmedEtap - أحمد إيتاب | Eng. Ahmed Elbaz", "founder identity unified");
 const faqLd = parsed.find((o) => (o as Record<string, unknown>)["@type"] === "FAQPage") as Record<string, unknown>;
 const visibleFaqHtml = buildHomepageStaticContentHtml();
@@ -87,7 +91,8 @@ ok(robots.includes("Sitemap: https://ahmedelbaz.qzz.io/sitemap.xml"), "robots.tx
 
 const llms = renderLlmsTxt({ courses: [], lessons: [], articles: [], faqs: [] });
 ok(llms.includes("About in English — Who is AhmedEtap?"), "llms.txt bilingual (English section)");
-ok(officialSet.every((l) => llms.includes(l)), "llms.txt lists the 5 official links only");
+ok(officialSet.every((l) => llms.includes(l)), "llms.txt lists all 6 official profile links (incl. GitHub)");
+ok(llms.includes("https://github.com/ahmedetap/AhmedEtap"), "llms.txt carries the official AhmedEtap reference repository");
 ok(!llms.includes("AhmedElbazEng") && !llms.includes("linkedin.com"), "llms.txt has no retired/dead links");
 
 // ── 4. static fallback sitemap.xml well-formed ──────────────────────────────
