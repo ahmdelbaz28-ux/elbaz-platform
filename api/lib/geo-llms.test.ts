@@ -121,7 +121,10 @@ describe("renderLlmsTxt — short guide", () => {
     // (a dead link can never ground an entity).
     expect(out).not.toContain("github.com");
     expect(out).not.toContain("AhmedElbazEng");
-    expect(out).not.toContain("linkedin.com");
+    // ✅ OWNER DIRECTIVE (2026-12-27): the owner's live personal LinkedIn
+    // profile joins the official channels — declared as a PERSONAL profile.
+    expect(out).toContain("linkedin.com/in/ahmedetap");
+    expect(out).toContain("personal profile");
   });
 
   it("carries the OWNER-APPROVED bilingual bios + official inbox verbatim (2026-12-23)", () => {

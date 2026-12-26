@@ -410,6 +410,36 @@ async function loadArticles(): Promise<void> {
   }
 }
 
+/**
+ * ✅ OWNER DIRECTIVE (2026-12-27): LIVE published-slug existence check for
+ * the SPA handler's article 404 lane. Deliberately NOT the 5-minute prerender
+ * cache — a freshly published article must become readable on its very next
+ * request (owner acceptance: publish → instantly readable, zero setup), so
+ * this hits the DB directly with one indexed single-row SELECT on
+ * /articles/<slug> navigations only. Fails OPEN (true) on any DB error:
+ * availability wins over strictness — a DB blip must never 404 a real
+ * article, it just keeps the pre-existing 200 behavior.
+ */
+export async function articleSlugPublished(slug: string): Promise<boolean> {
+  try {
+    const { db } = await import("../queries/connection.js");
+    const { articles } = await import("@db/schema");
+    const { and, eq } = await import("drizzle-orm");
+    const rows = await db
+      .select({ id: articles.id })
+      .from(articles)
+      .where(and(eq(articles.slug, slug), eq(articles.isPublished, true)))
+      .limit(1);
+    return rows.length > 0;
+  } catch (err) {
+    appLogger.warn("[SEO] articleSlugPublished fail-open", {
+      slug,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return true;
+  }
+}
+
 // ✅ GEO (2026-12-23): published lessons per course for the VideoObject
 // ItemList injected on course detail pages — AI engines and Google Video
 // rich results read verbatim lesson titles + embed URLs from the schema.
@@ -1432,6 +1462,23 @@ async function articleStaticHtml(slug: string): Promise<string | null> {
   );
 }
 
+/**
+ * ✅ OWNER DIRECTIVE (2026-12-27): raw-HTML body for an /articles/<slug> URL
+ * that is not a published slug (never existed / draft). Byte-matches the
+ * React unavailable state (src/pages/ArticleDetail.tsx: «المقال غير متاح»)
+ * so crawlers reading the 404 body see the same honest message users get
+ * after hydration. Isolated to the article-detail lane only.
+ */
+function articleUnavailableStaticHtml(): string {
+  return (
+    `<section dir="rtl" aria-label="المقال غير متاح" style="${PR_BLOCK_STYLE}">` +
+    `<h1 style="font-size:24px;line-height:1.6;color:#f0f4f8;margin:0 0 12px;">المقال غير متاح</h1>` +
+    `<p style="${PR_P_STYLE}">ربما تم حذف المقال أو أنه غير منشور بعد — يمكنك العودة لقائمة المقالات.</p>` +
+    `<p style="${PR_P_STYLE}"><a href="${BASE_URL}/articles" style="${PR_LINK_STYLE}">جميع المقالات الهندسية</a></p>` +
+    `</section>`
+  );
+}
+
 async function courseStaticHtml(slug: string): Promise<string | null> {
   await loadCourses();
   const course = courseCache.bySlug.get(slug);
@@ -1510,7 +1557,10 @@ async function buildRouteStaticInnerHtml(path: string): Promise<string> {
     if (articleMatch) {
       const html = await articleStaticHtml(decodeURIComponent(articleMatch[1]));
       if (html) return html;
-      return buildRouteStaticH1Html(path) ?? "";
+      // ✅ OWNER DIRECTIVE (2026-12-27): non-published article slugs render
+      // the honest unavailable block (paired with the spa-handler 404 status)
+      // instead of an empty shell.
+      return articleUnavailableStaticHtml();
     }
   } catch {
     // fall through to the plain-H1 fallback below

@@ -34,23 +34,30 @@ export const PERSON_AR_NAME = "م. أحمد الباز";
  *  2026-12-26, sanity-checked against a known-good profile) and are removed
  *  everywhere: sameAs arrays must only carry REACHABLE profiles, and dead
  *  targets actively harm entity resolution in search + AI engines. The 5
- *  live social profiles are unchanged. */
+ *  live social profiles are unchanged.
+ *  ✅ OWNER DIRECTIVE (2026-12-27): the owner's LIVE personal LinkedIn
+ *  profile joins the official set. PERSONAL account — it may appear in
+ *  Person sameAs ONLY, never in the #organization sameAs (owner rule). */
 export const OFFICIAL_LINKS = {
   youtube: "https://www.youtube.com/@AhmedEtap",
   facebook: "https://www.facebook.com/engahmedetap/",
   instagram: "https://www.instagram.com/ahmedetap1/",
   tiktok: "https://www.tiktok.com/@ahmedetap",
   telegram: "https://t.me/engahmedetap",
+  linkedin: "https://www.linkedin.com/in/ahmedetap",
 } as const;
 
-/** Order-stable list for sameAs arrays. Exactly the 5 LIVE official
- *  profiles (step 7: the dead GitHub link is gone). */
+/** Order-stable list for PERSON sameAs arrays. Exactly the 6 LIVE official
+ *  profiles (step 7: the dead GitHub link is gone; 2026-12-27: the owner's
+ *  live personal LinkedIn profile added — Person entities only).
+ *  The #organization sameAs keeps its own 5-link literal (index.html). */
 export const OFFICIAL_LINK_LIST: string[] = [
   OFFICIAL_LINKS.youtube,
   OFFICIAL_LINKS.facebook,
   OFFICIAL_LINKS.instagram,
   OFFICIAL_LINKS.tiktok,
   OFFICIAL_LINKS.telegram,
+  OFFICIAL_LINKS.linkedin,
 ];
 
 /** ✅ OWNER-APPROVED (2026-12-23): the ONE official contact inbox of the
@@ -294,6 +301,7 @@ export function buildHomepageStaticContentHtml(): string {
     { href: OFFICIAL_LINKS.instagram, label: "Instagram" },
     { href: OFFICIAL_LINKS.tiktok, label: "TikTok" },
     { href: OFFICIAL_LINKS.telegram, label: "Telegram" },
+    { href: OFFICIAL_LINKS.linkedin, label: "LinkedIn" },
   ]
     .map((l) => `<a href="${l.href}" rel="me noopener" style="${linkStyle}">${l.label}</a>`)
     .join(" · ");
@@ -415,6 +423,7 @@ export function buildAboutStaticContentHtml(): string {
     { href: OFFICIAL_LINKS.instagram, label: "Instagram" },
     { href: OFFICIAL_LINKS.tiktok, label: "TikTok" },
     { href: OFFICIAL_LINKS.telegram, label: "Telegram" },
+    { href: OFFICIAL_LINKS.linkedin, label: "LinkedIn" },
   ]
     .map((l) => `<a href="${l.href}" rel="me noopener" style="${linkStyle}">${l.label}</a>`)
     .join(" · ");

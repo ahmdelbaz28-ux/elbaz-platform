@@ -50,6 +50,9 @@ ok(types.includes("WebSite"), "WebSite present");
 ok(types.includes("FAQPage"), "FAQPage present");
 // ✅ OWNER BRAND BRIEF (step 7): exactly the 5 LIVE official profiles — the
 // dead GitHub links were removed everywhere (sameAs must stay reachable).
+// ✅ OWNER DIRECTIVE (2026-12-27): the owner's live personal LinkedIn profile
+// joins the PERSON sameAs (6 links) — PERSONAL account, so the #organization
+// sameAs keeps exactly its own 5 links (owner rule).
 const officialSet = [
   "https://www.youtube.com/@AhmedEtap",
   "https://www.facebook.com/engahmedetap/",
@@ -57,6 +60,7 @@ const officialSet = [
   "https://www.tiktok.com/@ahmedetap",
   "https://t.me/engahmedetap",
 ];
+const personSet = [...officialSet, "https://www.linkedin.com/in/ahmedetap"];
 const personLd = parsed.find((o) => (o as Record<string, unknown>)["@id"] === "https://ahmedelbaz.qzz.io/#person") as Record<string, unknown>;
 const org = parsed.find((o) => (o as Record<string, unknown>)["@type"] === "EducationalOrganization") as Record<string, unknown>;
 // ✅ OWNER BRAND BRIEF (steps 1+4): canonical Person entity + the owner-pinned
@@ -64,14 +68,14 @@ const org = parsed.find((o) => (o as Record<string, unknown>)["@type"] === "Educ
 ok(personLd["name"] === "أحمد إيتاب — م. أحمد الباز", "Person canonical name (step 1)");
 const canonicalVariants = ["Ahmed Etap", "AhmedEtap", "Ahmed Elbaz", "أحمد إيتاب", "أحمد الباز", "م. أحمد الباز"];
 ok(JSON.stringify(personLd["alternateName"]) === JSON.stringify(canonicalVariants), "Person carries the exact 6 canonical variants");
-ok(JSON.stringify(personLd["sameAs"]) === JSON.stringify(officialSet), "Person sameAs == the 5 LIVE social profiles (step 7: dead GitHub removed)");
+ok(JSON.stringify(personLd["sameAs"]) === JSON.stringify(personSet), "Person sameAs == the 6 LIVE official profiles (step 7 + 2026-12-27 personal LinkedIn)");
 ok(org["@id"] === "https://ahmedelbaz.qzz.io/#organization", "Organization pinned to @id #organization (step 4)");
 ok(org["name"] === "Ahmed Etap — م. أحمد الباز", "Organization carries the owner-pinned name (step 4)");
 ok(JSON.stringify(org["alternateName"]) === JSON.stringify(["أحمد إيتاب", "Ahmed Etap", "منصة أحمد إيتاب"]), "Organization carries the exact 3 owner-pinned variants (step 4)");
 ok(JSON.stringify(org["founder"]) === JSON.stringify({ "@id": "https://ahmedelbaz.qzz.io/#person" }), "founder → {@id: #person} (step 4)");
 ok(org["logo"] === "https://ahmedelbaz.qzz.io/logo-circle.png", "Organization logo (step 4)");
 ok(org["email"] === "ahmedetap@ahmedelbaz.qzz.io", "Organization official inbox (step 4)");
-ok(JSON.stringify(org.sameAs) === JSON.stringify(officialSet), "Organization sameAs == the 5 LIVE official links exactly (step 7)");
+ok(JSON.stringify(org.sameAs) === JSON.stringify(officialSet), "Organization sameAs == the 5 LIVE official links exactly (step 7 — LinkedIn stays PERSON-only, owner rule 2026-12-27)");
 const faqLd = parsed.find((o) => (o as Record<string, unknown>)["@type"] === "FAQPage") as Record<string, unknown>;
 const visibleFaqHtml = buildHomepageStaticContentHtml();
 const faqText = JSON.stringify(faqLd);
@@ -102,9 +106,10 @@ ok(robots.includes("Sitemap: https://ahmedelbaz.qzz.io/sitemap.xml"), "robots.tx
 
 const llms = renderLlmsTxt({ courses: [], lessons: [], articles: [], faqs: [] });
 ok(llms.includes("About in English — Who is Ahmed Etap?"), "llms.txt bilingual (English section)");
-ok(officialSet.every((l) => llms.includes(l)), "llms.txt lists all 5 LIVE official profile links (step 7: dead GitHub removed)");
+ok(personSet.every((l) => llms.includes(l)), "llms.txt lists all 6 LIVE official profile links (step 7 + 2026-12-27 personal LinkedIn)");
 ok(!llms.includes("github.com"), "llms.txt has no dead GitHub targets (step 7)");
-ok(!llms.includes("AhmedElbazEng") && !llms.includes("linkedin.com"), "llms.txt has no retired/dead links");
+const linkedinTargets = llms.match(/linkedin\.com[^")\s]*/g) ?? [];
+ok(!llms.includes("AhmedElbazEng") && linkedinTargets.every((u) => u === "linkedin.com/in/ahmedetap"), "llms.txt carries ONLY the owner's live personal LinkedIn (no retired/dead links)");
 
 // ── 4. static fallback sitemap.xml well-formed ──────────────────────────────
 try {

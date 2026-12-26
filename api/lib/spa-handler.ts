@@ -27,12 +27,16 @@ import {
 } from "./seo-content.js";
 import {
   applySeoToHtml,
+  articleSlugPublished,
   buildRouteStaticContentHtml,
   isKnownSpaRoute,
   isNoindexPath,
   resolveRouteSeo,
   robotsDirectiveFor,
 } from "./seo-meta.js";
+
+/** Mirrors seo-meta's ARTICLE_DETAIL_RE (single shape: /articles/<slug>). */
+const ARTICLE_DETAIL_RE = /^\/articles\/([^/]+)$/;
 
 // ── HTML template cache ──
 let cachedHtmlTemplate: string | null = null;
@@ -211,6 +215,30 @@ export function createSpaHandler(getBuildId: () => string | null) {
     const routePath = normalizePath(path);
     const knownRoute = isKnownSpaRoute(routePath);
 
+    // ✅ OWNER DIRECTIVE (2026-12-27): a /articles/<slug> URL whose slug is
+    // NOT a published article (never existed, or still a draft) gets a REAL
+    // HTTP 404 (soft-404 prevention) with the same unavailable UI React
+    // renders — no login bounce, no content leak. The check is a LIVE DB
+    // lookup (fail-open on DB errors), so a newly published slug becomes
+    // readable on its very next request with zero per-article setup — the
+    // owner's "publish → instantly readable" contract. Every other lane is
+    // untouched: only the article-detail pattern is affected.
+    let unknownArticleSlug = false;
+    if (knownRoute) {
+      const articleDetailMatch = ARTICLE_DETAIL_RE.exec(routePath);
+      if (articleDetailMatch) {
+        let slug = articleDetailMatch[1];
+        try {
+          slug = decodeURIComponent(slug);
+        } catch {
+          slug = ""; // malformed encoding can never be a real slug
+        }
+        if (!slug || !(await articleSlugPublished(slug))) {
+          unknownArticleSlug = true;
+        }
+      }
+    }
+
     try {
       let html = await getHtmlTemplate();
       const nonce = c.get("cspNonce") as string | undefined;
@@ -242,10 +270,10 @@ export function createSpaHandler(getBuildId: () => string | null) {
             : (await buildRouteStaticContentHtml(routePath))
       );
 
-      // ── Unknown SPA paths → real HTTP 404 (soft-404 prevention) ─────────
-      // React still renders the NotFound page for humans; Google correctly
-      // sees 404 instead of an infinite space of duplicate home pages.
-      if (!knownRoute) {
+      // ── Unknown SPA paths + non-published article slugs → real HTTP 404 ──
+      // React still renders the NotFound / unavailable page for humans; Google
+      // correctly sees 404 instead of an infinite space of duplicate pages.
+      if (!knownRoute || unknownArticleSlug) {
         c.header("X-Robots-Tag", "noindex, nofollow");
         if (nonce) {
           const withNonce = await applyNonce(html, nonce, getBuildId);

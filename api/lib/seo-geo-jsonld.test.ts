@@ -119,6 +119,9 @@ describe("buildArticleJsonLd", () => {
       "https://www.instagram.com/ahmedetap1/",
       "https://www.tiktok.com/@ahmedetap",
       "https://t.me/engahmedetap",
+      // ✅ OWNER DIRECTIVE (2026-12-27): the owner's live personal LinkedIn
+      // profile — PERSON entities only, never the publisher/organization.
+      "https://www.linkedin.com/in/ahmedetap",
     ]);
     // ✅ OWNER BRAND BRIEF (step 3): the publisher entity carries the unified
     // brand name.
@@ -150,7 +153,11 @@ describe("buildCourseJsonLd — GEO enrichment", () => {
     // gone from every Person sameAs.
     expect(instructor["sameAs"]).not.toContain("https://github.com/ahmedetap");
     expect(JSON.stringify(instructor)).not.toContain("AhmedElbazEng");
-    expect(JSON.stringify(instructor)).not.toContain("linkedin.com");
+    // ✅ OWNER DIRECTIVE (2026-12-27): the ONLY linkedin.com target is the
+    // owner's live personal profile (no tracking params, no other handle).
+    for (const link of (instructor["sameAs"] as string[]).filter((l) => l.includes("linkedin.com"))) {
+      expect(link).toBe("https://www.linkedin.com/in/ahmedetap");
+    }
   });
 });
 

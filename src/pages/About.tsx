@@ -29,6 +29,9 @@ const OFFICIAL_CHANNELS: Array<{ label: string; href: string }> = [
   { label: "Instagram", href: "https://www.instagram.com/ahmedetap1/" },
   { label: "TikTok", href: "https://www.tiktok.com/@ahmedetap" },
   { label: "Telegram", href: "https://t.me/engahmedetap" },
+  // ✅ OWNER DIRECTIVE (2026-12-27): the owner's live personal LinkedIn
+  // profile (mirrors api/lib/seo-content.ts OFFICIAL_LINKS.linkedin).
+  { label: "LinkedIn", href: "https://www.linkedin.com/in/ahmedetap" },
 ];
 
 const SPECIALTIES_AR = [

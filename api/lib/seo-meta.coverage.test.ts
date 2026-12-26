@@ -26,21 +26,30 @@ vi.mock("../queries/connection.js", () => ({
   db: {
     select: () => ({
       from: (table: { __table?: string }) => ({
-        where: () => ({
-          orderBy: () => {
-            const rows =
-              table?.__table === "courses"
-                ? db.courseRows
-                : table?.__table === "articles"
-                  ? db.articleRows
-                  : db.faqRows;
-            const result = Object.assign([...rows], {
-              limit: async () => rows,
-            });
-            if (db.failNext) throw new Error("db connection refused");
-            return result;
-          },
-        }),
+        where: () => {
+          const rows =
+            table?.__table === "courses"
+              ? db.courseRows
+              : table?.__table === "articles"
+                ? db.articleRows
+                : db.faqRows;
+          const result = Object.assign([...rows], {
+            limit: async () => rows,
+          });
+          return {
+            orderBy: () => {
+              if (db.failNext) throw new Error("db connection refused");
+              return result;
+            },
+            // ✅ OWNER DIRECTIVE (2026-12-27): articleSlugPublished issues a
+            // where(...).limit(1) existence probe without orderBy — answered
+            // from the same fixture rows.
+            limit: async (n: number) => {
+              if (db.failNext) throw new Error("db connection refused");
+              return rows.slice(0, n);
+            },
+          };
+        },
       }),
     }),
   },
@@ -54,14 +63,17 @@ vi.mock("@db/schema", () => ({
 
 vi.mock("drizzle-orm", () => ({
   eq: () => ({ __op: "eq" }),
+  and: () => ({ __op: "and" }),
   asc: () => ({ __op: "asc" }),
   desc: () => ({ __op: "desc" }),
 }));
 
 import {
   applySeoToHtml,
+  articleSlugPublished,
   bestDescription,
   buildRobotsTxt,
+  buildRouteStaticContentHtml,
   isKnownSpaRoute,
   isNoindexPath,
   jsonLdSafeStringify,
@@ -498,5 +510,74 @@ describe("bestDescription — rich-results description gate (2026-12-24)", () =>
     const out = bestDescription([html, LONG_AR], 60, "FB");
     expect(out.length).toBeLessThanOrEqual(60);
     expect(out).not.toContain("<p>");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ✅ OWNER DIRECTIVE (2026-12-27): published articles are OPEN READING while
+// non-published slugs answer 404. The LIVE slug probe + the unavailable
+// prerender block pin both halves of the contract.
+// ─────────────────────────────────────────────────────────────────────────────
+describe("articleSlugPublished — owner directive (publish → instantly readable)", () => {
+  it("true for a published slug (live DB probe, not the 5-min prerender cache)", async () => {
+    db.articleRows = [{ id: 1, slug: "qa-open-reading-test" }];
+    await expect(articleSlugPublished("qa-open-reading-test")).resolves.toBe(true);
+  });
+
+  it("false for a draft / never-published slug", async () => {
+    db.articleRows = [];
+    await expect(articleSlugPublished("qa-draft-never-published")).resolves.toBe(false);
+  });
+
+  it("fails OPEN (true) on a DB error — a blip never 404s a real article", async () => {
+    db.articleRows = [{ id: 1, slug: "qa-open-reading-test" }];
+    db.failNext = true;
+    try {
+      await expect(articleSlugPublished("qa-open-reading-test")).resolves.toBe(true);
+    } finally {
+      db.failNext = false;
+    }
+  });
+});
+
+describe("buildRouteStaticContentHtml — article lanes (owner directive 2026-12-27)", () => {
+  it("published slug → full article prerender block (title + byline + content)", async () => {
+    db.articleRows = [
+      {
+        slug: "qa-open-reading-test",
+        titleEn: "Open Reading Test",
+        titleAr: "اختبار القراءة المفتوحة",
+        excerptAr: "ملخص الاختبار",
+        excerptEn: null,
+        contentAr: "<p>هذه فقرة سرية من المسودة — يجب ألا تظهر للعامة قبل النشر.</p>",
+        coverImage: null,
+        updatedAt: null,
+      },
+    ];
+    // Bust whatever article cache earlier suites warmed, then reload.
+    vi.useFakeTimers();
+    try {
+      vi.advanceTimersByTime(31 * 60 * 1000);
+      const html = await buildRouteStaticContentHtml("/articles/qa-open-reading-test");
+      expect(html).toContain("اختبار القراءة المفتوحة");
+      expect(html).toContain("بقلم أحمد إيتاب — م. أحمد الباز");
+      expect(html).toContain("هذه فقرة سرية من المسودة");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("non-published slug → the honest «المقال غير متاح» block (matches the React state)", async () => {
+    db.articleRows = [];
+    vi.useFakeTimers();
+    try {
+      vi.advanceTimersByTime(31 * 60 * 1000);
+      const html = await buildRouteStaticContentHtml("/articles/qa-draft-never-published");
+      expect(html).toContain("المقال غير متاح");
+      expect(html).toContain("ربما تم حذف المقال أو أنه غير منشور بعد");
+      expect(html).not.toContain("qa-draft-never-published");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

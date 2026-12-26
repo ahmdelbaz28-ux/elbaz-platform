@@ -48,23 +48,31 @@ describe("HOMEPAGE_FAQS ↔ Home.tsx visible FAQ parity", () => {
       links: OFFICIAL_LINK_LIST,
     });
     expect(json).not.toContain("AhmedElbazEng");
-    expect(json).not.toContain("linkedin.com");
+    // ✅ OWNER DIRECTIVE (2026-12-27): the ONLY linkedin.com target allowed
+    // anywhere is the owner's live personal profile — no tracking params,
+    // no other handle.
+    for (const link of OFFICIAL_LINK_LIST.filter((l) => l.includes("linkedin.com"))) {
+      expect(link).toBe("https://www.linkedin.com/in/ahmedetap");
+    }
     for (const link of OFFICIAL_LINK_LIST) {
       expect(link.startsWith("https://")).toBe(true);
     }
   });
 
-  it("carries exactly the 5 LIVE official profiles (step 7: dead GitHub links removed)", () => {
+  it("carries exactly the 6 LIVE official profiles (step 7: dead GitHub removed; 2026-12-27: owner's live personal LinkedIn added)", () => {
     // ✅ OWNER BRAND BRIEF (step 7): the GitHub profile AND the AhmedEtap
     // reference repo both verified DEAD (HTTP 404, 2026-12-26 — sanity-checked
     // against a known-good profile). sameAs / official-links carry reachable
-    // targets only; the 5 live social profiles keep their order.
+    // targets only; the 5 live social profiles keep their order, and the
+    // owner's live personal LinkedIn profile is appended (PERSON entities
+    // only — the #organization sameAs keeps its own 5-link literal).
     expect(OFFICIAL_LINK_LIST).toEqual([
       "https://www.youtube.com/@AhmedEtap",
       "https://www.facebook.com/engahmedetap/",
       "https://www.instagram.com/ahmedetap1/",
       "https://www.tiktok.com/@ahmedetap",
       "https://t.me/engahmedetap",
+      "https://www.linkedin.com/in/ahmedetap",
     ]);
     expect(OFFICIAL_LINK_LIST.some((l) => l.includes("github.com"))).toBe(false);
   });
@@ -175,7 +183,7 @@ describe("canonical standalone Person JSON-LD (owner brief step 1)", () => {
     }
   });
 
-  it("carries exactly the 5 official social profiles in sameAs (step 7: GitHub removed — verified dead)", () => {
+  it("carries exactly the 6 official social profiles in the Person sameAs (step 7: GitHub removed — verified dead; 2026-12-27: owner's live personal LinkedIn added)", () => {
     const person = extractPersonBlock();
     expect(person["sameAs"]).toEqual([
       "https://www.youtube.com/@AhmedEtap",
@@ -183,6 +191,7 @@ describe("canonical standalone Person JSON-LD (owner brief step 1)", () => {
       "https://www.instagram.com/ahmedetap1/",
       "https://www.tiktok.com/@ahmedetap",
       "https://t.me/engahmedetap",
+      "https://www.linkedin.com/in/ahmedetap",
     ]);
   });
 });

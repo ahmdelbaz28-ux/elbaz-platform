@@ -172,6 +172,10 @@ export function renderLlmsTxt(data: LlmsData): string {
     `- [Instagram](${OFFICIAL_LINKS.instagram})`,
     `- [TikTok](${OFFICIAL_LINKS.tiktok})`,
     `- [Telegram](${OFFICIAL_LINKS.telegram})`,
+    // ✅ OWNER DIRECTIVE (2026-12-27): the owner's personal LinkedIn profile —
+    // a PERSONAL account, declared as such so engines bind the person, not
+    // the organization (never added to the #organization sameAs).
+    `- [LinkedIn — بروفايل شخصي (personal profile)](${OFFICIAL_LINKS.linkedin})`,
     `- [البريد الرسمي — Official contact](mailto:${CONTACT_EMAIL}): ${CONTACT_EMAIL} — القناة الرسمية لأي استفسار أو مشكلة تقنية`,
     "",
   );

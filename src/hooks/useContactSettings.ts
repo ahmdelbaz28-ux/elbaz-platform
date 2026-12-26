@@ -29,7 +29,12 @@ const FALLBACKS: ContactSettings = {
   // once present (db-init migrates retired values on boot); these keep the
   // icons alive and canonical if the query fails.
   youtubeUrl: "https://www.youtube.com/@AhmedEtap",
-  linkedinUrl: "#",
+  // ✅ OWNER DIRECTIVE (2026-12-27): the footer LinkedIn button reuses the
+  // EXISTING entry (same button/brand/icon sizing) and points at the owner's
+  // live personal profile — https://www.linkedin.com/in/ahmedetap (clean URL,
+  // no tracking params). Mirrors OFFICIAL_LINKS.linkedin (seo-content.ts);
+  // the db-init seed carries the same URL so DB and fallback agree.
+  linkedinUrl: "https://www.linkedin.com/in/ahmedetap",
   facebookUrl: "https://www.facebook.com/engahmedetap/",
   instagramUrl: "https://www.instagram.com/ahmedetap1/",
   tiktokUrl: "https://www.tiktok.com/@ahmedetap",

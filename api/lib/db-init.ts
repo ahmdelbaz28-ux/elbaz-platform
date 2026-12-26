@@ -2399,7 +2399,7 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
        ('contact', 'whatsappMessageEn', 'Hi! I am interested in your engineering courses.', 'text', 4),
        ('contact', 'whatsappMessageAr', 'مرحباً! أنا مهتم بالكورسات الهندسية.', 'text', 5),
        ('contact', 'youtubeUrl', 'https://www.youtube.com/@AhmedEtap', 'url', 10),
-       ('contact', 'linkedinUrl', '#', 'url', 11),
+       ('contact', 'linkedinUrl', 'https://www.linkedin.com/in/ahmedetap', 'url', 11),
        ('contact', 'facebookUrl', 'https://www.facebook.com/engahmedetap/', 'url', 12),
        ('contact', 'instagramUrl', 'https://www.instagram.com/ahmedetap1/', 'url', 13),
        ('contact', 'tiktokUrl', 'https://www.tiktok.com/@ahmedetap', 'url', 14),

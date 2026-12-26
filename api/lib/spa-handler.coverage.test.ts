@@ -40,9 +40,17 @@ const fsHolder = vi.hoisted(() => {
 vi.mock("node:fs/promises", () => ({ stat: fsHolder.stat, readFile: fsHolder.readFile }));
 
 const seoHolder = vi.hoisted(() => {
-  const state = { failResolve: false };
+  const state = {
+    failResolve: false,
+    // ✅ OWNER DIRECTIVE (2026-12-27): slugs the mock DB reports as NOT
+    // published — drives the article 404 lane.
+    missingArticleSlugs: new Set<string>(),
+  };
   // ✅ OWNER BRAND BRIEF (step 3): the harness knows every indexable static
-  // route so the raw-HTML H1 injection lane is observable per route.
+  // route so the raw-HTML H1 injection lane is observable per route. Dynamic
+  // detail patterns (/courses/<slug>, /articles/<slug>) are known routes too
+  // (mirrors seo-meta's DYNAMIC_ROUTE_PATTERNS); the article 404 lane is
+  // decided by the articleSlugPublished probe below.
   const KNOWN_ROUTES = new Set([
     "/",
     "/about",
@@ -57,7 +65,9 @@ const seoHolder = vi.hoisted(() => {
     "/refund",
     "/login",
   ]);
-  const isKnownSpaRoute = vi.fn((path: string) => KNOWN_ROUTES.has(path));
+  const isKnownSpaRoute = vi.fn(
+    (path: string) => KNOWN_ROUTES.has(path) || /^\/(courses|articles)\/[^/]+$/.test(path),
+  );
   const isNoindexPath = vi.fn((path: string) => path === "/admin");
   const robotsDirectiveFor = vi.fn((path: string) => (path === "/admin" ? "noindex, nofollow" : "noindex, follow"));
   const resolveRouteSeo = vi.fn(async (path: string) => {
@@ -75,7 +85,20 @@ const seoHolder = vi.hoisted(() => {
     (html: string, seo: { title: string }, _opts?: { noindex: boolean; verifications: { google?: string; bing?: string } }) =>
       html.replace("__SEO_TITLE__", seo.title),
   );
-  return { state, isKnownSpaRoute, isNoindexPath, robotsDirectiveFor, resolveRouteSeo, applySeoToHtml };
+  // ✅ OWNER DIRECTIVE (2026-12-27): live published-slug probe (fail-open
+  // true on the real implementation; the mock answers from the fixture set).
+  const articleSlugPublished = vi.fn(
+    async (slug: string) => !state.missingArticleSlugs.has(slug),
+  );
+  return {
+    state,
+    isKnownSpaRoute,
+    isNoindexPath,
+    robotsDirectiveFor,
+    resolveRouteSeo,
+    applySeoToHtml,
+    articleSlugPublished,
+  };
 });
 vi.mock("./seo-meta.js", () => ({
   isKnownSpaRoute: seoHolder.isKnownSpaRoute,
@@ -83,12 +106,24 @@ vi.mock("./seo-meta.js", () => ({
   robotsDirectiveFor: seoHolder.robotsDirectiveFor,
   resolveRouteSeo: seoHolder.resolveRouteSeo,
   applySeoToHtml: seoHolder.applySeoToHtml,
+  articleSlugPublished: seoHolder.articleSlugPublished,
   // ✅ OWNER BRAND BRIEF (step 2 + step 5): the raw-HTML prerender lane. The
   // harness has no DB, so the mock mirrors the real builder's fallback
-  // behavior (nav + footer wrapped around the plain static-H1 block).
+  // behavior (nav + footer wrapped around the plain static-H1 block) — and
+  // the owner-directive article lane (non-published slug → «المقال غير
+  // متاح» block, byte-matching the real builder).
   buildRouteStaticContentHtml: async (path: string) => {
     const m = await import("./seo-content.js");
-    return m.buildStaticNavHtml() + (m.buildRouteStaticH1Html(path) ?? "") + m.buildStaticFooterHtml();
+    let inner = m.buildRouteStaticH1Html(path) ?? "";
+    const articleMatch = /^\/articles\/([^/]+)$/.exec(path);
+    if (articleMatch && !(await seoHolder.articleSlugPublished(decodeURIComponent(articleMatch[1])))) {
+      inner =
+        '<section dir="rtl" aria-label="المقال غير متاح">' +
+        "<h1>المقال غير متاح</h1>" +
+        "<p>ربما تم حذف المقال أو أنه غير منشور بعد — يمكنك العودة لقائمة المقالات.</p>" +
+        "</section>";
+    }
+    return m.buildStaticNavHtml() + inner + m.buildStaticFooterHtml();
   },
 }));
 
@@ -161,7 +196,8 @@ beforeEach(() => {
   fsHolder.stat.mockClear();
   fsHolder.readFile.mockClear();
   seoHolder.state.failResolve = false;
-  for (const fn of [seoHolder.isKnownSpaRoute, seoHolder.isNoindexPath, seoHolder.robotsDirectiveFor, seoHolder.resolveRouteSeo, seoHolder.applySeoToHtml]) {
+  seoHolder.state.missingArticleSlugs = new Set();
+  for (const fn of [seoHolder.isKnownSpaRoute, seoHolder.isNoindexPath, seoHolder.robotsDirectiveFor, seoHolder.resolveRouteSeo, seoHolder.applySeoToHtml, seoHolder.articleSlugPublished]) {
     fn.mockClear();
   }
   courseHolder.state.fail = false;
@@ -333,6 +369,46 @@ describe("spa-handler.coverage — HTML shell lanes", () => {
     expect(body).toContain('<meta name="csp-nonce" content="nonce-123">'); // nonce applied on the 404 lane too
     expect(body).toContain("globalThis.__ENV__=");
     expect(seoHolder.applySeoToHtml).not.toHaveBeenCalled();
+  });
+
+  // ── ✅ OWNER DIRECTIVE (2026-12-27): published articles are OPEN READING;
+  // non-published article slugs answer a real 404 — isolated to the
+  // article-detail lane, every other route untouched. ──
+  it("published article slug → 200 open reading with per-route SEO + canonical Link header", async () => {
+    fsHolder.state.template = TEMPLATE.replace("</body>", "<!--SEO_STATIC_CONTENT--></body>");
+    const res = await makeApp({ nonce: "nonce-123" }).request("/articles/qa-open-reading-test", { headers: HTML_ACCEPT });
+    expect(res.status).toBe(200);
+    expect(seoHolder.articleSlugPublished).toHaveBeenCalledWith("qa-open-reading-test");
+    expect(res.headers.get("x-robots-tag")).toBeNull();
+    expect(res.headers.get("link")).toBe('<https://seo.example/articles/qa-open-reading-test>; rel="canonical"');
+    const body = await res.text();
+    expect(body).toContain("SEO /articles/qa-open-reading-test");
+    expect(body).not.toContain("المقال غير متاح");
+  });
+
+  it("non-published article slug → real HTTP 404 + noindex + «المقال غير متاح» body, no SEO rewrite, no login bounce", async () => {
+    fsHolder.state.template = TEMPLATE.replace("</body>", "<!--SEO_STATIC_CONTENT--></body>");
+    seoHolder.state.missingArticleSlugs = new Set(["qa-draft-never-published"]);
+    const res = await makeApp({ nonce: "nonce-123" }).request("/articles/qa-draft-never-published", { headers: HTML_ACCEPT });
+    expect(res.status).toBe(404);
+    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(res.headers.get("link")).toBeNull();
+    const body = await res.text();
+    expect(body).toContain("المقال غير متاح");
+    expect(body).toContain("ربما تم حذف المقال أو أنه غير منشور بعد");
+    expect(body).not.toContain("<!--SEO_STATIC_CONTENT-->");
+    expect(seoHolder.applySeoToHtml).not.toHaveBeenCalled();
+    // "no login bounce" = the response STAYS on the article URL with a 404
+    // status (asserted above) — the static nav's normal «تسجيل الدخول» item
+    // is part of every prerender block and is not a redirect.
+    expect(body).toContain('aria-label="المقال غير متاح"');
+  });
+
+  it("published course slug is untouched by the article 404 lane (no slug probe fired)", async () => {
+    const res = await makeApp({ nonce: "nonce-123" }).request("/courses/etap-complete-course", { headers: HTML_ACCEPT });
+    expect(res.status).toBe(200);
+    expect(seoHolder.articleSlugPublished).not.toHaveBeenCalled();
+    expect(res.headers.get("link")).toBe('<https://seo.example/courses/etap-complete-course>; rel="canonical"');
   });
 
   it("noindex route (/admin) → 200 + robots directive header + verification tokens passed to the SEO rewriter", async () => {
