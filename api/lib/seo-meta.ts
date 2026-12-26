@@ -25,6 +25,7 @@ import { logger as appLogger } from "./logger.js";
 import {
   CANONICAL_PERSON_NAME,
   CONTACT_EMAIL,
+  HOMEPAGE_FAQS,
   OFFICIAL_LINK_LIST,
   PERSON_ALUMNI_OF,
   PERSON_AR_NAME,
@@ -33,8 +34,10 @@ import {
   PERSON_WORKS_FOR,
   SCHEMA_JOB_TITLE,
   buildHomepageFaqJsonLd,
+  buildRouteStaticH1Html,
 } from "./seo-content.js";
 import { buildYouTubeThumbnailUrl, extractYouTubeId } from "../../src/lib/youtube-url";
+import { parsePipeTableBlock } from "../../src/lib/richtext-tables";
 
 export interface RouteSeo {
   /** <title> text (Arabic-first, bilingual) */
@@ -1208,6 +1211,265 @@ export function jsonLdSafeStringify(obj: unknown): string {
     .replaceAll(">", String.raw`\u003e`)
     .replaceAll("\u2028", String.raw`\u2028`)
     .replaceAll("\u2029", String.raw`\u2029`);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Static prerender blocks (owner brief — step 2): REAL crawlable content in
+// the RAW server HTML of every public route (h1 + first paragraph + course
+// titles / lesson titles + full article text + FAQ questions).
+//
+// WHY NOT BAKED INTO FILES AT BUILD TIME: courses, lessons and articles are
+// LIVE DB data — lesson titles re-sync from the YouTube playlist every few
+// minutes and admin edits publish immediately. Baking HTML at build time
+// would go stale within hours and diverge from what React actually renders.
+// These builders therefore read the SAME 5-minute DB caches the per-route
+// JSON-LD uses, with the exact Arabic H1s pinned as literals. The static
+// block sits inside #root behind the boot splash and React replaces it on
+// mount — JS users never see it (same pattern as the home/about GEO blocks).
+// CSP-safe: no scripts, only inline style attributes. All DB text is
+// entity-escaped — XSS-safe by construction.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function escapeHtmlText(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+const PR_BLOCK_STYLE = "padding:48px 24px;max-width:860px;margin:0 auto;color:#f0f4f8;";
+const PR_H2_STYLE = "font-size:18px;color:#f0f4f8;margin:20px 0 8px;";
+const PR_P_STYLE = "line-height:2;color:#cbd5e1;margin:0 0 12px;";
+const PR_LINK_STYLE = "color:#06b6d4;text-decoration:none;font-weight:600;";
+
+function prerenderSection(title: string, bodyHtml: string): string {
+  return (
+    `<section dir="rtl" aria-label="${escapeHtmlText(title)}" style="${PR_BLOCK_STYLE}">` +
+    `<h1 style="font-size:24px;line-height:1.6;color:#f0f4f8;margin:0 0 16px;">${escapeHtmlText(title)}</h1>` +
+    bodyHtml +
+    `</section>`
+  );
+}
+
+/**
+ * Server-side port of the client's safe text renderer (ArticleDetail
+ * renderContent): markdown-ish blocks → HTML. Supported markers:
+ * "## heading", "- item" lists, "|" pipe-table blocks, blank-line paragraph
+ * splits. All text is entity-escaped — XSS-safe by construction.
+ */
+export function renderArticleContentHtml(content: string): string {
+  if (!content) return "";
+  const blocks = content.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
+  const out: string[] = [];
+  for (const block of blocks) {
+    if (block.startsWith("##")) {
+      out.push(`<h2 style="${PR_H2_STYLE}">${escapeHtmlText(block.replace(/^#+\s*/, ""))}</h2>`);
+      continue;
+    }
+    const table = parsePipeTableBlock(block);
+    if (table) {
+      const th = table.header
+        .map((c) => `<th style="padding:8px 12px;text-align:start;font-weight:600;">${escapeHtmlText(c)}</th>`)
+        .join("");
+      const trs = table.rows
+        .map(
+          (row) =>
+            `<tr style="border-bottom:1px solid rgba(255,255,255,0.08);">` +
+            row.map((c) => `<td style="padding:8px 12px;line-height:1.9;">${escapeHtmlText(c)}</td>`).join("") +
+            `</tr>`
+        )
+        .join("");
+      out.push(
+        `<div style="overflow-x:auto;margin:16px 0;">` +
+        `<table style="width:100%;border-collapse:collapse;font-size:14px;">` +
+        `<thead><tr style="border-bottom:1px solid rgba(255,255,255,0.15);">${th}</tr></thead>` +
+        `<tbody>${trs}</tbody></table></div>`
+      );
+      continue;
+    }
+    const lines = block.split("\n");
+    if (lines.every((line) => line.trim().startsWith("-"))) {
+      const items = lines.map((l) => l.replace(/^-\s*/, "").trim()).filter(Boolean);
+      out.push(
+        `<ul style="padding-inline-start:24px;margin:12px 0;">` +
+        items.map((li) => `<li style="line-height:2;color:#cbd5e1;">${escapeHtmlText(li)}</li>`).join("") +
+        `</ul>`
+      );
+      continue;
+    }
+    out.push(`<p style="${PR_P_STYLE}">${escapeHtmlText(block)}</p>`);
+  }
+  return out.join("");
+}
+
+async function coursesListStaticHtml(): Promise<string> {
+  await loadCourses();
+  const all = courseCache.all;
+  const intro =
+    `<p style="${PR_P_STYLE}">كل كورسات أحمد إيتاب — م. أحمد الباز في مكان واحد: كورس ETAP الشامل من الصفر للاحتراف مجاني بالكامل، ` +
+    `وتدريب عملي بالعربي على DIgSILENT PowerFactory وSKM وPVsyst وتصميم اللوحات الكهربية، يشرحه مهندس يعمل فعليًا على مشاريع شبكات حقيقية، ` +
+    `وكل كورس يختم بشهادة إتمام موثقة قابلة للتحقق.</p>`;
+  const items = all
+    .map((c) => {
+      const name = c.titleAr || c.titleEn;
+      const desc = bestDescription([c.shortDescAr, c.descriptionAr, c.shortDescEn, c.descriptionEn], 220, "");
+      const url = `${BASE_URL}/courses/${encodeURIComponent(c.slug)}`;
+      return (
+        `<h2 style="${PR_H2_STYLE}"><a href="${url}" style="${PR_LINK_STYLE}">${escapeHtmlText(name)}</a></h2>` +
+        (desc ? `<p style="${PR_P_STYLE}">${escapeHtmlText(desc)}</p>` : "") +
+        `<p style="${PR_P_STYLE}">المستوى: ${escapeHtmlText(c.level)} · ${c.isPremium ? "كورس مدفوع" : "مجاني بالكامل"} · المدة: ${c.durationHours} ساعة تقريبًا · <a href="${url}" style="${PR_LINK_STYLE}">صفحة الكورس</a></p>`
+      );
+    })
+    .join("");
+  const empty =
+    all.length === 0
+      ? `<p style="${PR_P_STYLE}">المقررات تُحدَّث باستمرار — كورس ETAP الشامل متاح مجانًا الآن، وكورسات DIgSILENT PowerFactory وSKM وPVsyst وتصميم اللوحات تُضاف تباعًا مع شهادات إتمام موثقة لكل كورس.</p>`
+      : "";
+  return prerenderSection(
+    "كل كورسات أحمد إيتاب — م. أحمد الباز في الهندسة الكهربية وETAP",
+    intro + items + empty
+  );
+}
+
+async function faqStaticHtml(): Promise<string> {
+  await loadFaqs();
+  const items =
+    faqCache.items.length > 0
+      ? faqCache.items
+          .map(
+            (f) =>
+              `<h2 style="${PR_H2_STYLE}">${escapeHtmlText(f.questionAr || f.questionEn)}</h2>` +
+              `<p style="${PR_P_STYLE}">${escapeHtmlText(stripHtml(f.answerAr || f.answerEn, 600))}</p>`
+          )
+          .join("")
+      : HOMEPAGE_FAQS.map(
+          (f) =>
+            `<h2 style="${PR_H2_STYLE}">${escapeHtmlText(f.q)}</h2>` +
+            `<p style="${PR_P_STYLE}">${escapeHtmlText(f.a)}</p>`
+        ).join("");
+  const intro =
+    `<p style="${PR_P_STYLE}">أسئلة الطلبة عن كورسات أحمد إيتاب — م. أحمد الباز: التسجيل والدفع والشهادات والوصول للكورس والدعم. ` +
+    `لو لم تجد سؤالك هنا، تواصل معنا عبر البريد الرسمي ${CONTACT_EMAIL}.</p>`;
+  return prerenderSection("الأسئلة الشائعة عن كورسات أحمد إيتاب — م. أحمد الباز", intro + items);
+}
+
+async function articlesListStaticHtml(): Promise<string> {
+  await loadArticles();
+  const rows = [...articlesCache.bySlug.values()];
+  const intro =
+    `<p style="${PR_P_STYLE}">مقالات أحمد إيتاب — م. أحمد الباز في القوى الكهربية و ETAP والحماية: خطوات عملية من شغل مشاريع حقيقي. ` +
+    `تغطي المقالات تحليل تدفق الأحمال، القصر على الدوائر، تنسيق الريليه، اختيار الكابلات، وسير العمل الهندسي الكامل في ETAP — ` +
+    `بأسلوب هندسي مباشر يبدأ من المشكلة وينتهي بخطوات قابلة للتنفيذ.</p>`;
+  const items = rows
+    .map((a) => {
+      const name = a.titleAr || a.titleEn;
+      const url = `${BASE_URL}/articles/${encodeURIComponent(a.slug)}`;
+      const excerpt = a.excerptAr || stripHtml(a.contentAr, 160);
+      return (
+        `<h2 style="${PR_H2_STYLE}"><a href="${url}" style="${PR_LINK_STYLE}">${escapeHtmlText(name)}</a></h2>` +
+        (excerpt ? `<p style="${PR_P_STYLE}">${escapeHtmlText(excerpt)}</p>` : "") +
+        `<p style="${PR_P_STYLE}"><a href="${url}" style="${PR_LINK_STYLE}">اقرأ المقال كاملًا</a></p>`
+      );
+    })
+    .join("");
+  return prerenderSection(
+    "مقالات أحمد إيتاب — م. أحمد الباز في القوى الكهربية و ETAP",
+    intro + items
+  );
+}
+
+async function articleStaticHtml(slug: string): Promise<string | null> {
+  await loadArticles();
+  const article = articlesCache.bySlug.get(slug);
+  if (!article) return null;
+  const name = article.titleAr || article.titleEn;
+  const excerpt = article.excerptAr || article.excerptEn || "";
+  return (
+    `<section dir="rtl" aria-label="${escapeHtmlText(name)}" style="${PR_BLOCK_STYLE}">` +
+    `<h1 style="font-size:24px;line-height:1.6;color:#f0f4f8;margin:0 0 12px;">${escapeHtmlText(name)}</h1>` +
+    `<p style="${PR_P_STYLE}"><a href="${BASE_URL}/about" style="${PR_LINK_STYLE}">بقلم أحمد إيتاب — م. أحمد الباز</a></p>` +
+    (excerpt
+      ? `<p style="line-height:2;color:#f0f4f8;font-weight:600;margin:0 0 12px;">${escapeHtmlText(excerpt)}</p>`
+      : "") +
+    renderArticleContentHtml(article.contentAr) +
+    `</section>`
+  );
+}
+
+async function courseStaticHtml(slug: string): Promise<string | null> {
+  await loadCourses();
+  const course = courseCache.bySlug.get(slug);
+  if (!course) return null;
+  await loadLessonsForSeo();
+  // Bound the payload: the first 200 published lessons carry the curriculum
+  // signal (the DB loader itself caps at 600 rows).
+  const lessons = (lessonsCache.byCourse.get(course.id) ?? []).slice(0, 200);
+  const name = course.titleAr || course.titleEn;
+  const desc = bestDescription(
+    [course.shortDescAr, course.descriptionAr, course.shortDescEn, course.descriptionEn],
+    300,
+    ""
+  );
+  const lessonItems =
+    lessons.length > 0
+      ? `<h2 style="${PR_H2_STYLE}">حلقات الكورس — بالترتيب</h2>` +
+        `<ul style="padding-inline-start:24px;margin:0 0 16px;">` +
+        lessons
+          .map(
+            (l, i) =>
+              `<li style="line-height:2;color:#cbd5e1;">${i + 1}. ${escapeHtmlText(l.titleAr || l.titleEn)}</li>`
+          )
+          .join("") +
+        `</ul>`
+      : "";
+  return (
+    `<section dir="rtl" aria-label="${escapeHtmlText(name)}" style="${PR_BLOCK_STYLE}">` +
+    `<h1 style="font-size:24px;line-height:1.6;color:#f0f4f8;margin:0 0 12px;">${escapeHtmlText(`${name} مع أحمد إيتاب — م. أحمد الباز`)}</h1>` +
+    `<p style="${PR_P_STYLE}">المدرّب: <a href="${BASE_URL}/about" style="${PR_LINK_STYLE}">أحمد إيتاب — م. أحمد الباز</a></p>` +
+    (desc ? `<p style="${PR_P_STYLE}">${escapeHtmlText(desc)}</p>` : "") +
+    `<p style="${PR_P_STYLE}">${course.isPremium ? "كورس مدفوع مع شهادة إتمام موثقة قابلة للتحقق." : "الكورس مجاني بالكامل مع شهادة إتمام موثقة قابلة للتحقق."}</p>` +
+    lessonItems +
+    `</section>`
+  );
+}
+
+function referencesStaticHtml(): string {
+  const intro =
+    `<p style="${PR_P_STYLE}">مكتبة مراجع هندسية مجانية من أحمد إيتاب — م. أحمد الباز: كتب ومراجع في أنظمة القوى الكهربية وتصميم المحولات والحماية، ` +
+    `وجداول حسابية وملفات AutoCAD تخدم مهندس القوى في العمل اليومي. كل ملف متاح للتحميل المباشر بدون رسوم، ` +
+    `ويكمّل كورس ETAP الشامل بالعربي بأمثلة عملية من مشاريع حقيقية.</p>`;
+  return prerenderSection("المراجع الهندسية", intro);
+}
+
+/**
+ * Raw-HTML prerender block for a public route (owner brief — step 2).
+ * Falls back to the plain static-H1 block when there is no DB content
+ * (unknown slug / DB unavailable). Never throws — SEO must never break
+ * page delivery.
+ */
+export async function buildRouteStaticContentHtml(path: string): Promise<string> {
+  try {
+    if (path === "/courses") return await coursesListStaticHtml();
+    if (path === "/faq") return await faqStaticHtml();
+    if (path === "/articles") return await articlesListStaticHtml();
+    if (path === "/references") return referencesStaticHtml();
+    const courseMatch = COURSE_DETAIL_RE.exec(path);
+    if (courseMatch) {
+      const html = await courseStaticHtml(decodeURIComponent(courseMatch[1]));
+      if (html) return html;
+      return buildRouteStaticH1Html(path) ?? "";
+    }
+    const articleMatch = ARTICLE_DETAIL_RE.exec(path);
+    if (articleMatch) {
+      const html = await articleStaticHtml(decodeURIComponent(articleMatch[1]));
+      if (html) return html;
+      return buildRouteStaticH1Html(path) ?? "";
+    }
+  } catch {
+    // fall through to the plain-H1 fallback below
+  }
+  return buildRouteStaticH1Html(path) ?? "";
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

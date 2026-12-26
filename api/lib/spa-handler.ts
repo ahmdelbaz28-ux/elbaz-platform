@@ -24,10 +24,10 @@ import { createMiddleware } from "hono/factory";
 import {
   buildAboutStaticContentHtml,
   buildHomepageStaticContentHtml,
-  buildRouteStaticH1Html,
 } from "./seo-content.js";
 import {
   applySeoToHtml,
+  buildRouteStaticContentHtml,
   isKnownSpaRoute,
   isNoindexPath,
   resolveRouteSeo,
@@ -226,9 +226,12 @@ export function createSpaHandler(getBuildId: () => string | null) {
       // (seo-meta.ts) is built from the SAME hardcoded strings so schema text
       // == visible text. React replaces the block on mount and renders the
       // identical FAQ from Home.tsx (no hidden/divergent content).
-      // ✅ OWNER BRAND BRIEF (step 3): every OTHER indexable route now gets a
-      // static H1 in the raw HTML too (mirroring the exact Arabic H1 the
-      // React page renders) — crawlers previously saw no H1 outside home.
+      // ✅ OWNER BRAND BRIEF (step 2): every OTHER indexable route now gets a
+      // full prerender block in the raw HTML (h1 + first paragraph + course
+      // titles / lesson titles + full article text + FAQ questions) — built
+      // from the SAME DB caches the React pages read, falling back to the
+      // plain static H1 when there is no DB content. Crawlers previously saw
+      // no content outside home.
       // The marker is consumed on EVERY route so the raw comment never ships.
       html = html.replaceAll(
         "<!--SEO_STATIC_CONTENT-->",
@@ -236,7 +239,7 @@ export function createSpaHandler(getBuildId: () => string | null) {
           ? buildHomepageStaticContentHtml()
           : routePath === "/about"
             ? buildAboutStaticContentHtml()
-            : (buildRouteStaticH1Html(routePath) ?? "")
+            : (await buildRouteStaticContentHtml(routePath))
       );
 
       // ── Unknown SPA paths → real HTTP 404 (soft-404 prevention) ─────────
