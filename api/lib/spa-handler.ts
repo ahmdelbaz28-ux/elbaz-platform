@@ -21,7 +21,7 @@
  */
 
 import { createMiddleware } from "hono/factory";
-import { buildHomepageStaticContentHtml } from "./seo-content.js";
+import { buildHomepageStaticContentHtml, buildRouteStaticH1Html } from "./seo-content.js";
 import {
   applySeoToHtml,
   isKnownSpaRoute,
@@ -216,16 +216,21 @@ export function createSpaHandler(getBuildId: () => string | null) {
       html = html.replaceAll("%%CACHE_BUST%%", process.env.BUILD_ID || "dev");
 
       // ✅ GEO (2026-12-23): inject the static visible GEO block (who-is intro
-      // + FAQ + official links) into the RAW HTML on the HOME route only —
-      // AI crawlers (GPTBot/ClaudeBot/PerplexityBot) don't execute JS, so the
+      // + FAQ + official links) into the RAW HTML on the HOME route — AI
+      // crawlers (GPTBot/ClaudeBot/PerplexityBot) don't execute JS, so the
       // intro/FAQ must exist in the server HTML, and the FAQPage JSON-LD
       // (seo-meta.ts) is built from the SAME hardcoded strings so schema text
-      // == visible text. The marker is consumed on EVERY route so the raw
-      // comment never ships; React replaces the block on mount and renders
-      // the identical FAQ from Home.tsx (no hidden/divergent content).
+      // == visible text. React replaces the block on mount and renders the
+      // identical FAQ from Home.tsx (no hidden/divergent content).
+      // ✅ OWNER BRAND BRIEF (step 3): every OTHER indexable route now gets a
+      // static H1 in the raw HTML too (mirroring the exact Arabic H1 the
+      // React page renders) — crawlers previously saw no H1 outside home.
+      // The marker is consumed on EVERY route so the raw comment never ships.
       html = html.replaceAll(
         "<!--SEO_STATIC_CONTENT-->",
-        routePath === "/" ? buildHomepageStaticContentHtml() : ""
+        routePath === "/"
+          ? buildHomepageStaticContentHtml()
+          : (buildRouteStaticH1Html(routePath) ?? "")
       );
 
       // ── Unknown SPA paths → real HTTP 404 (soft-404 prevention) ─────────

@@ -57,7 +57,10 @@ export interface RouteSeo {
 
 const BASE_URL = "https://ahmedelbaz.qzz.io";
 
-const BRAND_SUFFIX = " | م. أحمد الباز — Eng Ahmed Elbaz";
+// ✅ OWNER BRAND BRIEF (step 3): the unified brand signature — Arabic name
+// + Latin name with a space (per the owner naming rules). Replaces the old
+// person-based suffix " | م. أحمد الباز — Eng Ahmed Elbaz".
+const BRAND_SUFFIX = " | أحمد إيتاب — Ahmed Etap";
 // ─────────────────────────────────────────────────────────────────────────────
 // Route classification
 // ─────────────────────────────────────────────────────────────────────────────
@@ -177,13 +180,13 @@ interface StaticMeta {
 
 const ROUTE_META: Record<string, StaticMeta> = {
   "/": {
-    // ✅ GEO (2026-12-23): title + description lead with the identity the
-    // audience (and AI engines) search for — «أحمد إيتاب / AhmedEtap» — and
-    // the exact specialty terms (Load Flow / Short Circuit / Arc Flash /
-    // SKM / PVsyst). Kept byte-identical to the static defaults in index.html.
-    // ✅ LENGTH PASS (2026-12-23): title 57 chars (≤60 SERP limit) and
-    // description 158 chars (140–160 snippet limit) — no truncation.
-    title: "أحمد إيتاب (AhmedEtap) | كورسات ETAP وهندسة القوى بالعربي",
+    // ✅ OWNER BRAND BRIEF (step 3): title leads with the unified brand
+    // «أحمد إيتاب / Ahmed Etap» (Latin form with a space, per the owner
+    // naming rules) and the specialty terms. Kept byte-identical to the
+    // static defaults in index.html.
+    // ✅ LENGTH PASS: title 58 chars (≤60 SERP limit) and description
+    // 158 chars (140–160 snippet limit) — no truncation.
+    title: "أحمد إيتاب (Ahmed Etap) | كورسات ETAP وهندسة القوى بالعربي",
     description:
       "من هو أحمد إيتاب؟ مهندس قوى كهربية يشرح كورس ETAP بالعربي من الصفر: Load Flow وShort Circuit وArc Flash مع كورسات SKM وPVsyst — شهادات موثقة ووصول مدى الحياة.",
     keywords:
@@ -197,7 +200,7 @@ const ROUTE_META: Record<string, StaticMeta> = {
       "كورسات كهربية مجانية, كورس ETAP بالعربي, كورس SKM PowerFactory, كورس PVSyst, كورسات هندسة القوى, electrical courses online",
   },
   "/articles": {
-    title: `مقالات هندسية في القوى الكهربية وأنظمة ETAP${BRAND_SUFFIX}`,
+    title: `مقالات القوى الكهربية وأنظمة ETAP${BRAND_SUFFIX}`,
     description:
       "مقالات هندسية مبسطة ومنقّحة في الهندسة الكهربية: أنظمة القوى، ETAP، SKM، الحماية الكهربية، تصميم اللوحات ومحطات المحولات — بخطوات عملية من م. أحمد الباز.",
     keywords:
@@ -211,9 +214,9 @@ const ROUTE_META: Record<string, StaticMeta> = {
       "مراجع هندسة كهربية, كتب هندسة كهربية pdf, ملفات هندسية, مراجع قوى كهربية, مراجع ETAP SKM مجانا",
   },
   "/faq": {
-    title: `الأسئلة الشائعة حول الكورسات والشهادات${BRAND_SUFFIX}`,
+    title: `الأسئلة الشائعة حول الكورسات${BRAND_SUFFIX}`,
     description:
-      "إجابات على أكثر الأسئلة شيوعاً حول الكورسات والمدفوعات والشهادات والوصول للمحتوى والدعم الفني في منصة م. أحمد الباز للهندسة الكهربية.",
+      "إجابات على أكثر الأسئلة شيوعاً حول الكورسات والمدفوعات والشهادات والوصول للمحتوى والدعم الفني في منصة أحمد إيتاب للهندسة الكهربية.",
     keywords:
       "أسئلة شائعة, كيف اشترك في الكورس, شهادة موثقة, طرق الدفع, فودافون كاش, انستاباي, دعم فني",
   },
@@ -226,19 +229,19 @@ const ROUTE_META: Record<string, StaticMeta> = {
   "/terms": {
     title: `الشروط والأحكام${BRAND_SUFFIX}`,
     description:
-      "الشروط والأحكام الخاصة باستخدام منصة م. أحمد الباز: حقوق الاستخدام، سياسة الحسابات، والالتزامات المتبادلة بين المنصة والمستخدم.",
+      "الشروط والأحكام الخاصة باستخدام منصة أحمد إيتاب: حقوق الاستخدام، سياسة الحسابات، والالتزامات المتبادلة بين المنصة والمستخدم.",
     keywords: "الشروط والأحكام, terms of service",
   },
   "/privacy": {
     title: `سياسة الخصوصية${BRAND_SUFFIX}`,
     description:
-      "سياسة الخصوصية الخاصة بمنصة م. أحمد الباز: البيانات التي نجمعها، كيف نستخدمها، وكيف نحمي خصوصية مستخدمي المنصة.",
+      "سياسة الخصوصية الخاصة بمنصة أحمد إيتاب: البيانات التي نجمعها، كيف نستخدمها، وكيف نحمي خصوصية مستخدمي المنصة.",
     keywords: "سياسة الخصوصية, privacy policy",
   },
   "/refund": {
     title: `سياسة الاسترداد والاسترجاع${BRAND_SUFFIX}`,
     description:
-      "سياسة الاسترداد الخاصة بمنصة م. أحمد الباز: حالات استرداد قيمة الكورسات، مدة الاسترجاع، وخطوات تقديم طلب الاسترداد.",
+      "سياسة الاسترداد الخاصة بمنصة أحمد إيتاب: حالات استرداد قيمة الكورسات، مدة الاسترجاع، وخطوات تقديم طلب الاسترداد.",
     keywords: "سياسة الاسترداد, استرجاع أموال, refund policy",
   },
 };
@@ -547,8 +550,11 @@ function buildWebSiteJsonLd(): object {
   return {
     "@context": "https://schema.org",
     "@type": "WebSite",
-    name: "منصة م. أحمد الباز — AhmedEtap",
-    alternateName: ["AhmedEtap", "Ahmed Elbaz Courses", "منصة أحمد الباز للهندسة الكهربية"],
+    // ✅ OWNER BRAND BRIEF (step 3): the site entity carries the unified
+    // brand name; alternateName holds canonical variants only (no invented
+    // forms, no retired "منصة أحمد الباز للهندسة الكهربية").
+    name: "أحمد إيتاب — Ahmed Etap",
+    alternateName: ["AhmedEtap", "Ahmed Elbaz", "أحمد الباز", "م. أحمد الباز"],
     url: `${BASE_URL}/`,
     inLanguage: ["ar", "en"],
     potentialAction: {
@@ -566,7 +572,7 @@ function buildCourseItemListJsonLd(all: CourseRow[]): object {
   return {
     "@context": "https://schema.org",
     "@type": "ItemList",
-    name: "كورسات الهندسة الكهربية — م. أحمد الباز",
+    name: "كورسات الهندسة الكهربية — أحمد إيتاب",
     itemListOrder: "https://schema.org/ItemListOrderAscending",
     numberOfItems: all.length,
     itemListElement: all.map((c, i) => ({
@@ -632,7 +638,7 @@ export function buildCourseJsonLd(c: CourseRow, lessonTitles: string[] = []): ob
     keywords: `${name}, ${c.titleEn}, كورس ETAP بالعربي, تعلم ETAP من الصفر, هندسة القوى الكهربية, كورسات كهربية اونلاين`,
     provider: {
       "@type": "EducationalOrganization",
-      name: "منصة م. أحمد الباز",
+      name: "أحمد إيتاب",
       url: `${BASE_URL}/`,
       // ✅ OWNER-APPROVED (2026-12-24): entity-SEO sameAs on every
       // EducationalOrganization block — official profiles from the single
@@ -732,7 +738,7 @@ export function buildVideoItemListJsonLd(
         item: {
           "@type": "VideoObject",
           name,
-          description: `${name} — حلقة من كورس ${courseName} على منصة م. أحمد الباز (المصدر: قناة AhmedEtap على يوتيوب).`,
+          description: `${name} — حلقة من كورس ${courseName} على منصة أحمد إيتاب (المصدر: قناة AhmedEtap على يوتيوب).`,
           thumbnailUrl: buildYouTubeThumbnailUrl(x.videoId, "hq"),
           ...(x.lesson.createdAt ? { uploadDate: new Date(x.lesson.createdAt).toISOString() } : {}),
           embedUrl: `https://www.youtube.com/embed/${x.videoId}`,
@@ -744,7 +750,7 @@ export function buildVideoItemListJsonLd(
             : {}),
           provider: {
             "@type": "EducationalOrganization",
-            name: "منصة م. أحمد الباز",
+            name: "أحمد إيتاب",
             url: `${SEO_BASE_URL}/`,
           },
         },
@@ -784,7 +790,7 @@ export function buildArticleJsonLd(article: ArticleRow, canonical: string): obje
     },
     publisher: {
       "@type": "Organization",
-      name: "منصة م. أحمد الباز",
+      name: "أحمد إيتاب",
       logo: {
         "@type": "ImageObject",
         url: `${SEO_BASE_URL}/logo-circle.png`,
@@ -1015,7 +1021,7 @@ export async function resolveRouteSeo(path: string): Promise<RouteSeo> {
   // Private / utility routes → noindex with simple titles
   if (isNoindexPath(path)) {
     return {
-      title: PRIVATE_TITLES[path] ?? `منصة م. أحمد الباز`,
+      title: PRIVATE_TITLES[path] ?? `أحمد إيتاب`,
       description: "هذه الصفحة خاصة بمستخدمي المنصة ولا تُفهرس في محركات البحث.",
       ogType: "website",
       canonical,

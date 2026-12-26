@@ -183,7 +183,10 @@ export default function ArticleDetail() {
   return (
     <>
       <Seo
-        title={`${title} | منصة الباز`}
+        // ✅ OWNER BRAND BRIEF (step 3): the bare article title — SEO.tsx
+        // appends the unified brand suffix (same as the server-side
+        // `${name}${BRAND_SUFFIX}` rule for article pages).
+        title={title}
         description={excerpt || ""}
       />
 

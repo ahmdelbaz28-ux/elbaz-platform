@@ -119,7 +119,9 @@ describe("buildArticleJsonLd", () => {
       "https://t.me/engahmedetap",
       "https://github.com/ahmedetap",
     ]);
-    expect((out.publisher as Record<string, unknown>)["name"]).toBe("منصة م. أحمد الباز");
+    // ✅ OWNER BRAND BRIEF (step 3): the publisher entity carries the unified
+    // brand name.
+    expect((out.publisher as Record<string, unknown>)["name"]).toBe("أحمد إيتاب");
     expect(out.datePublished).toBe("2026-12-01T10:00:00.000Z");
     expect(out.dateModified).toBe("2026-12-20T10:00:00.000Z");
     expect(out.mainEntityOfPage).toBe("https://ahmedelbaz.qzz.io/articles/etap-guide");

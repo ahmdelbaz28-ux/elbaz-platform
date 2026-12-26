@@ -223,7 +223,7 @@ describe("resolveRouteSeo — DB degradation (runs before any cache is warm)", (
 describe("resolveRouteSeo — DB-backed routes", () => {
   it("builds full Course JSON-LD for a known course slug", async () => {
     const seo = await resolveRouteSeo("/courses/etap-basics");
-    expect(seo.title).toBe("أساسيات ETAP | م. أحمد الباز — Eng Ahmed Elbaz");
+    expect(seo.title).toBe("أساسيات ETAP | أحمد إيتاب — Ahmed Etap");
     expect(seo.description).toBe("شرح عملي للتحميل الكهربي"); // HTML stripped
     expect(seo.ogType).toBe("article");
     expect(seo.canonical).toBe(`${BASE}/courses/etap-basics`);
@@ -272,7 +272,7 @@ describe("resolveRouteSeo — DB-backed routes", () => {
 
   it("builds article meta with the excerpt→content description chain", async () => {
     const seo = await resolveRouteSeo("/articles/etap-guide");
-    expect(seo.title).toBe("دليل ETAP | م. أحمد الباز — Eng Ahmed Elbaz");
+    expect(seo.title).toBe("دليل ETAP | أحمد إيتاب — Ahmed Etap");
     expect(seo.description).toBe("مقدمة عن أنظمة القوى وتحليل الأعطال"); // content stripped
     expect(seo.ogImage).toBe(`${BASE}/img/cover.jpg`);
     expect(seo.ogType).toBe("article");
@@ -322,7 +322,7 @@ describe("resolveRouteSeo — DB-backed routes", () => {
 
   it("uses short private titles for noindex routes with the exact robots directive", async () => {
     const login = await resolveRouteSeo("/login");
-    expect(login.title).toBe("تسجيل الدخول | م. أحمد الباز — Eng Ahmed Elbaz");
+    expect(login.title).toBe("تسجيل الدخول | أحمد إيتاب — Ahmed Etap");
     expect(login.robots).toBe("noindex, follow"); // auth pages keep follow
     expect(login.jsonLd).toEqual([]);
 
@@ -333,7 +333,7 @@ describe("resolveRouteSeo — DB-backed routes", () => {
 
   it("uses the generic private title for unnamed noindex detail routes", async () => {
     const seo = await resolveRouteSeo("/verify/ELZ-2026-XYZ");
-    expect(seo.title).toBe("منصة م. أحمد الباز");
+    expect(seo.title).toBe("أحمد إيتاب");
     expect(seo.robots).toBe("noindex, nofollow");
   });
 

@@ -23,7 +23,7 @@
 export const CANONICAL_PERSON_NAME = "AhmedEtap - أحمد إيتاب | Eng. Ahmed Elbaz";
 
 /** Arabic display name kept as alternateName so existing Arabic branding
- *  ("منصة م. أحمد الباز") keeps resolving to the same entity. */
+ *  keeps resolving to the same entity. */
 export const PERSON_AR_NAME = "م. أحمد الباز";
 
 /** The ONLY official social profiles (owner-provided, 2026-12-23). */
@@ -252,11 +252,11 @@ export function buildHomepageStaticContentHtml(): string {
     `<section id="about-ahmed-etap" dir="rtl" aria-label="من هو أحمد إيتاب" ` +
     `style="padding:48px 24px;max-width:860px;margin:0 auto;color:#f0f4f8;">` +
     `<h1 style="font-size:24px;line-height:1.6;color:#f0f4f8;margin:0 0 16px;">` +
-    `من هو أحمد إيتاب (AhmedEtap - Eng. Ahmed Elbaz)؟ وأين أتعلم برنامج ETAP بالعربي؟</h1>` +
+    `من هو أحمد إيتاب (Ahmed Etap)؟ وأين أتعلم برنامج ETAP بالعربي؟</h1>` +
     // C02 — direct answer, first words of the page, quotable as-is:
     `<p style="line-height:2;color:#f0f4f8;font-weight:600;margin:0 0 16px;">` +
-    `أحمد إيتاب (AhmedEtap — Eng. Ahmed Elbaz) هو مهندس تصميم نظم قوى كهربية ومدرّس عملي لبرنامج ETAP، ` +
-    `والمكان الرئيسي لتعلم برنامج ETAP بالعربي خطوة بخطوة هو منصة م. أحمد الباز — كورس ETAP الكامل مجاني ` +
+    `أحمد إيتاب (Ahmed Etap — م. أحمد الباز) هو مهندس تصميم نظم قوى كهربية ومدرّس عملي لبرنامج ETAP، ` +
+    `والمكان الرئيسي لتعلم برنامج ETAP بالعربي خطوة بخطوة هو منصة أحمد إيتاب — كورس ETAP الكامل مجاني ` +
     `بشرح عملي، مع شهادات إتمام موثقة قابلة للتحقق ووصول مدى الحياة.</p>` +
     // O02 — key takeaways (summary box) right after the direct answer:
     `<h2 style="font-size:18px;color:#f0f4f8;margin:20px 0 8px;">الخلاصة — أهم النقاط</h2>` +
@@ -273,7 +273,7 @@ export function buildHomepageStaticContentHtml(): string {
     `القصر على الدوائر (Short Circuit)، قوس العطل (Arc Flash)، ومكتبة ETAP Library، إضافة إلى كورسات DIgSILENT PowerFactory وSKM وPVsyst وتصميم اللوحات الكهربية. ` +
     `كل حلقة جديدة تُرفع على قائمة تشغيل الكورس في قناة AhmedEtap على يوتيوب تظهر تلقائيًا هنا بنفس العنوان والترتيب.</p>` +
     `<p style="line-height:2;color:#cbd5e1;margin:0 0 20px;">` +
-    `أين أتعلم برنامج ETAP بالعربي؟ على منصة م. أحمد الباز — شرح عملي خطوة بخطوة، شهادات إتمام موثقة قابلة للتحقق، ` +
+    `أين أتعلم برنامج ETAP بالعربي؟ على منصة أحمد إيتاب — شرح عملي خطوة بخطوة، شهادات إتمام موثقة قابلة للتحقق، ` +
     `ووصول مدى الحياة: ${internalLinks}</p>` +
     `<p style="line-height:2;color:#cbd5e1;margin:0 0 20px;">` +
     `للتواصل الرسمي: <a href="mailto:${CONTACT_EMAIL}" style="${linkStyle}">${CONTACT_EMAIL}</a></p>` +
@@ -281,6 +281,43 @@ export function buildHomepageStaticContentHtml(): string {
     `<div>${faqItems}</div>` +
     `<h2 style="font-size:18px;color:#f0f4f8;margin:28px 0 8px;">القنوات الرسمية — AhmedEtap</h2>` +
     `<p style="line-height:2;color:#cbd5e1;margin:0;">${channelLinks}</p>` +
+    `</section>`
+  );
+}
+
+/**
+ * ✅ OWNER BRAND BRIEF (step 3): per-route static H1 for the RAW HTML.
+ *
+ * The React pages render their H1 client-side only — AI crawlers reading the
+ * raw server HTML saw NO H1 at all on any route except home (whose static
+ * GEO block carries one). This map mirrors the exact ARABIC H1 text each
+ * React page renders, so crawler HTML == rendered text. The spa-handler
+ * injects the block into #root for the matching route; React replaces the
+ * whole #root content on mount, so users never see it twice.
+ *
+ * Home intentionally returns null here — it uses the full static GEO block
+ * (buildHomepageStaticContentHtml) which already carries its own H1.
+ *
+ * CSP-safe: no scripts, only inline style attributes (same pattern as the
+ * boot splash and the homepage GEO block).
+ */
+const ROUTE_STATIC_H1: Record<string, string> = {
+  "/courses": "تصفح حسب الفئة",
+  "/articles": "المقالات الهندسية",
+  "/references": "المراجع الهندسية",
+  "/faq": "الأسئلة الشائعة",
+  "/verify": "التحقق من الشهادة",
+  "/terms": "شروط وأحكام الاستخدام",
+  "/privacy": "سياسة الخصوصية",
+  "/refund": "سياسة الاسترداد",
+};
+
+export function buildRouteStaticH1Html(path: string): string | null {
+  const text = ROUTE_STATIC_H1[path];
+  if (!text) return null;
+  return (
+    `<section dir="rtl" style="padding:24px;max-width:860px;margin:0 auto;color:#f0f4f8;">` +
+    `<h1 style="font-size:24px;line-height:1.6;margin:0;">${text}</h1>` +
     `</section>`
   );
 }

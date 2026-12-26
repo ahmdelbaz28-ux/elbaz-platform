@@ -19,6 +19,7 @@ import {
   HOMEPAGE_FAQS,
   buildHomepageFaqJsonLd,
   buildHomepageStaticContentHtml,
+  buildRouteStaticH1Html,
 } from "./seo-content";
 
 describe("HOMEPAGE_FAQS ↔ Home.tsx visible FAQ parity", () => {
@@ -229,5 +230,45 @@ describe("EducationalOrganization JSON-LD (owner brief step 2)", () => {
 
   it("shares the exact alternateName set with the canonical #person block", () => {
     expect(extractOrgBlock()["alternateName"]).toEqual(extractPersonBlock()["alternateName"]);
+  });
+});
+
+describe("buildRouteStaticH1Html — raw-HTML H1 per route (owner brief step 3)", () => {
+  it("mirrors the visible Arabic H1 of each indexable route and stays script-safe", () => {
+    const cases: Array<[string, string]> = [
+      ["/courses", "تصفح حسب الفئة"],
+      ["/articles", "المقالات الهندسية"],
+      ["/references", "المراجع الهندسية"],
+      ["/faq", "الأسئلة الشائعة"],
+      ["/verify", "التحقق من الشهادة"],
+      ["/terms", "شروط وأحكام الاستخدام"],
+      ["/privacy", "سياسة الخصوصية"],
+      ["/refund", "سياسة الاسترداد"],
+    ];
+    for (const [path, text] of cases) {
+      const html = buildRouteStaticH1Html(path);
+      expect(html).not.toBeNull();
+      expect(html!).toContain("<h1");
+      expect(html!).toContain(text);
+      expect(html!).not.toContain("<script");
+    }
+  });
+
+  it("returns null for home (uses the full GEO block), private and dynamic detail routes", () => {
+    expect(buildRouteStaticH1Html("/")).toBeNull();
+    expect(buildRouteStaticH1Html("/login")).toBeNull();
+    expect(buildRouteStaticH1Html("/dashboard")).toBeNull();
+    expect(buildRouteStaticH1Html("/courses/etap-basics")).toBeNull();
+    expect(buildRouteStaticH1Html("/articles/etap-guide")).toBeNull();
+    expect(buildRouteStaticH1Html("/definitely-not-a-route")).toBeNull();
+  });
+
+  it("never carries legacy identity strings", () => {
+    for (const path of ["/courses", "/articles", "/references", "/faq", "/verify", "/terms", "/privacy", "/refund"]) {
+      const html = buildRouteStaticH1Html(path) ?? "";
+      expect(html).not.toContain("منصة م. أحمد الباز");
+      expect(html).not.toContain("AhmedEtap - أحمد إيتاب");
+      expect(html).not.toContain("Eng Ahmed Elbaz");
+    }
   });
 });

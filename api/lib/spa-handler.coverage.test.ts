@@ -41,7 +41,22 @@ vi.mock("node:fs/promises", () => ({ stat: fsHolder.stat, readFile: fsHolder.rea
 
 const seoHolder = vi.hoisted(() => {
   const state = { failResolve: false };
-  const isKnownSpaRoute = vi.fn((path: string) => path === "/" || path === "/courses" || path === "/admin");
+  // ✅ OWNER BRAND BRIEF (step 3): the harness knows every indexable static
+  // route so the raw-HTML H1 injection lane is observable per route.
+  const KNOWN_ROUTES = new Set([
+    "/",
+    "/courses",
+    "/admin",
+    "/articles",
+    "/references",
+    "/faq",
+    "/verify",
+    "/terms",
+    "/privacy",
+    "/refund",
+    "/login",
+  ]);
+  const isKnownSpaRoute = vi.fn((path: string) => KNOWN_ROUTES.has(path));
   const isNoindexPath = vi.fn((path: string) => path === "/admin");
   const robotsDirectiveFor = vi.fn((path: string) => (path === "/admin" ? "noindex, nofollow" : "noindex, follow"));
   const resolveRouteSeo = vi.fn(async (path: string) => {
@@ -376,5 +391,42 @@ describe("spa-handler.coverage — HTML shell lanes", () => {
     const coursesBody = await courses.text();
     expect(coursesBody).not.toContain("<!--SEO_STATIC_CONTENT-->");
     expect(coursesBody).not.toContain('id="about-ahmed-etap"');
+    // ✅ OWNER BRAND BRIEF (step 3): non-home indexable routes get a static
+    // H1 in the raw HTML (mirroring the Arabic H1 the React page renders).
+    expect(coursesBody).toContain("<h1");
+    expect(coursesBody).toContain("تصفح حسب الفئة");
+  });
+
+  it("raw-HTML H1 (step 3): every indexable static route carries its mirrored Arabic H1; home/private/dynamic routes do not", async () => {
+    fsHolder.state.template = TEMPLATE.replace("</body>", "<!--SEO_STATIC_CONTENT--></body>");
+    const app = makeApp();
+
+    const cases: Array<[string, string]> = [
+      ["/courses", "تصفح حسب الفئة"],
+      ["/articles", "المقالات الهندسية"],
+      ["/references", "المراجع الهندسية"],
+      ["/faq", "الأسئلة الشائعة"],
+      ["/verify", "التحقق من الشهادة"],
+      ["/terms", "شروط وأحكام الاستخدام"],
+      ["/privacy", "سياسة الخصوصية"],
+      ["/refund", "سياسة الاسترداد"],
+    ];
+    for (const [path, h1] of cases) {
+      const res = await app.request(path, { headers: HTML_ACCEPT });
+      expect(res.status).toBe(200);
+      const body = await res.text();
+      expect(body).toContain(`<h1`);
+      expect(body).toContain(h1);
+      expect(body).not.toContain("<!--SEO_STATIC_CONTENT-->");
+    }
+
+    // Home uses the full GEO block (its own H1) — no route-H1 section.
+    const home = await app.request("/", { headers: HTML_ACCEPT });
+    const homeBody = await home.text();
+    expect(homeBody).toContain("من هو أحمد إيتاب");
+    // Private routes: no static H1 injection.
+    const login = await app.request("/login", { headers: HTML_ACCEPT });
+    const loginBody = await login.text();
+    expect(loginBody).not.toContain("تصفح حسب الفئة");
   });
 });
