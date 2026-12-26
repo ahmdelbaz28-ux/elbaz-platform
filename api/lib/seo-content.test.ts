@@ -130,3 +130,55 @@ describe("buildHomepageStaticContentHtml", () => {
     expect(raw).not.toContain("AhmedElbazEng");
   });
 });
+
+describe("canonical standalone Person JSON-LD (owner brief step 1)", () => {
+  const raw = readFileSync(new URL("../../index.html", import.meta.url), "utf-8");
+
+  function extractPersonBlock(): Record<string, unknown> {
+    const re = /<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(raw)) !== null) {
+      const parsed = JSON.parse(m[1].trim()) as Record<string, unknown>;
+      if (parsed["@id"] === "https://ahmedelbaz.qzz.io/#person") return parsed;
+    }
+    throw new Error("canonical #person JSON-LD block missing from index.html");
+  }
+
+  it("emits the owner-specified Person entity with the exact name, @id and url", () => {
+    const person = extractPersonBlock();
+    expect(person["@type"]).toBe("Person");
+    expect(person["name"]).toBe("أحمد إيتاب — م. أحمد الباز");
+    expect(person["alternateName"]).toEqual([
+      "Ahmed Etap",
+      "AhmedEtap",
+      "Ahmed Elbaz",
+      "أحمد إيتاب",
+      "أحمد الباز",
+      "م. أحمد الباز",
+    ]);
+    expect(person["url"]).toBe("https://ahmedelbaz.qzz.io/about");
+    expect(person["jobTitle"]).toBe(SCHEMA_JOB_TITLE);
+    expect(person["email"]).toBe(CONTACT_EMAIL);
+    // Real instructor photo — live HTTP 200 verified before adding (owner rule:
+    // never invent an image URL).
+    expect(person["image"]).toBe("https://ahmedelbaz.qzz.io/instructor-ahmed-elbaz.jpg");
+    expect((person["worksFor"] as Record<string, unknown>)["name"]).toBe(
+      "Electrical Power Systems Est. (EPSE)"
+    );
+    expect((person["alumniOf"] as Record<string, unknown>)["name"]).toBe("Mansoura University");
+    for (const term of ["Load Flow", "Short Circuit", "Arc Flash", "Protection Coordination", "DIgSILENT PowerFactory"]) {
+      expect(person["knowsAbout"] as string[]).toContain(term);
+    }
+  });
+
+  it("carries exactly the 5 official social profiles in sameAs (GitHub removal awaits the step-7 owner decision)", () => {
+    const person = extractPersonBlock();
+    expect(person["sameAs"]).toEqual([
+      "https://www.youtube.com/@AhmedEtap",
+      "https://www.facebook.com/engahmedetap/",
+      "https://www.instagram.com/ahmedetap1/",
+      "https://www.tiktok.com/@ahmedetap",
+      "https://t.me/engahmedetap",
+    ]);
+  });
+});
