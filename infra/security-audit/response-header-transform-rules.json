@@ -1,0 +1,28 @@
+{
+  "$comment": "OWNER BRIEF TASK 1 (2026-12-27) — conflicting canonical in the HTTP Link header. Verified source chain: visitor → Cloudflare zone edge (ahmedelbaz.qzz.io, proxied CNAME) → HF Spaces edge → Hono app. The HF edge APPENDS its own rel=canonical (the huggingface.co/space URL) to every response AFTER the app responds — app code cannot prevent it, and the CF worker route (ahmedelbaz.qzz.io/* → hf-proxy) is DANGEROUS (points at a deleted script; the v7 worker's raw hf.space origin fetch would 302-loop; never route it without the origin-host fix). The fix is therefore a zone-level Response Header Transform Rule (free-plan compatible; regex_replace needs Business, so the rule REMOVES the Link header when it contains a huggingface.co entry instead of surgically rewriting it). Verified on the live domain 2026-12-27: no preload/alternate/other entries exist in any Link header across all paths, so removal is lossless; every public page keeps its correct HTML <link rel=canonical> emitted by api/lib/spa-handler.ts.",
+  "phase": "http_response_headers_transform",
+  "zone": "ahmedelbaz.qzz.io",
+  "ruleset_id": "80e7afe21fdb...",
+  "rule": {
+    "id": "eca10d178db044d9933842f57f4d213d",
+    "expression": "http.response.headers[\"link\"][0] contains \"huggingface.co\"",
+    "action": "rewrite",
+    "action_parameters": {
+      "headers": {
+        "Link": { "operation": "remove" }
+      }
+    }
+  },
+  "why_not_the_worker": [
+    "The zone worker route points at script 'hf-proxy' which no longer exists (dangling route → traffic falls through to origin; verified via header fingerprints: origin HSTS with preload, Server: cloudflare, no worker CORS headers).",
+    "The repo worker (worker-v7-hardened.js, commit f368d7c) fetches the origin as a raw hf.space URL; HF edge 302-redirects those to the custom domain → routing the domain to it would create an infinite redirect loop. A working origin fetch needs X-Forwarded-Host (verified: HF edge honors it) or a same-zone CNAME + cf.resolveOverride.",
+    "Deploying any worker script is currently blocked: both the repo secret CLOUDFLARE_API_TOKEN and the operator token return 403 on Workers Scripts upload (workflow runs 51973743993 / 51974208288 failed on f368d7c for exactly this reason).",
+    "regex_replace() in Transform Rules requires a Business plan; the zone is Free.",
+    "A header transform rule adds zero request-path components, has no daily request cap, and reverts instantly (delete the rule)."
+  ],
+  "acceptance_evidence_2026-12-27": {
+    "before": "every path (200 and 404, static files included) shipped 'link: <site-canonical>; rel=\"canonical\", <https://huggingface.co/spaces/ahmdelbaz28/AHMDRTAP>;rel=\"canonical\"'",
+    "after": "0 Link headers on all paths (/, /courses, /courses/etap-complete-course, /articles, both article slugs, /about, /faq, /login, /references, /verify, /terms, /privacy, /refund, /admin, /robots.txt, /sitemap.xml, /llms.txt, /favicon.ico, 404 lanes); HTML <link rel=canonical> intact and path-exact on every indexable page; unknown-article and unknown paths stay 404 with X-Robots-Tag noindex and no external canonical"
+  },
+  "rollback": "DELETE the rule via API: PUT zones/{zone_id}/rulesets/phases/http_response_headers_transform/entrypoint with {\"rules\": []} (or re-apply the /faq-scoped canary from git history). One API call, instant."
+}
