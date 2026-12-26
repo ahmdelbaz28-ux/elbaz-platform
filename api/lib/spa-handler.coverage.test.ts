@@ -83,11 +83,13 @@ vi.mock("./seo-meta.js", () => ({
   robotsDirectiveFor: seoHolder.robotsDirectiveFor,
   resolveRouteSeo: seoHolder.resolveRouteSeo,
   applySeoToHtml: seoHolder.applySeoToHtml,
-  // ✅ OWNER BRAND BRIEF (step 2): the raw-HTML prerender lane. The harness
-  // has no DB, so the mock mirrors the real builder's fallback behavior
-  // (plain static-H1 block from seo-content; "" when the route has none).
-  buildRouteStaticContentHtml: async (path: string) =>
-    await import("./seo-content.js").then((m) => m.buildRouteStaticH1Html(path) ?? ""),
+  // ✅ OWNER BRAND BRIEF (step 2 + step 5): the raw-HTML prerender lane. The
+  // harness has no DB, so the mock mirrors the real builder's fallback
+  // behavior (nav + footer wrapped around the plain static-H1 block).
+  buildRouteStaticContentHtml: async (path: string) => {
+    const m = await import("./seo-content.js");
+    return m.buildStaticNavHtml() + (m.buildRouteStaticH1Html(path) ?? "") + m.buildStaticFooterHtml();
+  },
 }));
 
 const envHolder = vi.hoisted(() => {

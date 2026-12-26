@@ -231,9 +231,12 @@ export default function ArticleDetail() {
             <div className="flex flex-wrap items-center gap-4 text-xs text-text-faint">
               <span className="flex items-center gap-1.5">
                 <User className="h-3.5 w-3.5" />
-                {/* ✅ OWNER BRAND BRIEF (step 5): article byline — the author is
-                    always the engineer (DB authorName wins when present). */}
-                {a.authorName || (isRTL ? "م. أحمد الباز" : "Eng. Ahmed Elbaz")}
+                {/* ✅ OWNER BRAND BRIEF (step 5): the byline on EVERY article is
+                    the unified full name linking /about (the raw-HTML prerender
+                    block carries the same line for crawlers). */}
+                <Link to="/about" className="hover:text-accent-secondary transition-colors">
+                  {isRTL ? "بقلم أحمد إيتاب — م. أحمد الباز" : "By Ahmed Etap — Eng. Ahmed Elbaz"}
+                </Link>
               </span>
               <span className="flex items-center gap-1.5">
                 <Clock className="h-3.5 w-3.5" />

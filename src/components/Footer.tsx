@@ -76,7 +76,9 @@ function localizedFooterLinks(lang: "ar" | "en") {
   const label = (ar: string, en: string) => (lang === "ar" ? ar : en);
   return {
     platform: [
-      { label: label("من نحن", "About"), to: "/about" },
+      // ✅ OWNER BRAND BRIEF (step 5): «عن أحمد إيتاب» is the FIRST item in
+      // the «المنصة» column, linking /about.
+      { label: label("عن أحمد إيتاب", "About"), to: "/about" },
       { label: label("الكورسات", "Courses"), to: "/courses" },
       { label: label("لوحتي", "Dashboard"), to: "/dashboard" },
       { label: label("الدعم الفني", "Support"), to: "/support" },
@@ -253,9 +255,16 @@ export default function Footer() {
         <div className="flex flex-col items-center justify-between gap-3 border-t border-border py-6 sm:flex-row">
           <p className="text-[12px] text-text-secondary">
             © {currentYear}{" "}
-            <span className="text-foreground font-medium">
-              {lang === "ar" ? "أحمد إيتاب — م. أحمد الباز" : "Ahmed Etap — Eng. Ahmed Elbaz"}
-            </span>
+            {/* ✅ OWNER BRAND BRIEF (step 5): the unified signature line links
+                to /about. */}
+            <Link
+              to="/about"
+              className="text-foreground font-medium transition-colors duration-200 hover:text-accent"
+            >
+              {lang === "ar"
+                ? "أحمد إيتاب — م. أحمد الباز · مهندس نظم قوى ومدرّس ETAP"
+                : "Ahmed Etap — Eng. Ahmed Elbaz · Power Systems Engineer & ETAP Instructor"}
+            </Link>
             {lang === "ar" ? " — جميع الحقوق محفوظة" : " — All rights reserved."}
           </p>
           <div className="flex items-center gap-2 text-[11px] text-text-muted">

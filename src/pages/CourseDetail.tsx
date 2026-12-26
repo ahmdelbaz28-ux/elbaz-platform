@@ -1653,10 +1653,10 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
               <h1 className="mt-3 text-2xl font-bold text-[#f0f4f8] lg:text-3xl">
                 {lang === "ar" ? `${title} مع أحمد إيتاب — م. أحمد الباز` : `${title} with Ahmed Etap — Eng. Ahmed Elbaz`}
               </h1>
-              {/* ✅ OWNER BRAND BRIEF (step 5): unified signature line on every
-                  course page (brand — engineer). */}
+              {/* ✅ OWNER BRAND BRIEF (step 5): the trainer line on the course
+                  page — «المدرّب: أحمد إيتاب — م. أحمد الباز». */}
               <p className="mt-2 text-sm font-semibold text-[#06b6d4]">
-                {lang === "ar" ? "أحمد إيتاب — م. أحمد الباز" : "Ahmed Etap — Eng. Ahmed Elbaz"}
+                {lang === "ar" ? "المدرّب: أحمد إيتاب — م. أحمد الباز" : "Instructor: Ahmed Etap — Eng. Ahmed Elbaz"}
               </p>
               <p className="mt-4 leading-relaxed text-[#94a3b8]">{description}</p>
             </div>

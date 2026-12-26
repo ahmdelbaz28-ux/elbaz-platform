@@ -124,7 +124,7 @@ function DesktopNavLinks() {
     { path: "/articles", label: t("المقالات", "Articles"), icon: <Newspaper className="h-3.5 w-3.5" /> },
     { path: "/references", label: t("المراجع", "References"), icon: <FileBox className="h-3.5 w-3.5" /> },
     { path: "/faq", label: t("الأسئلة", "FAQ"), icon: <HelpCircle className="h-3.5 w-3.5" /> },
-    { path: "/about", label: t("من نحن", "About") },
+    { path: "/about", label: t("عن أحمد إيتاب", "About") },
     ...(isAuthenticated ? [{ path: "/documents", label: t("المستندات", "Documents"), icon: <BookMarked className="h-3.5 w-3.5" />, extraClass: "max-2xl:hidden" }] : []),
   ];
 
@@ -344,7 +344,7 @@ function MobileMenu({ close, panelRef }: { readonly close: () => void; readonly 
           { path: "/articles", label: t("المقالات", "Articles"), icon: <Newspaper className="h-5 w-5" /> },
           { path: "/references", label: t("المراجع", "References"), icon: <FileBox className="h-5 w-5" /> },
           { path: "/faq", label: t("الأسئلة الشائعة", "FAQ"), icon: <HelpCircle className="h-5 w-5" /> },
-          { path: "/about", label: t("من نحن", "About"), icon: <Info className="h-5 w-5" /> },
+          { path: "/about", label: t("عن أحمد إيتاب", "About"), icon: <Info className="h-5 w-5" /> },
           ...(isAuthenticated ? [
             { path: "/dashboard", label: t("لوحتي", "Dashboard"), icon: <LayoutDashboard className="h-5 w-5" /> },
             { path: "/wishlist", label: t("المفضلة", "Wishlist"), icon: <Heart className="h-5 w-5" /> },

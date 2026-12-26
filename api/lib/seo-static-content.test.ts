@@ -40,8 +40,11 @@ describe("buildRouteStaticContentHtml (owner brief step 2)", () => {
     expect(html).toContain("التحقق من الشهادة");
   });
 
-  it("returns an empty string (no crash) for unknown detail slugs", async () => {
+  it("renders no content block (nav+footer only) for unknown detail slugs", async () => {
+    // ✅ OWNER BRAND BRIEF (step 5): nav + footer wrap every route block, so
+    // an unknown slug ships the shell chrome with NO <h1> content block.
     const html = await buildRouteStaticContentHtml("/courses/unknown-slug-xyz");
-    expect(html).toBe("");
+    expect(html).not.toContain("<h1");
+    expect(html).toContain("<footer");
   });
 });

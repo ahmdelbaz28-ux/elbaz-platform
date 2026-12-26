@@ -210,6 +210,68 @@ export function buildHomepageFaqJsonLd(): object {
  * CSP-safe: no scripts, only inline style attributes (same pattern the
  * boot splash already uses).
  */
+/**
+ * ✅ OWNER BRAND BRIEF (step 5): raw-HTML nav — the main menu ships in the
+ * SERVER HTML. «عن أحمد إيتاب» → /about is the LAST item before the login
+ * CTA (mirroring the React Navbar). CSP-safe: no scripts, inline styles.
+ */
+export function buildStaticNavHtml(): string {
+  const links = [
+    { href: "/", label: "الرئيسية" },
+    { href: "/courses", label: "الكورسات" },
+    { href: "/articles", label: "المقالات" },
+    { href: "/references", label: "المراجع" },
+    { href: "/faq", label: "الأسئلة الشائعة" },
+  ];
+  const navStyle = "color:#cbd5e1;text-decoration:none;font-weight:600;";
+  return (
+    `<nav dir="rtl" aria-label="القائمة الرئيسية" style="padding:16px 24px;max-width:860px;margin:0 auto;display:flex;flex-wrap:wrap;gap:14px;align-items:center;">` +
+    links.map((l) => `<a href="${l.href}" style="${navStyle}">${l.label}</a>`).join("") +
+    `<a href="/about" style="${navStyle}">عن أحمد إيتاب</a>` +
+    `<a href="/login" style="color:#0a0e17;background:#06b6d4;border-radius:8px;padding:8px 16px;text-decoration:none;font-weight:700;">تسجيل الدخول</a>` +
+    `</nav>`
+  );
+}
+
+/**
+ * ✅ OWNER BRAND BRIEF (step 5): raw-HTML footer — «المنصة» column opens with
+ * «عن أحمد إيتاب» → /about, and the unified signature line
+ * «أحمد إيتاب — م. أحمد الباز · مهندس نظم قوى ومدرّس ETAP» links to /about.
+ * CSP-safe: no scripts, inline styles only.
+ */
+export function buildStaticFooterHtml(): string {
+  const linkStyle = "color:#94a3b8;text-decoration:none;";
+  const platformLinks = [
+    { href: "/about", label: "عن أحمد إيتاب" },
+    { href: "/courses", label: "الكورسات" },
+    { href: "/articles", label: "المقالات" },
+    { href: "/faq", label: "الأسئلة الشائعة" },
+    { href: "/verify", label: "التحقق من الشهادات" },
+  ];
+  const legalLinks = [
+    { href: "/terms", label: "الشروط والأحكام" },
+    { href: "/privacy", label: "سياسة الخصوصية" },
+    { href: "/refund", label: "سياسة الاسترداد" },
+  ];
+  const column = (title: string, items: { href: string; label: string }[]) =>
+    `<div style="min-width:150px;">` +
+    `<h2 style="font-size:12px;color:#f0f4f8;margin:0 0 10px;">${title}</h2>` +
+    `<ul style="list-style:none;padding:0;margin:0;">` +
+    items.map((l) => `<li style="margin:0 0 8px;"><a href="${l.href}" style="${linkStyle}">${l.label}</a></li>`).join("") +
+    `</ul></div>`;
+  return (
+    `<footer dir="rtl" style="border-top:1px solid rgba(255,255,255,0.08);padding:28px 24px;max-width:860px;margin:24px auto 0;">` +
+    `<div style="display:flex;flex-wrap:wrap;gap:28px;justify-content:space-between;">` +
+    column("المنصة", platformLinks) +
+    column("قانوني", legalLinks) +
+    `</div>` +
+    `<p style="line-height:2;color:#cbd5e1;margin:16px 0 0;">` +
+    `<a href="/about" style="color:#06b6d4;text-decoration:none;font-weight:600;">أحمد إيتاب — م. أحمد الباز · مهندس نظم قوى ومدرّس ETAP</a>` +
+    ` — جميع الحقوق محفوظة.</p>` +
+    `</footer>`
+  );
+}
+
 export function buildHomepageStaticContentHtml(): string {
   const linkStyle = "color:#06b6d4;text-decoration:none;font-weight:600;";
   const faqItems = HOMEPAGE_FAQS.map(
@@ -245,7 +307,7 @@ export function buildHomepageStaticContentHtml(): string {
   // quotable, self-contained citation unit — then the takeaways box, then the
   // approved bio. All owner-approved strings stay byte-identical.
   const takeawayStyle = "line-height:2;color:#cbd5e1;margin:4px 0;";
-  return (
+  const sectionHtml = (
     `<section id="about-ahmed-etap" dir="rtl" aria-label="من هو أحمد إيتاب" ` +
     `style="padding:48px 24px;max-width:860px;margin:0 auto;color:#f0f4f8;">` +
     `<h1 style="font-size:24px;line-height:1.6;color:#f0f4f8;margin:0 0 16px;">` +
@@ -280,6 +342,9 @@ export function buildHomepageStaticContentHtml(): string {
     `<p style="line-height:2;color:#cbd5e1;margin:0;">${channelLinks}</p>` +
     `</section>`
   );
+  // ✅ OWNER BRAND BRIEF (step 5): the main menu + footer ship in the raw
+  // HTML too (React replaces #root on mount — JS users never see this).
+  return buildStaticNavHtml() + sectionHtml + buildStaticFooterHtml();
 }
 
 /**
@@ -353,7 +418,7 @@ export function buildAboutStaticContentHtml(): string {
   ]
     .map((l) => `<a href="${l.href}" rel="me noopener" style="${linkStyle}">${l.label}</a>`)
     .join(" · ");
-  return (
+  const sectionHtml = (
     `<section id="about-page-static" dir="rtl" aria-label="من هو أحمد إيتاب" ` +
     `style="padding:48px 24px;max-width:860px;margin:0 auto;color:#f0f4f8;">` +
     `<h1 style="font-size:24px;line-height:1.6;color:#f0f4f8;margin:0 0 16px;">` +
@@ -371,4 +436,6 @@ export function buildAboutStaticContentHtml(): string {
     `<p style="line-height:2;color:#cbd5e1;margin:0;">${channelLinks}</p>` +
     `</section>`
   );
+  // ✅ OWNER BRAND BRIEF (step 5): nav + footer in the raw HTML here too.
+  return buildStaticNavHtml() + sectionHtml + buildStaticFooterHtml();
 }

@@ -35,6 +35,8 @@ import {
   SCHEMA_JOB_TITLE,
   buildHomepageFaqJsonLd,
   buildRouteStaticH1Html,
+  buildStaticFooterHtml,
+  buildStaticNavHtml,
 } from "./seo-content.js";
 import { buildYouTubeThumbnailUrl, extractYouTubeId } from "../../src/lib/youtube-url";
 import { parsePipeTableBlock } from "../../src/lib/richtext-tables";
@@ -1480,8 +1482,16 @@ function referencesStaticHtml(): string {
  * Falls back to the plain static-H1 block when there is no DB content
  * (unknown slug / DB unavailable). Never throws — SEO must never break
  * page delivery.
+ * ✅ OWNER BRAND BRIEF (step 5): the main menu + footer wrap every route's
+ * prerender block so nav/footer exist in the RAW server HTML site-wide
+ * (React replaces #root on mount — JS users never see the static copy).
  */
 export async function buildRouteStaticContentHtml(path: string): Promise<string> {
+  const inner = await buildRouteStaticInnerHtml(path);
+  return buildStaticNavHtml() + inner + buildStaticFooterHtml();
+}
+
+async function buildRouteStaticInnerHtml(path: string): Promise<string> {
   try {
     if (path === "/courses") return await coursesListStaticHtml();
     if (path === "/faq") return await faqStaticHtml();

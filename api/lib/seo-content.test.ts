@@ -23,6 +23,8 @@ import {
   buildHomepageFaqJsonLd,
   buildHomepageStaticContentHtml,
   buildRouteStaticH1Html,
+  buildStaticFooterHtml,
+  buildStaticNavHtml,
 } from "./seo-content";
 
 describe("HOMEPAGE_FAQS ↔ Home.tsx visible FAQ parity", () => {
@@ -314,5 +316,48 @@ describe("buildAboutStaticContentHtml + About.tsx parity (owner brief step 4)", 
 
   it("uses the dedicated /about static block instead of the plain route-H1 map", () => {
     expect(buildRouteStaticH1Html("/about")).toBeNull();
+  });
+});
+
+describe("buildStaticNavHtml / buildStaticFooterHtml (owner brief step 5)", () => {
+  const nav = buildStaticNavHtml();
+  const footer = buildStaticFooterHtml();
+
+  it("nav: «عن أحمد إيتاب» → /about is the last item before the login CTA", () => {
+    expect(nav).toContain("<nav");
+    expect(nav).toContain("عن أحمد إيتاب");
+    const aboutIdx = nav.indexOf('href="/about"');
+    const loginIdx = nav.indexOf('href="/login"');
+    expect(aboutIdx).toBeGreaterThan(-1);
+    expect(loginIdx).toBeGreaterThan(aboutIdx);
+  });
+
+  it("footer: the «المنصة» column opens with عن أحمد إيتاب → /about", () => {
+    expect(footer).toContain("<footer");
+    const platformIdx = footer.indexOf("المنصة");
+    const firstAbout = footer.indexOf('href="/about"');
+    expect(platformIdx).toBeGreaterThan(-1);
+    expect(firstAbout).toBeGreaterThan(platformIdx);
+  });
+
+  it("footer: the unified signature line links /about", () => {
+    expect(footer).toContain(
+      ">أحمد إيتاب — م. أحمد الباز · مهندس نظم قوى ومدرّس ETAP</a>"
+    );
+    expect(footer).not.toContain("<script");
+  });
+
+  it("home + about blocks wrap with nav + footer; no scripts ship", () => {
+    const home = buildHomepageStaticContentHtml();
+    const about = buildAboutStaticContentHtml();
+    for (const html of [home, about]) {
+      expect(html).toContain("<nav");
+      expect(html).toContain("<footer");
+      expect(html).toContain('href="/about"');
+      expect(html).not.toContain("<script");
+    }
+    // nav first, footer last
+    expect(home.indexOf("<nav")).toBe(0);
+    expect(home.lastIndexOf("<footer")).toBeGreaterThan(home.lastIndexOf("</section>"));
   });
 });
