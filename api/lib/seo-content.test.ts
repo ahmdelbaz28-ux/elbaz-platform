@@ -185,7 +185,7 @@ describe("canonical standalone Person JSON-LD (owner brief step 1)", () => {
   });
 });
 
-describe("EducationalOrganization JSON-LD (owner brief step 2)", () => {
+describe("EducationalOrganization JSON-LD (owner brief step 4)", () => {
   const raw = readFileSync(new URL("../../index.html", import.meta.url), "utf-8");
 
   function extractOrgBlock(): Record<string, unknown> {
@@ -198,41 +198,35 @@ describe("EducationalOrganization JSON-LD (owner brief step 2)", () => {
     throw new Error("EducationalOrganization JSON-LD block missing from index.html");
   }
 
-  function extractPersonBlock(): Record<string, unknown> {
-    const re = /<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(raw)) !== null) {
-      const parsed = JSON.parse(m[1].trim()) as Record<string, unknown>;
-      if (parsed["@id"] === "https://ahmedelbaz.qzz.io/#person") return parsed;
-    }
-    throw new Error("canonical #person JSON-LD block missing from index.html");
-  }
-
-  it("carries the owner brand as name with the exact 6 canonical variants", () => {
+  it("is the owner-pinned EXACT JSON (step 4): @id + name + 3 alternateName variants", () => {
     const org = extractOrgBlock();
-    expect(org["name"]).toBe("أحمد إيتاب");
-    expect(org["alternateName"]).toEqual([
-      "Ahmed Etap",
-      "AhmedEtap",
-      "Ahmed Elbaz",
-      "أحمد إيتاب",
-      "أحمد الباز",
-      "م. أحمد الباز",
+    expect(org["@id"]).toBe("https://ahmedelbaz.qzz.io/#organization");
+    expect(org["name"]).toBe("Ahmed Etap — م. أحمد الباز");
+    expect(org["alternateName"]).toEqual(["أحمد إيتاب", "Ahmed Etap", "منصة أحمد إيتاب"]);
+    expect(org["url"]).toBe("https://ahmedelbaz.qzz.io");
+    expect(org["logo"]).toBe("https://ahmedelbaz.qzz.io/logo-circle.png");
+    expect(org["email"]).toBe("ahmedetap@ahmedelbaz.qzz.io");
+    expect(org["sameAs"]).toEqual([
+      "https://www.youtube.com/@AhmedEtap",
+      "https://www.facebook.com/engahmedetap/",
+      "https://www.instagram.com/ahmedetap1/",
+      "https://www.tiktok.com/@ahmedetap",
+      "https://t.me/engahmedetap",
     ]);
   });
 
   it("references the founder by @id — the legacy nested copy is gone", () => {
     const org = extractOrgBlock();
     expect(org["founder"]).toEqual({ "@id": "https://ahmedelbaz.qzz.io/#person" });
-    const orgJson = JSON.stringify(org);
+  });
+
+  it("carries no legacy or invented names anywhere", () => {
+    const orgJson = JSON.stringify(extractOrgBlock());
     expect(orgJson).not.toContain("AhmedEtap - أحمد إيتاب");
     expect(orgJson).not.toContain("منصة م. أحمد الباز");
     expect(orgJson).not.toContain("Eng Ahmed Elbaz");
     expect(orgJson).not.toContain("Eng. Ahmed Elbaz");
-  });
-
-  it("shares the exact alternateName set with the canonical #person block", () => {
-    expect(extractOrgBlock()["alternateName"]).toEqual(extractPersonBlock()["alternateName"]);
+    expect(orgJson).not.toContain("أحمد إيتاب (Ahmed Etap)");
   });
 });
 

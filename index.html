@@ -192,7 +192,7 @@
     <!-- ✅ CANONICAL PERSON (owner brief — step 1): standalone Person entity
          pinned to @id #person, exactly as owner-specified. The
          EducationalOrganization block below references it via founder:
-         {@id: #person} (owner brief — step 2). -->
+         {@id: #person} (owner brief — step 4: owner-pinned EXACT JSON). -->
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -212,50 +212,23 @@
     }
     </script>
 
-    <!-- JSON-LD Structured Data — inlined so search engines can read it -->
+    <!-- ✅ OWNER BRAND BRIEF (step 4): EducationalOrganization — the
+         owner-pinned EXACT JSON (byte-for-byte): @id #organization, name
+         "Ahmed Etap — م. أحمد الباز", 3 alternateName variants, founder →
+         #person, logo, official inbox, and the 5 LIVE official channels.
+         Every provider/publisher elsewhere references THIS node by @id. -->
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
       "@type": "EducationalOrganization",
-      "name": "أحمد إيتاب",
-      "alternateName": [
-        "Ahmed Etap",
-        "AhmedEtap",
-        "Ahmed Elbaz",
-        "أحمد إيتاب",
-        "أحمد الباز",
-        "م. أحمد الباز"
-      ],
+      "@id": "https://ahmedelbaz.qzz.io/#organization",
+      "name": "Ahmed Etap — م. أحمد الباز",
+      "alternateName": ["أحمد إيتاب", "Ahmed Etap", "منصة أحمد إيتاب"],
       "url": "https://ahmedelbaz.qzz.io",
-      "logo": {
-        "@type": "ImageObject",
-        "url": "https://ahmedelbaz.qzz.io/logo-circle.png",
-        "width": 540,
-        "height": 540
-      },
-      "image": "https://ahmedelbaz.qzz.io/logo-circle.png",
-      "description": "من هو أحمد إيتاب؟ مهندس قوى كهربية يشرح ETAP بالعربي من الصفر: Load Flow، Short Circuit، Arc Flash، Library، ومع كورسات DIgSILENT PowerFactory وSKM وPVsyst وتصميم اللوحات — شهادات موثقة ووصول مدى الحياة. Professional electrical engineering courses with verified certificates.",
-      "sameAs": [
-        "https://www.youtube.com/@AhmedEtap",
-        "https://www.facebook.com/engahmedetap/",
-        "https://www.instagram.com/ahmedetap1/",
-        "https://www.tiktok.com/@ahmedetap",
-        "https://t.me/engahmedetap"
-      ],
-      "contactPoint": {
-        "@type": "ContactPoint",
-        "contactType": "customer support",
-        "email": "ahmedetap@ahmedelbaz.qzz.io",
-        "availableLanguage": ["Arabic", "English"]
-      },
+      "logo": "https://ahmedelbaz.qzz.io/logo-circle.png",
       "founder": { "@id": "https://ahmedelbaz.qzz.io/#person" },
-      "makesOffer": {
-        "@type": "AggregateOffer",
-        "lowPrice": "0",
-        "highPrice": "999",
-        "priceCurrency": "EGP",
-        "offerCount": "%%OFFER_COUNT%%"
-      }
+      "email": "ahmedetap@ahmedelbaz.qzz.io",
+      "sameAs": ["https://www.youtube.com/@AhmedEtap", "https://www.facebook.com/engahmedetap/", "https://www.instagram.com/ahmedetap1/", "https://www.tiktok.com/@ahmedetap", "https://t.me/engahmedetap"]
     }
     </script>
 

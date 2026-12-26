@@ -650,13 +650,10 @@ export function buildCourseJsonLd(c: CourseRow, lessonTitles: string[] = []): ob
     educationalCredentialAwarded: "شهادة إتمام موثقة قابلة للتحقق (Verified certificate of completion)",
     keywords: `${name}, ${c.titleEn}, كورس ETAP بالعربي, تعلم ETAP من الصفر, هندسة القوى الكهربية, كورسات كهربية اونلاين`,
     provider: {
-      "@type": "EducationalOrganization",
-      name: "أحمد إيتاب",
-      url: `${BASE_URL}/`,
-      // ✅ OWNER-APPROVED (2026-12-24): entity-SEO sameAs on every
-      // EducationalOrganization block — official profiles from the single
-      // source of truth (seo-content.ts), incl. the official GitHub account.
-      sameAs: OFFICIAL_LINK_LIST,
+      // ✅ OWNER BRAND BRIEF (step 4): every provider REFERENCE points at the
+      // site-wide #organization node (defined once, exactly as owner-specified,
+      // in index.html) instead of re-defining an inline EducationalOrganization.
+      "@id": "https://ahmedelbaz.qzz.io/#organization",
     },
     instructor: {
       "@type": "Person",
@@ -762,9 +759,9 @@ export function buildVideoItemListJsonLd(
             ? { duration: `PT${duration}M` }
             : {}),
           provider: {
-            "@type": "EducationalOrganization",
-            name: "أحمد إيتاب",
-            url: `${SEO_BASE_URL}/`,
+            // ✅ OWNER BRAND BRIEF (step 4): @id reference to the site-wide
+            // #organization node (no inline re-definition).
+            "@id": "https://ahmedelbaz.qzz.io/#organization",
           },
         },
       };

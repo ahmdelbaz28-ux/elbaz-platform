@@ -59,14 +59,18 @@ const officialSet = [
 ];
 const personLd = parsed.find((o) => (o as Record<string, unknown>)["@id"] === "https://ahmedelbaz.qzz.io/#person") as Record<string, unknown>;
 const org = parsed.find((o) => (o as Record<string, unknown>)["@type"] === "EducationalOrganization") as Record<string, unknown>;
-// ✅ OWNER BRAND BRIEF (steps 1+2): canonical Person entity + rewritten org.
+// ✅ OWNER BRAND BRIEF (steps 1+4): canonical Person entity + the owner-pinned
+// EXACT EducationalOrganization JSON (@id #organization, 3 alternateName).
 ok(personLd["name"] === "أحمد إيتاب — م. أحمد الباز", "Person canonical name (step 1)");
 const canonicalVariants = ["Ahmed Etap", "AhmedEtap", "Ahmed Elbaz", "أحمد إيتاب", "أحمد الباز", "م. أحمد الباز"];
 ok(JSON.stringify(personLd["alternateName"]) === JSON.stringify(canonicalVariants), "Person carries the exact 6 canonical variants");
 ok(JSON.stringify(personLd["sameAs"]) === JSON.stringify(officialSet), "Person sameAs == the 5 LIVE social profiles (step 7: dead GitHub removed)");
-ok(org["name"] === "أحمد إيتاب", "Organization brand name (step 2)");
-ok(JSON.stringify(org["alternateName"]) === JSON.stringify(canonicalVariants), "Organization carries the exact 6 canonical variants");
-ok(JSON.stringify(org["founder"]) === JSON.stringify({ "@id": "https://ahmedelbaz.qzz.io/#person" }), "founder → {@id: #person} (step 2)");
+ok(org["@id"] === "https://ahmedelbaz.qzz.io/#organization", "Organization pinned to @id #organization (step 4)");
+ok(org["name"] === "Ahmed Etap — م. أحمد الباز", "Organization carries the owner-pinned name (step 4)");
+ok(JSON.stringify(org["alternateName"]) === JSON.stringify(["أحمد إيتاب", "Ahmed Etap", "منصة أحمد إيتاب"]), "Organization carries the exact 3 owner-pinned variants (step 4)");
+ok(JSON.stringify(org["founder"]) === JSON.stringify({ "@id": "https://ahmedelbaz.qzz.io/#person" }), "founder → {@id: #person} (step 4)");
+ok(org["logo"] === "https://ahmedelbaz.qzz.io/logo-circle.png", "Organization logo (step 4)");
+ok(org["email"] === "ahmedetap@ahmedelbaz.qzz.io", "Organization official inbox (step 4)");
 ok(JSON.stringify(org.sameAs) === JSON.stringify(officialSet), "Organization sameAs == the 5 LIVE official links exactly (step 7)");
 const faqLd = parsed.find((o) => (o as Record<string, unknown>)["@type"] === "FAQPage") as Record<string, unknown>;
 const visibleFaqHtml = buildHomepageStaticContentHtml();

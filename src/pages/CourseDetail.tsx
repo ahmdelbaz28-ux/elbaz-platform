@@ -1314,11 +1314,10 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
     "name": title,
     "description": description,
     "provider": {
-      "@type": "EducationalOrganization",
-      "name": "أحمد إيتاب",
-      // ✅ OWNER BRAND BRIEF (step 7): the dead GitHub profile (HTTP 404,
-      // verified live) removed — sameAs carries reachable targets only.
-      "sameAs": ["https://ahmedelbaz.qzz.io"]
+      // ✅ OWNER BRAND BRIEF (step 4): reference the site-wide #organization
+      // node (defined once, exactly as owner-specified, in index.html)
+      // instead of defining a new inline EducationalOrganization.
+      "@id": "https://ahmedelbaz.qzz.io/#organization"
     },
     "offers": {
       "@type": "Offer",
