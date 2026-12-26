@@ -108,7 +108,9 @@ export function renderLlmsTxt(data: LlmsData): string {
   const lessonsTotal = data.lessons.length;
   const freeCourses = data.courses.filter((c) => !c.isPremium).length;
   const lines: string[] = [
-    "# منصة م. أحمد الباز — كورسات الهندسة الكهربية (ETAP / SKM) | Eng Ahmed Elbaz",
+    // ✅ OWNER BRAND BRIEF (step 6): name-only change — the guide H1 carries
+    // the unified brand (Arabic name + Latin "Ahmed Etap" with a space).
+    "# أحمد إيتاب — كورسات الهندسة الكهربية (ETAP / SKM) | Ahmed Etap",
     "",
     `> منصة تعليمية عربية متخصصة في هندسة القوى الكهربية: كورسات فيديو عملية على ETAP وSKM PowerFactory وPVSyst وتصميم اللوحات — شرح بالعربي (${lessonsTotal} حلقة منشورة)، شهادات إتمام موثقة قابلة للتحقق من ${BASE_URL}/verify، ووصول مدى الحياة. ${freeCourses} كورس مجاني بالكامل — من أبرزها كورس ETAP الكامل الذي يُحدَّث تلقائيًا بكل حلقة جديدة تُرفع على قناة AhmedEtap في يوتيوب.`,
     "",
@@ -124,11 +126,11 @@ export function renderLlmsTxt(data: LlmsData): string {
     // approved bilingual bios VERBATIM + the display headline + the official
     // contact inbox. These exact strings are the entity-grounding facts.
     "## من هو أحمد إيتاب؟ (About — بالعربي)",
-    `> ${DISPLAY_JOB_TITLE} — م. أحمد الباز (أحمد إيتاب — AhmedEtap).`,
+    `> ${DISPLAY_JOB_TITLE} — م. أحمد الباز (أحمد إيتاب — Ahmed Etap).`,
     `> ${PERSON_BIO_AR}`,
     `> التغطية التدريبية العملية بالعربي: تدفق الأحمال (Load Flow)، القصر على الدوائر (Short Circuit)، قوس العطل (Arc Flash)، ومكتبة ETAP Library — إضافة إلى كورسات DIgSILENT PowerFactory وSKM وPVsyst وتصميم اللوحات الكهربية. كل حلقة جديدة تُرفع على قائمة تشغيل الكورس في قناة AhmedEtap على يوتيوب تظهر تلقائيًا هنا بنفس العنوان والترتيب.`,
     "",
-    "## About in English — Who is AhmedEtap?",
+    "## About in English — Who is Ahmed Etap?",
     `> ${CANONICAL_PERSON_NAME} — ${PERSON_BIO_EN}`,
     `> Teaching coverage (Arabic, hands-on): ETAP — Load Flow, Short Circuit, Arc Flash, and the ETAP Library — plus DIgSILENT PowerFactory, SKM and PVsyst courses and electrical panel design. Every new lesson uploaded to the @AhmedEtap YouTube playlist is auto-published here within minutes, with verifiable certificates and lifetime access.`,
     `> Where to learn ETAP in Arabic: ${BASE_URL}/courses — the complete ETAP course is free.`,

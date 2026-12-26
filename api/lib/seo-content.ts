@@ -18,9 +18,11 @@
  *   retired everywhere.
  */
 
-/** Canonical identity string — used consistently across JSON-LD, meta tags,
- *  llms.txt and the static intro block. Arabic-first, handle + English name. */
-export const CANONICAL_PERSON_NAME = "AhmedEtap - أحمد إيتاب | Eng. Ahmed Elbaz";
+/** ✅ OWNER BRAND BRIEF (step 6): canonical identity string — used
+ *  consistently across JSON-LD, meta tags and llms.txt. Byte-identical to the
+ *  standalone #person JSON-LD name in index.html (owner brief step 1):
+ *  brand name — engineer name. */
+export const CANONICAL_PERSON_NAME = "أحمد إيتاب — م. أحمد الباز";
 
 /** Arabic display name kept as alternateName so existing Arabic branding
  *  keeps resolving to the same entity. */

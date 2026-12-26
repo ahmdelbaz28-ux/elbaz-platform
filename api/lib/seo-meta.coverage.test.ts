@@ -280,8 +280,8 @@ describe("resolveRouteSeo — DB-backed routes", () => {
     // publisher), BreadcrumbList follows.
     const article = seo.jsonLd[0] as Record<string, unknown>;
     expect(article["@type"]).toBe("Article");
-    // ✅ GEO (2026-12-23): canonical identity string (seo-content.ts).
-    expect((article.author as Record<string, unknown>)["name"]).toBe("AhmedEtap - أحمد إيتاب | Eng. Ahmed Elbaz");
+    // ✅ OWNER BRAND BRIEF (step 6): canonical identity string (seo-content.ts).
+    expect((article.author as Record<string, unknown>)["name"]).toBe("أحمد إيتاب — م. أحمد الباز");
     const breadcrumb = seo.jsonLd[1] as Record<string, unknown>;
     expect(breadcrumb["@type"]).toBe("BreadcrumbList");
   });

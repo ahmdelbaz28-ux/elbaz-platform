@@ -71,7 +71,10 @@ function fixture(): LlmsData {
 describe("renderLlmsTxt — short guide", () => {
   it("starts with the platform H1 and a summary blockquote", () => {
     const out = renderLlmsTxt(fixture());
-    expect(out.startsWith("# منصة م. أحمد الباز")).toBe(true);
+    // ✅ OWNER BRAND BRIEF (step 6): unified brand H1.
+    expect(out.startsWith("# أحمد إيتاب")).toBe(true);
+    expect(out).toContain("Ahmed Etap");
+    expect(out).not.toContain("منصة م. أحمد الباز");
     expect(out).toContain("> منصة تعليمية عربية");
   });
 
@@ -101,11 +104,12 @@ describe("renderLlmsTxt — short guide", () => {
   it("presents the identity bilingually with the official channels only (GEO 2026-12-23)", () => {
     const out = renderLlmsTxt(fixture());
     // Bilingual: English about section answers "who is / where to learn".
-    expect(out).toContain("About in English — Who is AhmedEtap?");
+    expect(out).toContain("About in English — Who is Ahmed Etap?");
     expect(out).toContain("Where to learn ETAP in Arabic");
     expect(out).toContain("Load Flow");
-    // Identity string unified.
-    expect(out).toContain("AhmedEtap - أحمد إيتاب | Eng. Ahmed Elbaz");
+    // Identity string unified (owner brand brief step 6).
+    expect(out).toContain("أحمد إيتاب — م. أحمد الباز");
+    expect(out).not.toContain("AhmedEtap - أحمد إيتاب");
     // ONLY the official profiles — retired/dead handles must never return.
     expect(out).toContain("youtube.com/@AhmedEtap");
     expect(out).toContain("facebook.com/engahmedetap/");

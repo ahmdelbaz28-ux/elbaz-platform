@@ -98,7 +98,7 @@ for (const ua of ["GPTBot", "OAI-SearchBot", "Google-Extended", "PerplexityBot",
 ok(robots.includes("Sitemap: https://ahmedelbaz.qzz.io/sitemap.xml"), "robots.txt declares the sitemap");
 
 const llms = renderLlmsTxt({ courses: [], lessons: [], articles: [], faqs: [] });
-ok(llms.includes("About in English — Who is AhmedEtap?"), "llms.txt bilingual (English section)");
+ok(llms.includes("About in English — Who is Ahmed Etap?"), "llms.txt bilingual (English section)");
 ok(officialSet.every((l) => llms.includes(l)), "llms.txt lists all 6 official profile links (incl. GitHub)");
 ok(llms.includes("https://github.com/ahmedetap/AhmedEtap"), "llms.txt carries the official AhmedEtap reference repository");
 ok(!llms.includes("AhmedElbazEng") && !llms.includes("linkedin.com"), "llms.txt has no retired/dead links");

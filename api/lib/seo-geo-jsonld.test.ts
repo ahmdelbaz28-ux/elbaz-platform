@@ -110,7 +110,9 @@ describe("buildArticleJsonLd", () => {
     // ✅ GEO (2026-12-23): identity unified — canonical person name + the
     // ONLY official profiles (sameAs), no retired @AhmedElbazEng links.
     // ✅ ENTITY-SEO (2026-12-24): official GitHub account appended.
-    expect((out.author as Record<string, unknown>)["name"]).toBe("AhmedEtap - أحمد إيتاب | Eng. Ahmed Elbaz");
+    // ✅ OWNER BRAND BRIEF (step 6): canonical person identity — brand name —
+    // engineer name, byte-identical to the #person JSON-LD in index.html.
+    expect((out.author as Record<string, unknown>)["name"]).toBe("أحمد إيتاب — م. أحمد الباز");
     expect((out.author as Record<string, unknown>)["sameAs"]).toEqual([
       "https://www.youtube.com/@AhmedEtap",
       "https://www.facebook.com/engahmedetap/",
@@ -141,7 +143,7 @@ describe("buildCourseJsonLd — GEO enrichment", () => {
   it("resolves the instructor to the canonical identity + official sameAs", () => {
     const out = buildCourseJsonLd(courseRowFixture()) as Record<string, unknown>;
     const instructor = out.instructor as Record<string, unknown>;
-    expect(instructor["name"]).toBe("AhmedEtap - أحمد إيتاب | Eng. Ahmed Elbaz");
+    expect(instructor["name"]).toBe("أحمد إيتاب — م. أحمد الباز");
     expect(instructor["alternateName"]).toBe("م. أحمد الباز");
     expect(instructor["sameAs"]).toContain("https://www.youtube.com/@AhmedEtap");
     expect(instructor["sameAs"]).toContain("https://t.me/engahmedetap");
