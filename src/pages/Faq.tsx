@@ -167,7 +167,7 @@ export default function Faq() {
   return (
     <>
       <Seo
-        title={lang === "ar" ? "الأسئلة الشائعة | منصة الباز" : "FAQ | Elbaz Platform"}
+        title={lang === "ar" ? "الأسئلة الشائعة حول الكورسات" : "Frequently Asked Questions"}
         description={lang === "ar" ? "إجابات على أكثر الأسئلة شيوعاً حول الكورسات والمدفوعات والشهادات" : "Answers to the most common questions about courses, payments, and certificates"}
       />
       <div className="min-h-screen bg-background pt-16 text-foreground">

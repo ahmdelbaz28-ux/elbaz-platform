@@ -318,7 +318,7 @@ export default function References() {
   return (
     <>
       <Seo
-        title={lang === "ar" ? "المراجع | منصة الباز" : "References | Elbaz Platform"}
+        title={lang === "ar" ? "المراجع الهندسية والملفات المجانية" : "Engineering References"}
         description={lang === "ar"
           ? "مكتبة المراجع الهندسية — كتب PDF، جداول Excel، ملفات AutoCAD، وأكثر"
           : "Engineering reference library — PDF books, Excel spreadsheets, AutoCAD files, and more"}

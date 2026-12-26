@@ -349,7 +349,7 @@ export default function Documents() {
   return (
     <>
       <Seo
-        title={lang === "ar" ? "المستندات | منصة الباز" : "Documents | Elbaz Platform"}
+        title={lang === "ar" ? "مستنداتي" : "My Documents"}
         description={
           lang === "ar"
             ? "مكتبة المستندات الهندسية — كتب PDF، جداول Excel، ملفات AutoCAD، وعروض تقديمية للطلاب"

@@ -171,7 +171,7 @@ export default function Articles() {
   return (
     <>
       <Seo
-        title={isRTL ? "المقالات | منصة الباز" : "Articles | Elbaz Platform"}
+        title={isRTL ? "مقالات القوى الكهربية وأنظمة ETAP" : "Engineering Articles"}
         description={
           isRTL
             ? "مقالات هندسية متخصصة — تحليل أنظمة القدرة، برامج المحاكاة الكهربائية مثل ETAP وPowerFactory، ودروس تطبيقية للمهندسين"
