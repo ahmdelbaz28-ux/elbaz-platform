@@ -45,6 +45,7 @@ const seoHolder = vi.hoisted(() => {
   // route so the raw-HTML H1 injection lane is observable per route.
   const KNOWN_ROUTES = new Set([
     "/",
+    "/about",
     "/courses",
     "/admin",
     "/articles",
@@ -428,5 +429,14 @@ describe("spa-handler.coverage — HTML shell lanes", () => {
     const login = await app.request("/login", { headers: HTML_ACCEPT });
     const loginBody = await login.text();
     expect(loginBody).not.toContain("تصفح حسب الفئة");
+
+    // ✅ OWNER BRAND BRIEF (step 4): /about carries the full static entity
+    // block (H1 + approved bio + official links) in the raw HTML.
+    const about = await app.request("/about", { headers: HTML_ACCEPT });
+    const aboutBody = await about.text();
+    expect(aboutBody).toContain('id="about-page-static"');
+    expect(aboutBody).toContain("من هو أحمد إيتاب (Ahmed Etap)؟");
+    expect(aboutBody).toContain("جامعة المنصورة");
+    expect(aboutBody).toContain("https://github.com/ahmedetap");
   });
 });

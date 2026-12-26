@@ -333,6 +333,8 @@ app.get("/sitemap.xml", async (c) => {
 
     const staticUrls = [
       { loc: `${baseUrl}/`, priority: "1", changefreq: "weekly", lastmod: now },
+      // ✅ OWNER BRAND BRIEF (step 4): the /about entity page.
+      { loc: `${baseUrl}/about`, priority: "0.8", changefreq: "monthly", lastmod: now },
       { loc: `${baseUrl}/courses`, priority: "0.9", changefreq: "weekly", lastmod: now },
       { loc: `${baseUrl}/articles`, priority: "0.6", changefreq: "weekly", lastmod: now },
       { loc: `${baseUrl}/references`, priority: "0.6", changefreq: "weekly", lastmod: now },

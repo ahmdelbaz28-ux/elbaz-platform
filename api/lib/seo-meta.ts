@@ -92,6 +92,7 @@ const NOINDEX_ROUTES = new Set([
  */
 const STATIC_ROUTES = new Set([
   "/",
+  "/about",
   "/courses",
   "/articles",
   "/references",
@@ -191,6 +192,16 @@ const ROUTE_META: Record<string, StaticMeta> = {
       "من هو أحمد إيتاب؟ مهندس قوى كهربية يشرح كورس ETAP بالعربي من الصفر: Load Flow وShort Circuit وArc Flash مع كورسات SKM وPVsyst — شهادات موثقة ووصول مدى الحياة.",
     keywords:
       "أحمد إيتاب, AhmedEtap, م أحمد الباز, كورس ETAP بالعربي, تعلم ETAP, Load Flow, Short Circuit, Arc Flash, كورس SKM, DIgSILENT PowerFactory, PVSyst, هندسة قوى كهربية, كورسات كهربية, electrical engineering courses, Ahmed Elbaz",
+  },
+  "/about": {
+    // ✅ OWNER BRAND BRIEF (step 4): the entity landing page (Person url →
+    // /about). Title text carries no "أحمد إيتاب" so the client SEO component's
+    // suffix append stays byte-identical to this raw-HTML title.
+    title: `من نحن — من هو م. أحمد الباز؟${BRAND_SUFFIX}`,
+    description:
+      "من هو أحمد إيتاب (Ahmed Etap)؟ م. أحمد الباز — مهندس تصميم نظم قوى كهربية ومدرّس عملي لبرنامج ETAP بالعربي: Load Flow وShort Circuit وArc Flash — شهادات موثقة وخبرة مشاريع حقيقية.",
+    keywords:
+      "من نحن, من هو أحمد إيتاب, من هو Ahmed Etap, م. أحمد الباز, أحمد الباز, مدرس ETAP, كورس ETAP بالعربي",
   },
   "/courses": {
     title: `جميع الكورسات والكورسات المجانية${BRAND_SUFFIX}`,

@@ -321,3 +321,55 @@ export function buildRouteStaticH1Html(path: string): string | null {
     `</section>`
   );
 }
+
+/**
+ * ✅ OWNER BRAND BRIEF (step 4): static RAW-HTML entity block for /about —
+ * the canonical landing page of the #person entity (Person JSON-LD "url" →
+ * /about). AI crawlers that skip JS read the owner-approved bio, headline,
+ * official inbox and channels directly from the server HTML; React renders
+ * the SAME facts on mount (src/pages/About.tsx — parity-guarded by
+ * seo-content.test.ts so the two can never drift).
+ *
+ * CSP-safe: no scripts, only inline style attributes (same pattern as the
+ * homepage GEO block).
+ */
+export function buildAboutStaticContentHtml(): string {
+  const linkStyle = "color:#06b6d4;text-decoration:none;font-weight:600;";
+  const internalLinks = [
+    { href: "/courses", label: "جميع الكورسات — كورس ETAP الكامل مجاني" },
+    { href: "/articles", label: "المقالات الهندسية" },
+    { href: "/faq", label: "الأسئلة الشائعة" },
+    { href: "/verify", label: "التحقق من الشهادات" },
+  ]
+    .map((l) => `<a href="${l.href}" style="${linkStyle}">${l.label}</a>`)
+    .join(" · ");
+  const channelLinks = [
+    { href: OFFICIAL_LINKS.youtube, label: "YouTube — @AhmedEtap" },
+    { href: OFFICIAL_LINKS.facebook, label: "Facebook" },
+    { href: OFFICIAL_LINKS.instagram, label: "Instagram" },
+    { href: OFFICIAL_LINKS.tiktok, label: "TikTok" },
+    { href: OFFICIAL_LINKS.telegram, label: "Telegram" },
+    { href: OFFICIAL_LINKS.github, label: "GitHub — الحساب الرسمي" },
+    { href: OFFICIAL_LINKS.githubRepo, label: "GitHub — الريبو المرجعي AhmedEtap" },
+  ]
+    .map((l) => `<a href="${l.href}" rel="me noopener" style="${linkStyle}">${l.label}</a>`)
+    .join(" · ");
+  return (
+    `<section id="about-page-static" dir="rtl" aria-label="من هو أحمد إيتاب" ` +
+    `style="padding:48px 24px;max-width:860px;margin:0 auto;color:#f0f4f8;">` +
+    `<h1 style="font-size:24px;line-height:1.6;color:#f0f4f8;margin:0 0 16px;">` +
+    `من هو أحمد إيتاب (Ahmed Etap)؟</h1>` +
+    `<p style="line-height:2;color:#f0f4f8;font-weight:600;margin:0 0 16px;">` +
+    `أحمد إيتاب (Ahmed Etap — م. أحمد الباز) هو مهندس تصميم نظم قوى كهربية ومدرّس عملي لبرنامج ETAP بالعربي — ` +
+    `تدريب عملي يغطي تدفق الأحمال (Load Flow) والقصر على الدوائر (Short Circuit) وقوس العطل (Arc Flash) ومكتبة ETAP Library، ` +
+    `من مهندس يعمل فعليًا على مشاريع شبكات حقيقية في المملكة العربية السعودية.</p>` +
+    `<p style="line-height:2;color:#06b6d4;font-weight:600;margin:0 0 12px;">${DISPLAY_JOB_TITLE}</p>` +
+    `<p style="line-height:2;color:#cbd5e1;margin:0 0 12px;">${PERSON_BIO_AR}</p>` +
+    `<p style="line-height:2;color:#cbd5e1;margin:0 0 20px;">روابط سريعة: ${internalLinks}</p>` +
+    `<p style="line-height:2;color:#cbd5e1;margin:0 0 20px;">` +
+    `للتواصل الرسمي: <a href="mailto:${CONTACT_EMAIL}" style="${linkStyle}">${CONTACT_EMAIL}</a></p>` +
+    `<h2 style="font-size:18px;color:#f0f4f8;margin:28px 0 8px;">القنوات الرسمية — أحمد إيتاب</h2>` +
+    `<p style="line-height:2;color:#cbd5e1;margin:0;">${channelLinks}</p>` +
+    `</section>`
+  );
+}

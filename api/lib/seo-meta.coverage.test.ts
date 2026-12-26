@@ -346,6 +346,16 @@ describe("resolveRouteSeo — DB-backed routes", () => {
     expect(terms.title).toContain("الشروط والأحكام");
   });
 
+  it("serves the /about entity route meta (owner brief step 4)", async () => {
+    const about = await resolveRouteSeo("/about");
+    expect(about.title).toBe("من نحن — من هو م. أحمد الباز؟ | أحمد إيتاب — Ahmed Etap");
+    expect(about.description).toContain("من هو أحمد إيتاب (Ahmed Etap)؟");
+    expect(about.canonical).toBe(`${BASE}/about`);
+    expect(about.ogType).toBe("website");
+    // indexable (not in NOINDEX_ROUTES)
+    expect(about.robots).toBeUndefined();
+  });
+
   it("falls back to the home meta for unknown slugs and unknown paths", async () => {
     const unknownCourse = await resolveRouteSeo("/courses/not-in-db");
     expect(unknownCourse.ogType).toBe("website");

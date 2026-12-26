@@ -64,6 +64,7 @@ function DeferredChatBot() {
 const Courses = lazy(() => import("./pages/Courses").then(m => ({ default: m.default })));
 const CourseDetail = lazy(() => import("./pages/CourseDetail").then(m => ({ default: m.default })));
 const References = lazy(() => import("./pages/References").then(m => ({ default: m.default })));
+const About = lazy(() => import("./pages/About").then(m => ({ default: m.default })));
 const Faq = lazy(() => import("./pages/Faq").then(m => ({ default: m.default })));
 const Wishlist = lazy(() => import("./pages/Wishlist").then(m => ({ default: m.default })));
 const LearningJourney = lazy(() => import("./pages/LearningJourney").then(m => ({ default: m.default })));
@@ -306,6 +307,7 @@ export default function App() {
                 <Route path="/reset-password" element={<ResetPassword />} />
                 <Route path="/verify-email" element={<VerifyEmail />} />
                 <Route path="/" element={<Home />} />
+                <Route path="/about" element={<About />} />
                 <Route path="/courses" element={<Courses />} />
                 <Route path="/courses/:slug" element={<CourseDetail />} />
                 <Route path="/articles" element={<Articles />} />

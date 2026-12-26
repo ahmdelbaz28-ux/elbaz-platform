@@ -76,6 +76,7 @@ function localizedFooterLinks(lang: "ar" | "en") {
   const label = (ar: string, en: string) => (lang === "ar" ? ar : en);
   return {
     platform: [
+      { label: label("من نحن", "About"), to: "/about" },
       { label: label("الكورسات", "Courses"), to: "/courses" },
       { label: label("لوحتي", "Dashboard"), to: "/dashboard" },
       { label: label("الدعم الفني", "Support"), to: "/support" },

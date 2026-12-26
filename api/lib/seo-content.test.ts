@@ -15,8 +15,11 @@ import {
   CONTACT_EMAIL,
   DISPLAY_JOB_TITLE,
   OFFICIAL_LINK_LIST,
+  PERSON_BIO_AR,
+  PERSON_BIO_EN,
   SCHEMA_JOB_TITLE,
   HOMEPAGE_FAQS,
+  buildAboutStaticContentHtml,
   buildHomepageFaqJsonLd,
   buildHomepageStaticContentHtml,
   buildRouteStaticH1Html,
@@ -270,5 +273,48 @@ describe("buildRouteStaticH1Html — raw-HTML H1 per route (owner brief step 3)"
       expect(html).not.toContain("AhmedEtap - أحمد إيتاب");
       expect(html).not.toContain("Eng Ahmed Elbaz");
     }
+  });
+});
+
+describe("buildAboutStaticContentHtml + About.tsx parity (owner brief step 4)", () => {
+  const aboutHtml = buildAboutStaticContentHtml();
+  const aboutSource = readFileSync(new URL("../../src/pages/About.tsx", import.meta.url), "utf-8");
+
+  it("renders the entity page: H1, approved bio, headline, inbox and official links", () => {
+    expect(aboutHtml).toContain("من هو أحمد إيتاب (Ahmed Etap)؟");
+    expect(aboutHtml).toContain(PERSON_BIO_AR);
+    expect(aboutHtml).toContain(DISPLAY_JOB_TITLE);
+    expect(aboutHtml).toContain(CONTACT_EMAIL);
+    expect(aboutHtml).toContain(`mailto:${CONTACT_EMAIL}`);
+    for (const link of OFFICIAL_LINK_LIST) {
+      expect(aboutHtml).toContain(link);
+    }
+    // The official reference repository (llms.txt contract) is exposed too.
+    expect(aboutHtml).toContain("https://github.com/ahmedetap/AhmedEtap");
+    expect(aboutHtml).toContain('id="about-page-static"');
+    expect(aboutHtml).not.toContain("<script");
+    expect(aboutHtml).not.toContain("منصة م. أحمد الباز");
+    expect(aboutHtml).not.toContain("AhmedEtap - أحمد إيتاب");
+    expect(aboutHtml).not.toContain("Eng Ahmed Elbaz");
+  });
+
+  it("keeps the React About page byte-identical on the shared identity facts", () => {
+    expect(aboutSource).toContain("من هو أحمد إيتاب (Ahmed Etap)؟");
+    expect(aboutSource).toContain(PERSON_BIO_AR);
+    expect(aboutSource).toContain(PERSON_BIO_EN);
+    expect(aboutSource).toContain(DISPLAY_JOB_TITLE);
+    expect(aboutSource).toContain(CONTACT_EMAIL);
+    for (const link of OFFICIAL_LINK_LIST) {
+      expect(aboutSource).toContain(link);
+    }
+    // The React page renders the same canonical title text as the server
+    // ROUTE_META["/about"] (SEO.tsx appends the shared brand suffix).
+    expect(aboutSource).toContain("من نحن — من هو م. أحمد الباز؟");
+    expect(aboutSource).not.toContain("منصة الباز");
+    expect(aboutSource).not.toContain("منصة م. أحمد الباز");
+  });
+
+  it("uses the dedicated /about static block instead of the plain route-H1 map", () => {
+    expect(buildRouteStaticH1Html("/about")).toBeNull();
   });
 });

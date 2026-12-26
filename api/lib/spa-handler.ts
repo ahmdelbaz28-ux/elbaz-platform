@@ -21,7 +21,11 @@
  */
 
 import { createMiddleware } from "hono/factory";
-import { buildHomepageStaticContentHtml, buildRouteStaticH1Html } from "./seo-content.js";
+import {
+  buildAboutStaticContentHtml,
+  buildHomepageStaticContentHtml,
+  buildRouteStaticH1Html,
+} from "./seo-content.js";
 import {
   applySeoToHtml,
   isKnownSpaRoute,
@@ -230,7 +234,9 @@ export function createSpaHandler(getBuildId: () => string | null) {
         "<!--SEO_STATIC_CONTENT-->",
         routePath === "/"
           ? buildHomepageStaticContentHtml()
-          : (buildRouteStaticH1Html(routePath) ?? "")
+          : routePath === "/about"
+            ? buildAboutStaticContentHtml()
+            : (buildRouteStaticH1Html(routePath) ?? "")
       );
 
       // ── Unknown SPA paths → real HTTP 404 (soft-404 prevention) ─────────
