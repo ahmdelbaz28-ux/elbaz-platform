@@ -1316,9 +1316,9 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
     "provider": {
       "@type": "EducationalOrganization",
       "name": "أحمد إيتاب",
-      // ✅ OWNER-APPROVED (2026-12-24): sameAs as an array — keeps the
-      // existing site link and adds the official GitHub account (entity SEO).
-      "sameAs": ["https://ahmedelbaz.qzz.io", "https://github.com/ahmedetap"]
+      // ✅ OWNER BRAND BRIEF (step 7): the dead GitHub profile (HTTP 404,
+      // verified live) removed — sameAs carries reachable targets only.
+      "sameAs": ["https://ahmedelbaz.qzz.io"]
     },
     "offers": {
       "@type": "Offer",

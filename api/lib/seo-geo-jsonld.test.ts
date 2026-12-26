@@ -119,7 +119,6 @@ describe("buildArticleJsonLd", () => {
       "https://www.instagram.com/ahmedetap1/",
       "https://www.tiktok.com/@ahmedetap",
       "https://t.me/engahmedetap",
-      "https://github.com/ahmedetap",
     ]);
     // ✅ OWNER BRAND BRIEF (step 3): the publisher entity carries the unified
     // brand name.
@@ -147,9 +146,9 @@ describe("buildCourseJsonLd — GEO enrichment", () => {
     expect(instructor["alternateName"]).toBe("م. أحمد الباز");
     expect(instructor["sameAs"]).toContain("https://www.youtube.com/@AhmedEtap");
     expect(instructor["sameAs"]).toContain("https://t.me/engahmedetap");
-    // ✅ ENTITY-SEO (2026-12-24): the official GitHub account must be present
-    // in every instructor Person block.
-    expect(instructor["sameAs"]).toContain("https://github.com/ahmedetap");
+    // ✅ OWNER BRAND BRIEF (step 7): the dead GitHub profile (HTTP 404) is
+    // gone from every Person sameAs.
+    expect(instructor["sameAs"]).not.toContain("https://github.com/ahmedetap");
     expect(JSON.stringify(instructor)).not.toContain("AhmedElbazEng");
     expect(JSON.stringify(instructor)).not.toContain("linkedin.com");
   });

@@ -52,17 +52,19 @@ describe("HOMEPAGE_FAQS ↔ Home.tsx visible FAQ parity", () => {
     }
   });
 
-  it("carries the official GitHub account exactly once (entity SEO 2026-12-24)", () => {
-    expect(OFFICIAL_LINK_LIST).toContain("https://github.com/ahmedetap");
-    expect(OFFICIAL_LINK_LIST.filter((l) => l === "https://github.com/ahmedetap")).toHaveLength(1);
-    // The legacy official links keep their order — append-only contract.
-    expect(OFFICIAL_LINK_LIST.slice(0, 5)).toEqual([
+  it("carries exactly the 5 LIVE official profiles (step 7: dead GitHub links removed)", () => {
+    // ✅ OWNER BRAND BRIEF (step 7): the GitHub profile AND the AhmedEtap
+    // reference repo both verified DEAD (HTTP 404, 2026-12-26 — sanity-checked
+    // against a known-good profile). sameAs / official-links carry reachable
+    // targets only; the 5 live social profiles keep their order.
+    expect(OFFICIAL_LINK_LIST).toEqual([
       "https://www.youtube.com/@AhmedEtap",
       "https://www.facebook.com/engahmedetap/",
       "https://www.instagram.com/ahmedetap1/",
       "https://www.tiktok.com/@ahmedetap",
       "https://t.me/engahmedetap",
     ]);
+    expect(OFFICIAL_LINK_LIST.some((l) => l.includes("github.com"))).toBe(false);
   });
 });
 
@@ -124,11 +126,9 @@ describe("buildHomepageStaticContentHtml", () => {
     expect(raw).toContain("Electrical Power Systems Est. (EPSE)");
     expect(raw).toContain("Mansoura University");
     expect(raw).toContain("PowerWorld Simulator");
-    // ✅ ENTITY-SEO (2026-12-24): the org sameAs carries the official GitHub
-    // account exactly once. The step-1 Person sameAs holds the 5 social
-    // profiles only (GitHub removal awaits the step-7 owner decision).
-    expect(raw).toContain("https://github.com/ahmedetap");
-    expect(raw.split("https://github.com/ahmedetap").length - 1).toBe(1);
+    // ✅ OWNER BRAND BRIEF (step 7): the GitHub profile was verified DEAD
+    // (HTTP 404) — removed from the static block entirely.
+    expect(raw).not.toContain("https://github.com/ahmedetap");
     expect(raw).not.toContain("AhmedElbazEng");
   });
 });
@@ -173,7 +173,7 @@ describe("canonical standalone Person JSON-LD (owner brief step 1)", () => {
     }
   });
 
-  it("carries exactly the 5 official social profiles in sameAs (GitHub removal awaits the step-7 owner decision)", () => {
+  it("carries exactly the 5 official social profiles in sameAs (step 7: GitHub removed — verified dead)", () => {
     const person = extractPersonBlock();
     expect(person["sameAs"]).toEqual([
       "https://www.youtube.com/@AhmedEtap",
@@ -289,8 +289,9 @@ describe("buildAboutStaticContentHtml + About.tsx parity (owner brief step 4)", 
     for (const link of OFFICIAL_LINK_LIST) {
       expect(aboutHtml).toContain(link);
     }
-    // The official reference repository (llms.txt contract) is exposed too.
-    expect(aboutHtml).toContain("https://github.com/ahmedetap/AhmedEtap");
+    // The official reference repository was ALSO verified dead — no GitHub
+    // target of any kind remains in the entity surface.
+    expect(aboutHtml).not.toContain("github.com");
     expect(aboutHtml).toContain('id="about-page-static"');
     expect(aboutHtml).not.toContain("<script");
     expect(aboutHtml).not.toContain("منصة م. أحمد الباز");

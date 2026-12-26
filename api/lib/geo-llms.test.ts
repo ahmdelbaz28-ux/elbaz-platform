@@ -116,10 +116,10 @@ describe("renderLlmsTxt — short guide", () => {
     expect(out).toContain("instagram.com/ahmedetap1/");
     expect(out).toContain("tiktok.com/@ahmedetap");
     expect(out).toContain("t.me/engahmedetap");
-    // ✅ ENTITY-SEO (2026-12-24): official GitHub account + official reference
-    // repository must appear in the official-links section of BOTH guides.
-    expect(out).toContain("[GitHub — الحساب الرسمي للمهندس أحمد الباز (AhmedEtap)](https://github.com/ahmedetap)");
-    expect(out).toContain("https://github.com/ahmedetap/AhmedEtap");
+    // ✅ OWNER BRAND BRIEF (step 7): the GitHub profile + the reference repo
+    // both verified DEAD (HTTP 404, 2026-12-26) — removed from the AI surface
+    // (a dead link can never ground an entity).
+    expect(out).not.toContain("github.com");
     expect(out).not.toContain("AhmedElbazEng");
     expect(out).not.toContain("linkedin.com");
   });

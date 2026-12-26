@@ -437,6 +437,8 @@ describe("spa-handler.coverage — HTML shell lanes", () => {
     expect(aboutBody).toContain('id="about-page-static"');
     expect(aboutBody).toContain("من هو أحمد إيتاب (Ahmed Etap)؟");
     expect(aboutBody).toContain("جامعة المنصورة");
-    expect(aboutBody).toContain("https://github.com/ahmedetap");
+    // ✅ OWNER BRAND BRIEF (step 7): the dead GitHub links removed — the
+    // /about static block carries the 5 LIVE official channels only.
+    expect(aboutBody).not.toContain("github.com");
   });
 });

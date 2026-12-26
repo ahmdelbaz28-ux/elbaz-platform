@@ -28,32 +28,29 @@ export const CANONICAL_PERSON_NAME = "أحمد إيتاب — م. أحمد ال�
  *  keeps resolving to the same entity. */
 export const PERSON_AR_NAME = "م. أحمد الباز";
 
-/** The ONLY official social profiles (owner-provided, 2026-12-23). */
+/** The ONLY official social profiles (owner-provided, 2026-12-23).
+ *  ✅ OWNER BRAND BRIEF (step 7): the GitHub profile + the AhmedEtap reference
+ *  repo — both previously owner-approved — were verified DEAD (HTTP 404,
+ *  2026-12-26, sanity-checked against a known-good profile) and are removed
+ *  everywhere: sameAs arrays must only carry REACHABLE profiles, and dead
+ *  targets actively harm entity resolution in search + AI engines. The 5
+ *  live social profiles are unchanged. */
 export const OFFICIAL_LINKS = {
   youtube: "https://www.youtube.com/@AhmedEtap",
   facebook: "https://www.facebook.com/engahmedetap/",
   instagram: "https://www.instagram.com/ahmedetap1/",
   tiktok: "https://www.tiktok.com/@ahmedetap",
   telegram: "https://t.me/engahmedetap",
-  // ✅ OWNER-APPROVED (2026-12-24): the official GitHub account of the
-  // engineer — entity-SEO linking (sameAs) for every Person /
-  // EducationalOrganization JSON-LD block on the site.
-  github: "https://github.com/ahmedetap",
-  // ✅ OWNER-APPROVED (2026-12-24): the official reference repository
-  // (AhmedEtap) — exposed in the llms.txt / llms-full.txt official-links
-  // section; NOT a profile page, so it stays out of sameAs arrays.
-  githubRepo: "https://github.com/ahmedetap/AhmedEtap",
 } as const;
 
-/** Order-stable list for sameAs arrays. Existing links keep their order; the
- *  GitHub profile is appended (never duplicated, never replacing anything). */
+/** Order-stable list for sameAs arrays. Exactly the 5 LIVE official
+ *  profiles (step 7: the dead GitHub link is gone). */
 export const OFFICIAL_LINK_LIST: string[] = [
   OFFICIAL_LINKS.youtube,
   OFFICIAL_LINKS.facebook,
   OFFICIAL_LINKS.instagram,
   OFFICIAL_LINKS.tiktok,
   OFFICIAL_LINKS.telegram,
-  OFFICIAL_LINKS.github,
 ];
 
 /** ✅ OWNER-APPROVED (2026-12-23): the ONE official contact inbox of the
@@ -235,8 +232,6 @@ export function buildHomepageStaticContentHtml(): string {
     { href: OFFICIAL_LINKS.instagram, label: "Instagram" },
     { href: OFFICIAL_LINKS.tiktok, label: "TikTok" },
     { href: OFFICIAL_LINKS.telegram, label: "Telegram" },
-    { href: OFFICIAL_LINKS.github, label: "GitHub — الحساب الرسمي" },
-    { href: OFFICIAL_LINKS.githubRepo, label: "GitHub — الريبو المرجعي AhmedEtap" },
   ]
     .map((l) => `<a href="${l.href}" rel="me noopener" style="${linkStyle}">${l.label}</a>`)
     .join(" · ");
@@ -351,8 +346,6 @@ export function buildAboutStaticContentHtml(): string {
     { href: OFFICIAL_LINKS.instagram, label: "Instagram" },
     { href: OFFICIAL_LINKS.tiktok, label: "TikTok" },
     { href: OFFICIAL_LINKS.telegram, label: "Telegram" },
-    { href: OFFICIAL_LINKS.github, label: "GitHub — الحساب الرسمي" },
-    { href: OFFICIAL_LINKS.githubRepo, label: "GitHub — الريبو المرجعي AhmedEtap" },
   ]
     .map((l) => `<a href="${l.href}" rel="me noopener" style="${linkStyle}">${l.label}</a>`)
     .join(" · ");

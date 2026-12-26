@@ -29,7 +29,6 @@ const OFFICIAL_CHANNELS: Array<{ label: string; href: string }> = [
   { label: "Instagram", href: "https://www.instagram.com/ahmedetap1/" },
   { label: "TikTok", href: "https://www.tiktok.com/@ahmedetap" },
   { label: "Telegram", href: "https://t.me/engahmedetap" },
-  { label: "GitHub", href: "https://github.com/ahmedetap" },
 ];
 
 const SPECIALTIES_AR = [

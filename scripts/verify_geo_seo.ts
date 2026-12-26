@@ -48,15 +48,14 @@ ok(types.includes("Person"), `standalone Person present (${types.join(", ")})`);
 ok(types.includes("EducationalOrganization"), "EducationalOrganization present");
 ok(types.includes("WebSite"), "WebSite present");
 ok(types.includes("FAQPage"), "FAQPage present");
-// ✅ ENTITY-SEO (2026-12-24): the official GitHub account joined the official
-// set — sameAs arrays must carry it exactly (append-only, no duplicates).
+// ✅ OWNER BRAND BRIEF (step 7): exactly the 5 LIVE official profiles — the
+// dead GitHub links were removed everywhere (sameAs must stay reachable).
 const officialSet = [
   "https://www.youtube.com/@AhmedEtap",
   "https://www.facebook.com/engahmedetap/",
   "https://www.instagram.com/ahmedetap1/",
   "https://www.tiktok.com/@ahmedetap",
   "https://t.me/engahmedetap",
-  "https://github.com/ahmedetap",
 ];
 const personLd = parsed.find((o) => (o as Record<string, unknown>)["@id"] === "https://ahmedelbaz.qzz.io/#person") as Record<string, unknown>;
 const org = parsed.find((o) => (o as Record<string, unknown>)["@type"] === "EducationalOrganization") as Record<string, unknown>;
@@ -64,11 +63,11 @@ const org = parsed.find((o) => (o as Record<string, unknown>)["@type"] === "Educ
 ok(personLd["name"] === "أحمد إيتاب — م. أحمد الباز", "Person canonical name (step 1)");
 const canonicalVariants = ["Ahmed Etap", "AhmedEtap", "Ahmed Elbaz", "أحمد إيتاب", "أحمد الباز", "م. أحمد الباز"];
 ok(JSON.stringify(personLd["alternateName"]) === JSON.stringify(canonicalVariants), "Person carries the exact 6 canonical variants");
-ok(JSON.stringify(personLd["sameAs"]) === JSON.stringify(officialSet.slice(0, 5)), "Person sameAs == the 5 social profiles (GitHub removal awaits the step-7 owner decision)");
+ok(JSON.stringify(personLd["sameAs"]) === JSON.stringify(officialSet), "Person sameAs == the 5 LIVE social profiles (step 7: dead GitHub removed)");
 ok(org["name"] === "أحمد إيتاب", "Organization brand name (step 2)");
 ok(JSON.stringify(org["alternateName"]) === JSON.stringify(canonicalVariants), "Organization carries the exact 6 canonical variants");
 ok(JSON.stringify(org["founder"]) === JSON.stringify({ "@id": "https://ahmedelbaz.qzz.io/#person" }), "founder → {@id: #person} (step 2)");
-ok(JSON.stringify(org.sameAs) === JSON.stringify(officialSet), "Organization sameAs == official links exactly (incl. GitHub)");
+ok(JSON.stringify(org.sameAs) === JSON.stringify(officialSet), "Organization sameAs == the 5 LIVE official links exactly (step 7)");
 const faqLd = parsed.find((o) => (o as Record<string, unknown>)["@type"] === "FAQPage") as Record<string, unknown>;
 const visibleFaqHtml = buildHomepageStaticContentHtml();
 const faqText = JSON.stringify(faqLd);
@@ -99,8 +98,8 @@ ok(robots.includes("Sitemap: https://ahmedelbaz.qzz.io/sitemap.xml"), "robots.tx
 
 const llms = renderLlmsTxt({ courses: [], lessons: [], articles: [], faqs: [] });
 ok(llms.includes("About in English — Who is Ahmed Etap?"), "llms.txt bilingual (English section)");
-ok(officialSet.every((l) => llms.includes(l)), "llms.txt lists all 6 official profile links (incl. GitHub)");
-ok(llms.includes("https://github.com/ahmedetap/AhmedEtap"), "llms.txt carries the official AhmedEtap reference repository");
+ok(officialSet.every((l) => llms.includes(l)), "llms.txt lists all 5 LIVE official profile links (step 7: dead GitHub removed)");
+ok(!llms.includes("github.com"), "llms.txt has no dead GitHub targets (step 7)");
 ok(!llms.includes("AhmedElbazEng") && !llms.includes("linkedin.com"), "llms.txt has no retired/dead links");
 
 // ── 4. static fallback sitemap.xml well-formed ──────────────────────────────

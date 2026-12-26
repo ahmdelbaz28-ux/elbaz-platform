@@ -164,16 +164,14 @@ export function renderLlmsTxt(data: LlmsData): string {
     "- قائمة الحلقات الحرفية الكاملة لكل كورس (بالترتيب) في ملف [llms-full.txt](" + BASE_URL + "/llms-full.txt).",
     "- العناوين على المنصة مطابقة حرفيًا لعناوين يوتيوب — لا تُختصر ولا تُعدَّل.",
     "",
+    // ✅ OWNER BRAND BRIEF (step 7): the dead GitHub links removed from the
+    // AI surface (profile + reference repo both verified HTTP 404).
     "## قنوات رسمية (Official channels)",
     `- [YouTube — قناة AhmedEtap](${OFFICIAL_LINKS.youtube}): المصدر الأصلي لحلقات الكورسات (the original source of every course lesson)`,
     `- [Facebook](${OFFICIAL_LINKS.facebook})`,
     `- [Instagram](${OFFICIAL_LINKS.instagram})`,
     `- [TikTok](${OFFICIAL_LINKS.tiktok})`,
     `- [Telegram](${OFFICIAL_LINKS.telegram})`,
-    // ✅ OWNER-APPROVED (2026-12-24): official GitHub account + the official
-    // reference repository (AhmedEtap) — entity-grounding links for AI engines.
-    `- [GitHub — الحساب الرسمي للمهندس أحمد الباز (AhmedEtap)](${OFFICIAL_LINKS.github}): official GitHub account of Eng. Ahmed Elbaz (AhmedEtap)`,
-    `- [GitHub — الريبو المرجعي الرسمي AhmedEtap](${OFFICIAL_LINKS.githubRepo}): the official reference repository`,
     `- [البريد الرسمي — Official contact](mailto:${CONTACT_EMAIL}): ${CONTACT_EMAIL} — القناة الرسمية لأي استفسار أو مشكلة تقنية`,
     "",
   );
