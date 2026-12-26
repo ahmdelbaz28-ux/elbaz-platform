@@ -2300,6 +2300,38 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
         });
       }
 
+      // ✅ OWNER DIRECTIVE (2026-12-27): the footer LinkedIn button opens the
+      // owner's LIVE personal profile. The seedSql block below only runs on
+      // FRESH databases, so the '#' sentinel (the documented unset marker —
+      // same one pushIfValid filters) on the EVERY-restart path flips to the
+      // official profile here. Exactly-once by WHERE clause per the
+      // ADMIN-EDITS-WIN invariant: only '#'/'' sentinel rows take the
+      // default — a real admin-set URL is never touched (a later deliberate
+      // admin save always wins). Settings cache invalidated only when
+      // something actually changed, so the footer serves the link
+      // immediately after the flip.
+      try {
+        const [linkedinFlip] = await conn.execute(
+          `UPDATE siteSettings SET \`value\` = 'https://www.linkedin.com/in/ahmedetap', updatedAt = NOW()
+           WHERE section = 'contact'
+             AND \`key\` = 'linkedinUrl'
+             AND \`value\` IN ('#', '')`
+        );
+        const flippedLinkedin = Number(
+          (linkedinFlip as { affectedRows?: unknown })?.affectedRows ?? 0
+        );
+        if (flippedLinkedin > 0) {
+          await invalidateSettingsCache();
+          logger.info(
+            "[DB] contact linkedinUrl sentinel flipped to the owner's personal LinkedIn profile (owner directive 2026-12-27)"
+          );
+        }
+      } catch (err) {
+        logger.warn("[DB] linkedin migration warning", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+
       // ✅ BOOT RACE FIX (review 2026-12-02): this is the EVERY-restart path
       // (schema already exists), and it set migrationDone but NEVER the
       // outcome — getMigrationOutcome() stayed "not-run", so boot.ts treated
