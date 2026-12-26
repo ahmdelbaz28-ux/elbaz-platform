@@ -1461,7 +1461,10 @@ async function courseStaticHtml(slug: string): Promise<string | null> {
   return (
     `<section dir="rtl" aria-label="${escapeHtmlText(name)}" style="${PR_BLOCK_STYLE}">` +
     `<h1 style="font-size:24px;line-height:1.6;color:#f0f4f8;margin:0 0 12px;">${escapeHtmlText(`${name} مع أحمد إيتاب — م. أحمد الباز`)}</h1>` +
-    `<p style="${PR_P_STYLE}">المدرّب: <a href="${BASE_URL}/about" style="${PR_LINK_STYLE}">أحمد إيتاب — م. أحمد الباز</a></p>` +
+    // ✅ OWNER BRAND BRIEF (step 5): the trainer line is CONTIGUOUS text
+    // inside one /about anchor so grep-able raw HTML matches the React line
+    // «المدرّب: أحمد إيتاب — م. أحمد الباز» byte-for-byte.
+    `<p style="${PR_P_STYLE}"><a href="${BASE_URL}/about" style="${PR_LINK_STYLE}">المدرّب: أحمد إيتاب — م. أحمد الباز</a></p>` +
     (desc ? `<p style="${PR_P_STYLE}">${escapeHtmlText(desc)}</p>` : "") +
     `<p style="${PR_P_STYLE}">${course.isPremium ? "كورس مدفوع مع شهادة إتمام موثقة قابلة للتحقق." : "الكورس مجاني بالكامل مع شهادة إتمام موثقة قابلة للتحقق."}</p>` +
     lessonItems +
