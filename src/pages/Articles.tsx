@@ -171,10 +171,10 @@ export default function Articles() {
   return (
     <>
       <Seo
-        title={isRTL ? "مقالات القوى الكهربية وأنظمة ETAP" : "Engineering Articles"}
+        title={isRTL ? "مقالات هندسية في القوى الكهربية و ETAP | أحمد إيتاب — م. أحمد الباز" : "Engineering Articles"}
         description={
           isRTL
-            ? "مقالات هندسية متخصصة — تحليل أنظمة القدرة، برامج المحاكاة الكهربائية مثل ETAP وPowerFactory، ودروس تطبيقية للمهندسين"
+            ? "مقالات أحمد إيتاب — م. أحمد الباز في القوى الكهربية و ETAP والحماية: خطوات عملية من شغل مشاريع حقيقي."
             : "Specialized engineering articles — power system analysis, electrical simulation software like ETAP and PowerFactory, and practical lessons for engineers"
         }
       />
@@ -189,7 +189,7 @@ export default function Articles() {
               {isRTL ? "قسم المقالات الهندسية" : "Engineering Blog"}
             </div>
             <h1 className="text-3xl font-bold text-foreground md:text-4xl">
-              {isRTL ? "المقالات الهندسية" : "Engineering Articles"}
+              {isRTL ? "مقالات أحمد إيتاب — م. أحمد الباز في القوى الكهربية و ETAP" : "Engineering Articles"}
             </h1>
             <p className="mt-3 max-w-2xl text-sm text-text-muted md:text-base">
               {isRTL

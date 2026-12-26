@@ -18,7 +18,7 @@ export default function SEO({ title, description, image, url, type = 'website', 
     // (the home page passes the full raw-HTML title) are kept as-is.
     const fullTitle = title.includes("أحمد إيتاب")
       ? title
-      : `${title} | أحمد إيتاب — Ahmed Etap`;
+      : `${title} | أحمد إيتاب — م. أحمد الباز`;
     document.title = fullTitle;
 
     // Helper to set meta tags

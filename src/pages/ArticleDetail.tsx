@@ -8,6 +8,24 @@ import { type ScreenDetails, useScreenDetails } from "@/lib/screen-context";
 import { parsePipeTableBlock } from "@/lib/richtext-tables";
 import { trpc } from "@/providers/trpc";
 
+// ✅ OWNER BRAND BRIEF (step 3): mirrors ARTICLE_META_OVERRIDES in
+// api/lib/seo-meta.ts (server) — the owner-pinned literal titles for the
+// published articles, so document.title matches the raw-HTML <title>
+// byte-for-byte after hydration. Client copy: the server module cannot be
+// imported into the browser bundle.
+const ARTICLE_META_OVERRIDES: Record<string, { title: string; description: string }> = {
+  "etap-load-flow-convergence": {
+    title: "حل مشكلة عدم تقارب Load Flow في ETAP | أحمد إيتاب — م. أحمد الباز",
+    description:
+      "حل مشكلة عدم تقارب Load Flow في ETAP خطوة بخطوة: الأسباب الشائعة، ترتيب الفحص، ومقارنة طرق الحل — بقلم أحمد إيتاب — م. أحمد الباز.",
+  },
+  "etap-power-system-analysis-guide": {
+    title: "برنامج الإيتاب ETAP: الدليل الشامل | أحمد إيتاب — م. أحمد الباز",
+    description:
+      "دليل شامل لبرنامج الإيتاب ETAP: وحداته، سير العمل الهندسي، مقارنته بالبدائل، وخطة تعلّم من الصفر — بقلم أحمد إيتاب — م. أحمد الباز.",
+  },
+};
+
 /* ── Helpers ── */
 
 /**
@@ -183,11 +201,12 @@ export default function ArticleDetail() {
   return (
     <>
       <Seo
-        // ✅ OWNER BRAND BRIEF (step 3): the bare article title — SEO.tsx
-        // appends the unified brand suffix (same as the server-side
-        // `${name}${BRAND_SUFFIX}` rule for article pages).
-        title={title}
-        description={excerpt || ""}
+        // ✅ OWNER BRAND BRIEF (step 3): the two published articles carry the
+        // owner-pinned literal titles/descriptions (mirrored from the server);
+        // other slugs keep the bare article title (SEO.tsx appends the shared
+        // suffix — same as the server-side `${name}${BRAND_SUFFIX}` rule).
+        title={ARTICLE_META_OVERRIDES[slug ?? ""]?.title ?? title}
+        description={ARTICLE_META_OVERRIDES[slug ?? ""]?.description || excerpt || ""}
       />
 
       <div className="min-h-screen bg-background pt-20" dir={isRTL ? "rtl" : "ltr"}>

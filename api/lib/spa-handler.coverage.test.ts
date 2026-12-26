@@ -400,7 +400,7 @@ describe("spa-handler.coverage — HTML shell lanes", () => {
     // ✅ OWNER BRAND BRIEF (step 3): non-home indexable routes get a static
     // H1 in the raw HTML (mirroring the Arabic H1 the React page renders).
     expect(coursesBody).toContain("<h1");
-    expect(coursesBody).toContain("تصفح حسب الفئة");
+    expect(coursesBody).toContain("كل كورسات أحمد إيتاب — م. أحمد الباز في الهندسة الكهربية وETAP");
   });
 
   it("raw-HTML H1 (step 3): every indexable static route carries its mirrored Arabic H1; home/private/dynamic routes do not", async () => {
@@ -408,10 +408,11 @@ describe("spa-handler.coverage — HTML shell lanes", () => {
     const app = makeApp();
 
     const cases: Array<[string, string]> = [
-      ["/courses", "تصفح حسب الفئة"],
-      ["/articles", "المقالات الهندسية"],
+      // ✅ OWNER BRAND BRIEF (step 3): owner-pinned literal H1s.
+      ["/courses", "كل كورسات أحمد إيتاب — م. أحمد الباز في الهندسة الكهربية وETAP"],
+      ["/articles", "مقالات أحمد إيتاب — م. أحمد الباز في القوى الكهربية و ETAP"],
       ["/references", "المراجع الهندسية"],
-      ["/faq", "الأسئلة الشائعة"],
+      ["/faq", "الأسئلة الشائعة عن كورسات أحمد إيتاب — م. أحمد الباز"],
       ["/verify", "التحقق من الشهادة"],
       ["/terms", "شروط وأحكام الاستخدام"],
       ["/privacy", "سياسة الخصوصية"],
@@ -433,14 +434,15 @@ describe("spa-handler.coverage — HTML shell lanes", () => {
     // Private routes: no static H1 injection.
     const login = await app.request("/login", { headers: HTML_ACCEPT });
     const loginBody = await login.text();
-    expect(loginBody).not.toContain("تصفح حسب الفئة");
+    expect(loginBody).not.toContain("كل كورسات أحمد إيتاب — م. أحمد الباز في الهندسة الكهربية وETAP");
 
     // ✅ OWNER BRAND BRIEF (step 4): /about carries the full static entity
     // block (H1 + approved bio + official links) in the raw HTML.
     const about = await app.request("/about", { headers: HTML_ACCEPT });
     const aboutBody = await about.text();
     expect(aboutBody).toContain('id="about-page-static"');
-    expect(aboutBody).toContain("من هو أحمد إيتاب (Ahmed Etap)؟");
+    // ✅ OWNER BRAND BRIEF (step 3): the unified full-name H1.
+    expect(aboutBody).toContain("أحمد إيتاب — م. أحمد الباز");
     expect(aboutBody).toContain("جامعة المنصورة");
     // ✅ OWNER BRAND BRIEF (step 7): the dead GitHub links removed — the
     // /about static block carries the 5 LIVE official channels only.

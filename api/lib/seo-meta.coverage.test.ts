@@ -166,7 +166,7 @@ describe("resolveRouteSeo — DB degradation (runs before any cache is warm)", (
     vi.useFakeTimers();
     try {
       const courses = await resolveRouteSeo("/courses");
-      expect(courses.title).toContain("الكورسات");
+      expect(courses.title).toContain("كل كورسات أحمد إيتاب — م. أحمد الباز");
       expect(courses.jsonLd).toEqual([]); // ItemList skipped, page still served
 
       const faq = await resolveRouteSeo("/faq");
@@ -223,7 +223,7 @@ describe("resolveRouteSeo — DB degradation (runs before any cache is warm)", (
 describe("resolveRouteSeo — DB-backed routes", () => {
   it("builds full Course JSON-LD for a known course slug", async () => {
     const seo = await resolveRouteSeo("/courses/etap-basics");
-    expect(seo.title).toBe("أساسيات ETAP | أحمد إيتاب — Ahmed Etap");
+    expect(seo.title).toBe("أساسيات ETAP | أحمد إيتاب — م. أحمد الباز");
     expect(seo.description).toBe("شرح عملي للتحميل الكهربي"); // HTML stripped
     expect(seo.ogType).toBe("article");
     expect(seo.canonical).toBe(`${BASE}/courses/etap-basics`);
@@ -272,7 +272,7 @@ describe("resolveRouteSeo — DB-backed routes", () => {
 
   it("builds article meta with the excerpt→content description chain", async () => {
     const seo = await resolveRouteSeo("/articles/etap-guide");
-    expect(seo.title).toBe("دليل ETAP | أحمد إيتاب — Ahmed Etap");
+    expect(seo.title).toBe("دليل ETAP | أحمد إيتاب — م. أحمد الباز");
     expect(seo.description).toBe("مقدمة عن أنظمة القوى وتحليل الأعطال"); // content stripped
     expect(seo.ogImage).toBe(`${BASE}/img/cover.jpg`);
     expect(seo.ogType).toBe("article");
@@ -322,7 +322,7 @@ describe("resolveRouteSeo — DB-backed routes", () => {
 
   it("uses short private titles for noindex routes with the exact robots directive", async () => {
     const login = await resolveRouteSeo("/login");
-    expect(login.title).toBe("تسجيل الدخول | أحمد إيتاب — Ahmed Etap");
+    expect(login.title).toBe("تسجيل الدخول | أحمد إيتاب — م. أحمد الباز");
     expect(login.robots).toBe("noindex, follow"); // auth pages keep follow
     expect(login.jsonLd).toEqual([]);
 
@@ -348,8 +348,8 @@ describe("resolveRouteSeo — DB-backed routes", () => {
 
   it("serves the /about entity route meta (owner brief step 4)", async () => {
     const about = await resolveRouteSeo("/about");
-    expect(about.title).toBe("من نحن — من هو م. أحمد الباز؟ | أحمد إيتاب — Ahmed Etap");
-    expect(about.description).toContain("من هو أحمد إيتاب (Ahmed Etap)؟");
+    expect(about.title).toBe("عن أحمد إيتاب — م. أحمد الباز | مهندس نظم قوى ومدرّس ETAP");
+    expect(about.description).toContain("أحمد إيتاب — م. أحمد الباز: مهندس تصميم");
     expect(about.canonical).toBe(`${BASE}/about`);
     expect(about.ogType).toBe("website");
     // indexable (not in NOINDEX_ROUTES)

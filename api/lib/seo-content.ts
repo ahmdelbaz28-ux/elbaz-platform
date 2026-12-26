@@ -249,7 +249,7 @@ export function buildHomepageStaticContentHtml(): string {
     `<section id="about-ahmed-etap" dir="rtl" aria-label="من هو أحمد إيتاب" ` +
     `style="padding:48px 24px;max-width:860px;margin:0 auto;color:#f0f4f8;">` +
     `<h1 style="font-size:24px;line-height:1.6;color:#f0f4f8;margin:0 0 16px;">` +
-    `من هو أحمد إيتاب (Ahmed Etap)؟ وأين أتعلم برنامج ETAP بالعربي؟</h1>` +
+    `من هو أحمد إيتاب — م. أحمد الباز؟ وأين أتعلم ETAP بالعربي؟</h1>` +
     // C02 — direct answer, first words of the page, quotable as-is:
     `<p style="line-height:2;color:#f0f4f8;font-weight:600;margin:0 0 16px;">` +
     `أحمد إيتاب (Ahmed Etap — م. أحمد الباز) هو مهندس تصميم نظم قوى كهربية ومدرّس عملي لبرنامج ETAP، ` +
@@ -299,10 +299,14 @@ export function buildHomepageStaticContentHtml(): string {
  * boot splash and the homepage GEO block).
  */
 const ROUTE_STATIC_H1: Record<string, string> = {
-  "/courses": "تصفح حسب الفئة",
-  "/articles": "المقالات الهندسية",
+  // ✅ OWNER BRAND BRIEF (step 3): the /courses, /articles and /faq fallback
+  // H1s are the owner-pinned literal Arabic H1s (byte-identical to the
+  // prerender blocks and the React pages). /references and the legal routes
+  // keep their existing generic H1s (not owner-pinned).
+  "/courses": "كل كورسات أحمد إيتاب — م. أحمد الباز في الهندسة الكهربية وETAP",
+  "/articles": "مقالات أحمد إيتاب — م. أحمد الباز في القوى الكهربية و ETAP",
   "/references": "المراجع الهندسية",
-  "/faq": "الأسئلة الشائعة",
+  "/faq": "الأسئلة الشائعة عن كورسات أحمد إيتاب — م. أحمد الباز",
   "/verify": "التحقق من الشهادة",
   "/terms": "شروط وأحكام الاستخدام",
   "/privacy": "سياسة الخصوصية",
@@ -353,7 +357,7 @@ export function buildAboutStaticContentHtml(): string {
     `<section id="about-page-static" dir="rtl" aria-label="من هو أحمد إيتاب" ` +
     `style="padding:48px 24px;max-width:860px;margin:0 auto;color:#f0f4f8;">` +
     `<h1 style="font-size:24px;line-height:1.6;color:#f0f4f8;margin:0 0 16px;">` +
-    `من هو أحمد إيتاب (Ahmed Etap)؟</h1>` +
+    `أحمد إيتاب — م. أحمد الباز</h1>` +
     `<p style="line-height:2;color:#f0f4f8;font-weight:600;margin:0 0 16px;">` +
     `أحمد إيتاب (Ahmed Etap — م. أحمد الباز) هو مهندس تصميم نظم قوى كهربية ومدرّس عملي لبرنامج ETAP بالعربي — ` +
     `تدريب عملي يغطي تدفق الأحمال (Load Flow) والقصر على الدوائر (Short Circuit) وقوس العطل (Arc Flash) ومكتبة ETAP Library، ` +

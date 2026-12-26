@@ -55,13 +55,14 @@ export default function About() {
 
   return (
     <>
-      {/* Title matches the server-side ROUTE_META["/about"] text byte-for-byte
-          (SEO.tsx appends the shared brand suffix). */}
+      {/* Title matches the server-side ROUTE_META["/about"] literal
+          byte-for-byte (owner brief step 3; SEO.tsx keeps titles already
+          carrying the brand as-is). */}
       <Seo
-        title={isAr ? "من نحن — من هو م. أحمد الباز؟" : "About — Who is Ahmed Etap?"}
+        title={isAr ? "عن أحمد إيتاب — م. أحمد الباز | مهندس نظم قوى ومدرّس ETAP" : "About — Who is Ahmed Etap?"}
         description={
           isAr
-            ? "من هو أحمد إيتاب (Ahmed Etap)؟ م. أحمد الباز — مهندس تصميم نظم قوى كهربية ومدرّس عملي لبرنامج ETAP بالعربي: Load Flow وShort Circuit وArc Flash — شهادات موثقة وخبرة مشاريع حقيقية."
+            ? "أحمد إيتاب — م. أحمد الباز: مهندس تصميم نظم قوى كهربية ومدرّس ETAP، بكالوريوس هندسة المنصورة 2016، ومشاريع شبكة السعودية وأرامكو."
             : "Who is Ahmed Etap? Eng. Ahmed Elbaz — Power Systems Design Engineer and practical ETAP instructor. Hands-on Arabic ETAP training with verifiable certificates."
         }
       />
@@ -79,7 +80,7 @@ export default function About() {
               className="mx-auto mb-5 h-28 w-28 rounded-full border border-border object-cover shadow-lg shadow-accent-secondary/20"
             />
             <h1 className="text-3xl font-bold leading-snug md:text-4xl">
-              {isAr ? "من هو أحمد إيتاب (Ahmed Etap)؟" : "Who is Ahmed Etap?"}
+              {isAr ? "أحمد إيتاب — م. أحمد الباز" : "Ahmed Etap — Eng. Ahmed Elbaz"}
             </h1>
             <p className="mx-auto mt-3 max-w-2xl text-sm font-semibold text-accent md:text-base">
               Power Systems Design Engineer & Practical ETAP Instructor

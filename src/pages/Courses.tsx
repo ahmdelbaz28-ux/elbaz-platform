@@ -326,11 +326,17 @@ export default function Courses() {
 
   return (
     <div className="min-h-screen bg-background pt-[calc(6rem+env(safe-area-inset-top,0px))]">
-      <Seo title={lang === "en" ? "Courses" : "جميع الكورسات والكورسات المجانية"} description={lang === "en" ? "Explore our premium electrical engineering courses." : "تصفح الكورسات الهندسية الكهربية المتميزة."} />
+      {/* ✅ OWNER BRAND BRIEF (step 3): AR title is the owner-pinned literal
+          (byte-identical to ROUTE_META["/courses"]). */}
+      <Seo title={lang === "en" ? "Courses" : "كل كورسات أحمد إيتاب — م. أحمد الباز | ETAP وهندسة القوى بالعربي"} description={lang === "en" ? "Explore our premium electrical engineering courses." : "كل كورسات أحمد إيتاب — م. أحمد الباز: ETAP و DIgSILENT PowerFactory و SKM و PVsyst وتصميم اللوحات، بالعربي ومع شهادات إتمام موثقة."} />
       <div className="mx-auto max-w-7xl px-4 pb-20 lg:px-6">
         <div className="mb-8">
           <span className="text-xs font-medium uppercase tracking-[0.1em] text-accent-secondary">{t("courseCatalog")}</span>
-          <h1 className="mt-2 text-3xl font-bold text-foreground lg:text-4xl">{t("browseByCategory")}</h1>
+          {/* ✅ OWNER BRAND BRIEF (step 3): the owner-pinned literal H1
+              replaces the generic «تصفح حسب الفئة». */}
+          <h1 className="mt-2 text-3xl font-bold text-foreground lg:text-4xl">
+            {lang === "ar" ? "كل كورسات أحمد إيتاب — م. أحمد الباز في الهندسة الكهربية وETAP" : "All Ahmed Etap Courses in Electrical Engineering & ETAP"}
+          </h1>
         </div>
 
         <div className="mb-6 relative max-w-md">

@@ -60,10 +60,10 @@ export interface RouteSeo {
 
 const BASE_URL = "https://ahmedelbaz.qzz.io";
 
-// ✅ OWNER BRAND BRIEF (step 3): the unified brand signature — Arabic name
-// + Latin name with a space (per the owner naming rules). Replaces the old
-// (replaces the retired person-based suffix).
-const BRAND_SUFFIX = " | أحمد إيتاب — Ahmed Etap";
+// ✅ OWNER BRAND BRIEF (step 3): the unified brand signature — the FULL name
+// «أحمد إيتاب — م. أحمد الباز» appended to every title that doesn't carry an
+// owner-pinned literal. Replaces the retired «أحمد إيتاب — Ahmed Etap» form.
+const BRAND_SUFFIX = " | أحمد إيتاب — م. أحمد الباز";
 // ─────────────────────────────────────────────────────────────────────────────
 // Route classification
 // ─────────────────────────────────────────────────────────────────────────────
@@ -184,39 +184,37 @@ interface StaticMeta {
 
 const ROUTE_META: Record<string, StaticMeta> = {
   "/": {
-    // ✅ OWNER BRAND BRIEF (step 3): title leads with the unified brand
-    // «أحمد إيتاب / Ahmed Etap» (Latin form with a space, per the owner
-    // naming rules) and the specialty terms. Kept byte-identical to the
-    // static defaults in index.html.
-    // ✅ LENGTH PASS: title 58 chars (≤60 SERP limit) and description
-    // 158 chars (140–160 snippet limit) — no truncation.
-    title: "أحمد إيتاب (Ahmed Etap) | كورسات ETAP وهندسة القوى بالعربي",
+    // ✅ OWNER BRAND BRIEF (step 3): owner-pinned LITERAL title/description
+    // (byte-for-byte from the owner's brief — no invented forms like
+    // «أحمد إيتاب (Ahmed Etap)»). Kept byte-identical to the static defaults
+    // in index.html and the client-side Seo on Home.tsx.
+    title: "أحمد إيتاب — م. أحمد الباز | كورسات ETAP وهندسة القوى بالعربي",
     description:
-      "من هو أحمد إيتاب؟ مهندس قوى كهربية يشرح كورس ETAP بالعربي من الصفر: Load Flow وShort Circuit وArc Flash مع كورسات SKM وPVsyst — شهادات موثقة ووصول مدى الحياة.",
+      "أحمد إيتاب — م. أحمد الباز: مهندس نظم قوى ومدرّس ETAP بالعربي. كورس ETAP كامل مجانًا، Load Flow و Short Circuit و Arc Flash، وشهادات إتمام موثقة.",
     keywords:
       "أحمد إيتاب, AhmedEtap, م أحمد الباز, كورس ETAP بالعربي, تعلم ETAP, Load Flow, Short Circuit, Arc Flash, كورس SKM, DIgSILENT PowerFactory, PVSyst, هندسة قوى كهربية, كورسات كهربية, electrical engineering courses, Ahmed Elbaz",
   },
   "/about": {
-    // ✅ OWNER BRAND BRIEF (step 4): the entity landing page (Person url →
-    // /about). Title text carries no "أحمد إيتاب" so the client SEO component's
-    // suffix append stays byte-identical to this raw-HTML title.
-    title: `من نحن — من هو م. أحمد الباز؟${BRAND_SUFFIX}`,
+    // ✅ OWNER BRAND BRIEF (step 3): owner-pinned literal title/description.
+    title: "عن أحمد إيتاب — م. أحمد الباز | مهندس نظم قوى ومدرّس ETAP",
     description:
-      "من هو أحمد إيتاب (Ahmed Etap)؟ م. أحمد الباز — مهندس تصميم نظم قوى كهربية ومدرّس عملي لبرنامج ETAP بالعربي: Load Flow وShort Circuit وArc Flash — شهادات موثقة وخبرة مشاريع حقيقية.",
+      "أحمد إيتاب — م. أحمد الباز: مهندس تصميم نظم قوى كهربية ومدرّس ETAP، بكالوريوس هندسة المنصورة 2016، ومشاريع شبكة السعودية وأرامكو.",
     keywords:
       "من نحن, من هو أحمد إيتاب, من هو Ahmed Etap, م. أحمد الباز, أحمد الباز, مدرس ETAP, كورس ETAP بالعربي",
   },
   "/courses": {
-    title: `جميع الكورسات والكورسات المجانية${BRAND_SUFFIX}`,
+    // ✅ OWNER BRAND BRIEF (step 3): owner-pinned literal title/description.
+    title: "كل كورسات أحمد إيتاب — م. أحمد الباز | ETAP وهندسة القوى بالعربي",
     description:
-      "تصفح جميع كورسات الهندسة الكهربية: ETAP، SKM PowerFactory، DIgSILENT، PVSyst وتصميم اللوحات الكهربية — كورسات مجانية ومميزة بجودة عالية مع شهادات موثقة.",
+      "كل كورسات أحمد إيتاب — م. أحمد الباز: ETAP و DIgSILENT PowerFactory و SKM و PVsyst وتصميم اللوحات، بالعربي ومع شهادات إتمام موثقة.",
     keywords:
       "كورسات كهربية مجانية, كورس ETAP بالعربي, كورس SKM PowerFactory, كورس PVSyst, كورسات هندسة القوى, electrical courses online",
   },
   "/articles": {
-    title: `مقالات القوى الكهربية وأنظمة ETAP${BRAND_SUFFIX}`,
+    // ✅ OWNER BRAND BRIEF (step 3): owner-pinned literal title/description.
+    title: "مقالات هندسية في القوى الكهربية و ETAP | أحمد إيتاب — م. أحمد الباز",
     description:
-      "مقالات هندسية مبسطة ومنقّحة في الهندسة الكهربية: أنظمة القوى، ETAP، SKM، الحماية الكهربية، تصميم اللوحات ومحطات المحولات — بخطوات عملية من م. أحمد الباز.",
+      "مقالات أحمد إيتاب — م. أحمد الباز في القوى الكهربية و ETAP والحماية: خطوات عملية من شغل مشاريع حقيقي.",
     keywords:
       "مقالات هندسة كهربية, مقالات ETAP, أنظمة القوى الكهربية, الحماية الكهربية, تصميم اللوحات, مقالات هندسية بالعربي, electrical engineering articles",
   },
@@ -228,9 +226,10 @@ const ROUTE_META: Record<string, StaticMeta> = {
       "مراجع هندسة كهربية, كتب هندسة كهربية pdf, ملفات هندسية, مراجع قوى كهربية, مراجع ETAP SKM مجانا",
   },
   "/faq": {
-    title: `الأسئلة الشائعة حول الكورسات${BRAND_SUFFIX}`,
+    // ✅ OWNER BRAND BRIEF (step 3): owner-pinned literal title/description.
+    title: "الأسئلة الشائعة عن الكورسات والشهادات | أحمد إيتاب — م. أحمد الباز",
     description:
-      "إجابات على أكثر الأسئلة شيوعاً حول الكورسات والمدفوعات والشهادات والوصول للمحتوى والدعم الفني في منصة أحمد إيتاب للهندسة الكهربية.",
+      "أسئلة الطلبة عن كورسات أحمد إيتاب — م. أحمد الباز: التسجيل والدفع والشهادات والوصول للكورس والدعم.",
     keywords:
       "أسئلة شائعة, كيف اشترك في الكورس, شهادة موثقة, طرق الدفع, فودافون كاش, انستاباي, دعم فني",
   },
@@ -824,6 +823,34 @@ export function buildArticleJsonLd(article: ArticleRow, canonical: string): obje
 const COURSE_DETAIL_RE = /^\/courses\/([^/]+)$/;
 const ARTICLE_DETAIL_RE = /^\/articles\/([^/]+)$/;
 
+/** ✅ OWNER BRAND BRIEF (step 3): owner-pinned LITERAL titles/descriptions for
+ *  the published articles — the exact strings intentionally differ from the
+ *  DB headline (e.g. «في ETAP» in the title vs «في برنامج ETAP» in the H1),
+ *  so they are pinned per slug. The H1 stays the DB headline (byte-identical
+ *  to what the React page renders). ArticleDetail.tsx mirrors this map
+ *  client-side so document.title matches the raw-HTML title after hydration. */
+const ARTICLE_META_OVERRIDES: Record<string, { title: string; description: string }> = {
+  "etap-load-flow-convergence": {
+    title: "حل مشكلة عدم تقارب Load Flow في ETAP | أحمد إيتاب — م. أحمد الباز",
+    description:
+      "حل مشكلة عدم تقارب Load Flow في ETAP خطوة بخطوة: الأسباب الشائعة، ترتيب الفحص، ومقارنة طرق الحل — بقلم أحمد إيتاب — م. أحمد الباز.",
+  },
+  "etap-power-system-analysis-guide": {
+    title: "برنامج الإيتاب ETAP: الدليل الشامل | أحمد إيتاب — م. أحمد الباز",
+    description:
+      "دليل شامل لبرنامج الإيتاب ETAP: وحداته، سير العمل الهندسي، مقارنته بالبدائل، وخطة تعلّم من الصفر — بقلم أحمد إيتاب — م. أحمد الباز.",
+  },
+};
+
+/** ✅ OWNER BRAND BRIEF (step 3): owner-pinned literal description for the
+ *  flagship course page (the DB shortDesc/description stays the fallback). */
+const COURSE_META_OVERRIDES: Record<string, { description: string }> = {
+  "etap-complete-course": {
+    description:
+      "كورس ETAP الشامل من أحمد إيتاب — م. أحمد الباز: تدفق الأحمال والقصر وقوس العطل وتنسيق الريليه، خطوة بخطوة بالعربي، ومجاني بالكامل.",
+  },
+};
+
 /** Course detail route SEO from the live DB — undefined lets the SPA fall through. */
 async function courseSeoFor(path: string, canonical: string): Promise<RouteSeo | undefined> {
   const courseMatch = COURSE_DETAIL_RE.exec(path);
@@ -835,11 +862,15 @@ async function courseSeoFor(path: string, canonical: string): Promise<RouteSeo |
   const name = course.titleAr || course.titleEn;
   // ✅ RICH-RESULTS FIX (2026-12-24): same bestDescription gate as the schema
   // block — the meta snippet must not collapse to a 14-char stub.
-  const description = bestDescription(
-    [course.shortDescAr, course.descriptionAr, course.shortDescEn, course.descriptionEn],
-    300,
-    HOME_FALLBACK.description
-  );
+  // ✅ OWNER BRAND BRIEF (step 3): the flagship course carries the owner-pinned
+  // literal description; other courses keep the DB-backed bestDescription.
+  const description =
+    COURSE_META_OVERRIDES[slug]?.description ??
+    bestDescription(
+      [course.shortDescAr, course.descriptionAr, course.shortDescEn, course.descriptionEn],
+      300,
+      HOME_FALLBACK.description
+    );
   await loadLessonsForSeo();
   const courseLessons = lessonsCache.byCourse.get(course.id) ?? [];
   const lessonList = buildVideoItemListJsonLd(courseLessons, name);
@@ -919,7 +950,12 @@ async function articleSeoFor(path: string, canonical: string): Promise<RouteSeo 
   const article = articlesCache.bySlug.get(slug);
   if (!article) return undefined; // Unknown article slug → let the SPA render; use articles meta as fallback.
   const name = article.titleAr || article.titleEn;
+  // ✅ OWNER BRAND BRIEF (step 3): the two published articles carry
+  // owner-pinned literal titles/descriptions (ARTICLE_META_OVERRIDES);
+  // unknown slugs keep the DB-derived meta.
+  const override = ARTICLE_META_OVERRIDES[slug];
   const description =
+    override?.description ||
     article.excerptAr ||
     article.excerptEn ||
     stripHtml(article.contentAr, 300) ||
@@ -936,7 +972,7 @@ async function articleSeoFor(path: string, canonical: string): Promise<RouteSeo 
   // (same platform invariant as the homepage FAQ block).
   const faqPairs = extractArticleFaq(article.contentAr);
   return {
-    title: fullTitle.length <= 60 ? fullTitle : name,
+    title: override ? override.title : fullTitle.length <= 60 ? fullTitle : name,
     description,
     keywords: `${name}, ${article.titleEn}, مقالات هندسية, م أحمد الباز`,
     ogType: "article",

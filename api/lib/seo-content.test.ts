@@ -239,10 +239,11 @@ describe("EducationalOrganization JSON-LD (owner brief step 2)", () => {
 describe("buildRouteStaticH1Html — raw-HTML H1 per route (owner brief step 3)", () => {
   it("mirrors the visible Arabic H1 of each indexable route and stays script-safe", () => {
     const cases: Array<[string, string]> = [
-      ["/courses", "تصفح حسب الفئة"],
-      ["/articles", "المقالات الهندسية"],
+      // ✅ OWNER BRAND BRIEF (step 3): owner-pinned literal H1s.
+      ["/courses", "كل كورسات أحمد إيتاب — م. أحمد الباز في الهندسة الكهربية وETAP"],
+      ["/articles", "مقالات أحمد إيتاب — م. أحمد الباز في القوى الكهربية و ETAP"],
       ["/references", "المراجع الهندسية"],
-      ["/faq", "الأسئلة الشائعة"],
+      ["/faq", "الأسئلة الشائعة عن كورسات أحمد إيتاب — م. أحمد الباز"],
       ["/verify", "التحقق من الشهادة"],
       ["/terms", "شروط وأحكام الاستخدام"],
       ["/privacy", "سياسة الخصوصية"],
@@ -281,7 +282,9 @@ describe("buildAboutStaticContentHtml + About.tsx parity (owner brief step 4)", 
   const aboutSource = readFileSync(new URL("../../src/pages/About.tsx", import.meta.url), "utf-8");
 
   it("renders the entity page: H1, approved bio, headline, inbox and official links", () => {
-    expect(aboutHtml).toContain("من هو أحمد إيتاب (Ahmed Etap)؟");
+    // ✅ OWNER BRAND BRIEF (step 3): the about H1 is the unified full name.
+    expect(aboutHtml).toContain("أحمد إيتاب — م. أحمد الباز");
+    expect(aboutHtml).not.toContain("من هو أحمد إيتاب (Ahmed Etap)؟");
     expect(aboutHtml).toContain(PERSON_BIO_AR);
     expect(aboutHtml).toContain(DISPLAY_JOB_TITLE);
     expect(aboutHtml).toContain(CONTACT_EMAIL);
@@ -300,7 +303,7 @@ describe("buildAboutStaticContentHtml + About.tsx parity (owner brief step 4)", 
   });
 
   it("keeps the React About page byte-identical on the shared identity facts", () => {
-    expect(aboutSource).toContain("من هو أحمد إيتاب (Ahmed Etap)؟");
+    expect(aboutSource).toContain("أحمد إيتاب — م. أحمد الباز");
     expect(aboutSource).toContain(PERSON_BIO_AR);
     expect(aboutSource).toContain(PERSON_BIO_EN);
     expect(aboutSource).toContain(DISPLAY_JOB_TITLE);
@@ -309,8 +312,8 @@ describe("buildAboutStaticContentHtml + About.tsx parity (owner brief step 4)", 
       expect(aboutSource).toContain(link);
     }
     // The React page renders the same canonical title text as the server
-    // ROUTE_META["/about"] (SEO.tsx appends the shared brand suffix).
-    expect(aboutSource).toContain("من نحن — من هو م. أحمد الباز؟");
+    // ROUTE_META["/about"] (owner brief step 3 — literal title, no suffix).
+    expect(aboutSource).toContain("عن أحمد إيتاب — م. أحمد الباز | مهندس نظم قوى ومدرّس ETAP");
     expect(aboutSource).not.toContain("منصة الباز");
     expect(aboutSource).not.toContain("منصة م. أحمد الباز");
   });

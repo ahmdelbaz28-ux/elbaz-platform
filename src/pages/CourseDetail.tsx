@@ -1648,7 +1648,12 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
                   {course.isPremium ? t("premium") : t("free")}
                 </span>
               </div>
-              <h1 className="mt-3 text-2xl font-bold text-[#f0f4f8] lg:text-3xl">{title}</h1>
+              {/* ✅ OWNER BRAND BRIEF (step 3): the course H1 carries the FULL
+                  unified name (… مع أحمد إيتاب — م. أحمد الباز) — byte-identical
+                  to the raw-HTML prerender block H1. */}
+              <h1 className="mt-3 text-2xl font-bold text-[#f0f4f8] lg:text-3xl">
+                {lang === "ar" ? `${title} مع أحمد إيتاب — م. أحمد الباز` : `${title} with Ahmed Etap — Eng. Ahmed Elbaz`}
+              </h1>
               {/* ✅ OWNER BRAND BRIEF (step 5): unified signature line on every
                   course page (brand — engineer). */}
               <p className="mt-2 text-sm font-semibold text-[#06b6d4]">

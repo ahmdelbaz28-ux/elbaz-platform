@@ -167,8 +167,8 @@ export default function Faq() {
   return (
     <>
       <Seo
-        title={lang === "ar" ? "الأسئلة الشائعة حول الكورسات" : "Frequently Asked Questions"}
-        description={lang === "ar" ? "إجابات على أكثر الأسئلة شيوعاً حول الكورسات والمدفوعات والشهادات" : "Answers to the most common questions about courses, payments, and certificates"}
+        title={lang === "ar" ? "الأسئلة الشائعة عن الكورسات والشهادات | أحمد إيتاب — م. أحمد الباز" : "Frequently Asked Questions"}
+        description={lang === "ar" ? "أسئلة الطلبة عن كورسات أحمد إيتاب — م. أحمد الباز: التسجيل والدفع والشهادات والوصول للكورس والدعم." : "Answers to the most common questions about courses, payments, and certificates"}
       />
       <div className="min-h-screen bg-background pt-16 text-foreground">
         <div className="relative overflow-hidden border-b border-border bg-gradient-to-br from-cyan-600/10 to-blue-600/10">
@@ -178,7 +178,7 @@ export default function Faq() {
               <HelpCircle className="h-8 w-8 text-white" />
             </div>
             <h1 className="text-3xl font-bold text-white md:text-4xl mb-3">
-              {lang === "ar" ? "الأسئلة الشائعة" : "Frequently Asked Questions"}
+              {lang === "ar" ? "الأسئلة الشائعة عن كورسات أحمد إيتاب — م. أحمد الباز" : "Frequently Asked Questions"}
             </h1>
             <p className="text-sm text-text-muted max-w-2xl mx-auto">
               {lang === "ar" ? "إجابات على أكثر الأسئلة شيوعاً. لم تجد إجابتك؟ تواصل مع الدعم." : "Answers to the most common questions. Didn't find your answer? Contact support."}
