@@ -212,7 +212,9 @@ export default function ArticleDetail() {
             <div className="flex flex-wrap items-center gap-4 text-xs text-text-faint">
               <span className="flex items-center gap-1.5">
                 <User className="h-3.5 w-3.5" />
-                {a.authorName || (isRTL ? "فريق المنصة" : "Platform Team")}
+                {/* ✅ OWNER BRAND BRIEF (step 5): article byline — the author is
+                    always the engineer (DB authorName wins when present). */}
+                {a.authorName || (isRTL ? "م. أحمد الباز" : "Eng. Ahmed Elbaz")}
               </span>
               <span className="flex items-center gap-1.5">
                 <Clock className="h-3.5 w-3.5" />

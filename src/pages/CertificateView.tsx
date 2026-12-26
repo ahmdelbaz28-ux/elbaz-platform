@@ -127,7 +127,7 @@ async function buildCertificateShareImage(data: {
   ctx.fillStyle = "#06b6d4";
   ctx.font = '600 22px Cairo, sans-serif';
   ctx.fillText(
-    lang === "ar" ? "منصة م. أحمد الباز — Electrical Engineering Academy" : "Elbaz Platform — Electrical Engineering Academy",
+    lang === "ar" ? "أحمد إيتاب — Electrical Engineering Academy" : "Ahmed Etap — Electrical Engineering Academy",
     SHARE_IMG_W / 2,
     206,
   );
@@ -272,8 +272,8 @@ export default function CertificateView() { // NOSONAR — certificate view with
           files: [file],
           title: lang === "ar" ? "شهادة إتمام كورس" : "Certificate of Completion",
           text: lang === "ar"
-            ? `حصلت على شهادة إتمام كورس "${cert.courseName}" من منصة م. أحمد الباز`
-            : `I've earned a certificate in "${cert.courseName}" from Elbaz Platform`,
+            ? `حصلت على شهادة إتمام كورس "${cert.courseName}" من منصة أحمد إيتاب`
+            : `I've earned a certificate in "${cert.courseName}" from Ahmed Etap`,
         });
         setShowLinkedInShare(false);
         return;

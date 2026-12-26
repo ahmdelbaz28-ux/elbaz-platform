@@ -151,14 +151,14 @@ export default function Footer() {
                   across the site (same asset as the Home instructor section). */}
               <img
                 src="/instructor-ahmed-elbaz.jpg"
-                alt="Eng. Ahmed Elbaz — Founder"
+                alt="أحمد إيتاب — م. أحمد الباز (Ahmed Etap)"
                 loading="lazy"
                 decoding="async"
                 className="h-12 w-12 rounded-full border border-border object-cover shadow-md shadow-accent-secondary/10 transition-transform duration-300 group-hover:scale-105"
               />
               <div>
                 <div className="text-[13px] font-extrabold text-foreground tracking-tight">
-                  {lang === "ar" ? "أحمد الباز" : "Eng. Ahmed Elbaz"}
+                  {lang === "ar" ? "أحمد إيتاب — م. أحمد الباز" : "Ahmed Etap — Eng. Ahmed Elbaz"}
                 </div>
                 <div className="text-[10px] font-medium uppercase tracking-widest text-accent">
                   {lang === "ar" ? "هندسة كهربية" : "Electrical Engineering"}
@@ -254,7 +254,7 @@ export default function Footer() {
           <p className="text-[12px] text-text-secondary">
             © {currentYear}{" "}
             <span className="text-foreground font-medium">
-              {lang === "ar" ? "أحمد الباز" : "Ahmed Elbaz"}
+              {lang === "ar" ? "أحمد إيتاب — م. أحمد الباز" : "Ahmed Etap — Eng. Ahmed Elbaz"}
             </span>
             {lang === "ar" ? " — جميع الحقوق محفوظة" : " — All rights reserved."}
           </p>

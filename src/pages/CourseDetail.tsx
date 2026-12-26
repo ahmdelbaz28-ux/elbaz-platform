@@ -1315,7 +1315,7 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
     "description": description,
     "provider": {
       "@type": "EducationalOrganization",
-      "name": "Eng Ahmed Elbaz",
+      "name": "أحمد إيتاب",
       // ✅ OWNER-APPROVED (2026-12-24): sameAs as an array — keeps the
       // existing site link and adds the official GitHub account (entity SEO).
       "sameAs": ["https://ahmedelbaz.qzz.io", "https://github.com/ahmedetap"]
@@ -1649,6 +1649,11 @@ export default function CourseDetail() { // NOSONAR — large course-detail page
                 </span>
               </div>
               <h1 className="mt-3 text-2xl font-bold text-[#f0f4f8] lg:text-3xl">{title}</h1>
+              {/* ✅ OWNER BRAND BRIEF (step 5): unified signature line on every
+                  course page (brand — engineer). */}
+              <p className="mt-2 text-sm font-semibold text-[#06b6d4]">
+                {lang === "ar" ? "أحمد إيتاب — م. أحمد الباز" : "Ahmed Etap — Eng. Ahmed Elbaz"}
+              </p>
               <p className="mt-4 leading-relaxed text-[#94a3b8]">{description}</p>
             </div>
 

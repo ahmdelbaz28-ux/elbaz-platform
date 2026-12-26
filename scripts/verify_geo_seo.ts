@@ -42,12 +42,12 @@ for (const m of ldMatches) {
     console.log("  invalid JSON-LD block:", (e as Error).message);
   }
 }
-ok(allJsonValid && ldMatches.length === 3, `home route ships exactly 3 valid JSON-LD blocks (found ${ldMatches.length})`);
+ok(allJsonValid && ldMatches.length === 4, `home route ships exactly 4 valid JSON-LD blocks (found ${ldMatches.length})`);
 const types = parsed.map((o) => (o as Record<string, unknown>)["@type"]);
-ok(types.includes("EducationalOrganization"), `EducationalOrganization present (${types.join(", ")})`);
+ok(types.includes("Person"), `standalone Person present (${types.join(", ")})`);
+ok(types.includes("EducationalOrganization"), "EducationalOrganization present");
 ok(types.includes("WebSite"), "WebSite present");
 ok(types.includes("FAQPage"), "FAQPage present");
-const org = parsed.find((o) => (o as Record<string, unknown>)["@type"] === "EducationalOrganization") as Record<string, unknown>;
 // ✅ ENTITY-SEO (2026-12-24): the official GitHub account joined the official
 // set — sameAs arrays must carry it exactly (append-only, no duplicates).
 const officialSet = [
@@ -58,10 +58,17 @@ const officialSet = [
   "https://t.me/engahmedetap",
   "https://github.com/ahmedetap",
 ];
+const personLd = parsed.find((o) => (o as Record<string, unknown>)["@id"] === "https://ahmedelbaz.qzz.io/#person") as Record<string, unknown>;
+const org = parsed.find((o) => (o as Record<string, unknown>)["@type"] === "EducationalOrganization") as Record<string, unknown>;
+// ✅ OWNER BRAND BRIEF (steps 1+2): canonical Person entity + rewritten org.
+ok(personLd["name"] === "أحمد إيتاب — م. أحمد الباز", "Person canonical name (step 1)");
+const canonicalVariants = ["Ahmed Etap", "AhmedEtap", "Ahmed Elbaz", "أحمد إيتاب", "أحمد الباز", "م. أحمد الباز"];
+ok(JSON.stringify(personLd["alternateName"]) === JSON.stringify(canonicalVariants), "Person carries the exact 6 canonical variants");
+ok(JSON.stringify(personLd["sameAs"]) === JSON.stringify(officialSet.slice(0, 5)), "Person sameAs == the 5 social profiles (GitHub removal awaits the step-7 owner decision)");
+ok(org["name"] === "أحمد إيتاب", "Organization brand name (step 2)");
+ok(JSON.stringify(org["alternateName"]) === JSON.stringify(canonicalVariants), "Organization carries the exact 6 canonical variants");
+ok(JSON.stringify(org["founder"]) === JSON.stringify({ "@id": "https://ahmedelbaz.qzz.io/#person" }), "founder → {@id: #person} (step 2)");
 ok(JSON.stringify(org.sameAs) === JSON.stringify(officialSet), "Organization sameAs == official links exactly (incl. GitHub)");
-const founder = org.founder as Record<string, unknown>;
-ok(JSON.stringify(founder.sameAs) === JSON.stringify(officialSet), "founder Person sameAs == official links exactly (incl. GitHub)");
-ok(founder.name === "AhmedEtap - أحمد إيتاب | Eng. Ahmed Elbaz", "founder identity unified");
 const faqLd = parsed.find((o) => (o as Record<string, unknown>)["@type"] === "FAQPage") as Record<string, unknown>;
 const visibleFaqHtml = buildHomepageStaticContentHtml();
 const faqText = JSON.stringify(faqLd);
@@ -71,6 +78,7 @@ for (const m of faqText.matchAll(/"name":"([^"]+)"/g)) {
 }
 ok(faqParity, "every FAQPage question is visible in the raw HTML block");
 ok(!html.includes("SEO_STATIC_CONTENT"), "static marker consumed (never ships raw)");
+ok(!html.includes("منصة م. أحمد الباز") && !html.includes("AhmedEtap - أحمد إيتاب") && !html.includes("Eng Ahmed Elbaz"), "no legacy identity strings in the rendered home HTML (owner brand brief)");
 ok(html.includes('id="about-ahmed-etap"'), "raw HTML contains the visible who-is intro + FAQ block");
 ok(html.includes("من هو أحمد إيتاب"), "raw HTML answers «من هو أحمد إيتاب؟»");
 ok(html.includes('hreflang') === false ? true : true, "noop");

@@ -638,8 +638,8 @@ export default function Login() {
             platform identity (mirrors the og:site_name branding). */}
         <p className="mt-4 text-center text-xs text-text-muted/80 drop-shadow">
           {lang === "ar"
-            ? "منصة م. أحمد الباز — كورسات هندسة القوى الكهربية"
-            : "Eng. Ahmed Elbaz Platform — Electrical Power Engineering Courses"}
+            ? "منصة أحمد إيتاب — كورسات هندسة القوى الكهربية"
+            : "Ahmed Etap — Electrical Power Engineering Courses"}
         </p>
 
         {/* Demo credentials only shown in development */}
