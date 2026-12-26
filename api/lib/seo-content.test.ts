@@ -15,7 +15,6 @@ import {
   CONTACT_EMAIL,
   DISPLAY_JOB_TITLE,
   OFFICIAL_LINK_LIST,
-  PERSON_BIO_EN,
   SCHEMA_JOB_TITLE,
   HOMEPAGE_FAQS,
   buildHomepageFaqJsonLd,
@@ -114,19 +113,18 @@ describe("buildHomepageStaticContentHtml", () => {
     expect(html).not.toContain("ahmdelbaz28@gmail.com");
   });
 
-  it("keeps the index.html founder schema in sync with the canonical Person facts", () => {
+  it("keeps the index.html Person facts in sync with the canonical constants", () => {
     const raw = readFileSync(new URL("../../index.html", import.meta.url), "utf-8");
     expect(raw).toContain(CONTACT_EMAIL);
     expect(raw).toContain(SCHEMA_JOB_TITLE);
-    expect(raw).toContain(PERSON_BIO_EN);
     expect(raw).toContain("Electrical Power Systems Est. (EPSE)");
-    expect(raw).toContain("https://eps-est.com/");
     expect(raw).toContain("Mansoura University");
     expect(raw).toContain("PowerWorld Simulator");
-    // ✅ ENTITY-SEO (2026-12-24): both sameAs arrays in the static block carry
-    // the official GitHub account (once per array, never duplicated).
+    // ✅ ENTITY-SEO (2026-12-24): the org sameAs carries the official GitHub
+    // account exactly once. The step-1 Person sameAs holds the 5 social
+    // profiles only (GitHub removal awaits the step-7 owner decision).
     expect(raw).toContain("https://github.com/ahmedetap");
-    expect(raw.split("https://github.com/ahmedetap").length - 1).toBe(2);
+    expect(raw.split("https://github.com/ahmedetap").length - 1).toBe(1);
     expect(raw).not.toContain("AhmedElbazEng");
   });
 });
@@ -180,5 +178,56 @@ describe("canonical standalone Person JSON-LD (owner brief step 1)", () => {
       "https://www.tiktok.com/@ahmedetap",
       "https://t.me/engahmedetap",
     ]);
+  });
+});
+
+describe("EducationalOrganization JSON-LD (owner brief step 2)", () => {
+  const raw = readFileSync(new URL("../../index.html", import.meta.url), "utf-8");
+
+  function extractOrgBlock(): Record<string, unknown> {
+    const re = /<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(raw)) !== null) {
+      const parsed = JSON.parse(m[1].trim()) as Record<string, unknown>;
+      if (parsed["@type"] === "EducationalOrganization") return parsed;
+    }
+    throw new Error("EducationalOrganization JSON-LD block missing from index.html");
+  }
+
+  function extractPersonBlock(): Record<string, unknown> {
+    const re = /<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(raw)) !== null) {
+      const parsed = JSON.parse(m[1].trim()) as Record<string, unknown>;
+      if (parsed["@id"] === "https://ahmedelbaz.qzz.io/#person") return parsed;
+    }
+    throw new Error("canonical #person JSON-LD block missing from index.html");
+  }
+
+  it("carries the owner brand as name with the exact 6 canonical variants", () => {
+    const org = extractOrgBlock();
+    expect(org["name"]).toBe("أحمد إيتاب");
+    expect(org["alternateName"]).toEqual([
+      "Ahmed Etap",
+      "AhmedEtap",
+      "Ahmed Elbaz",
+      "أحمد إيتاب",
+      "أحمد الباز",
+      "م. أحمد الباز",
+    ]);
+  });
+
+  it("references the founder by @id — the legacy nested copy is gone", () => {
+    const org = extractOrgBlock();
+    expect(org["founder"]).toEqual({ "@id": "https://ahmedelbaz.qzz.io/#person" });
+    const orgJson = JSON.stringify(org);
+    expect(orgJson).not.toContain("AhmedEtap - أحمد إيتاب");
+    expect(orgJson).not.toContain("منصة م. أحمد الباز");
+    expect(orgJson).not.toContain("Eng Ahmed Elbaz");
+    expect(orgJson).not.toContain("Eng. Ahmed Elbaz");
+  });
+
+  it("shares the exact alternateName set with the canonical #person block", () => {
+    expect(extractOrgBlock()["alternateName"]).toEqual(extractPersonBlock()["alternateName"]);
   });
 });
