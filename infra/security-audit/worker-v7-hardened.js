@@ -353,6 +353,36 @@ function addCacheHeaders(newHeaders, url) {
 // Add security headers (v7: X-Frame-Options = SAMEORIGIN, + X-Request-ID)
 function addSecurityHeaders(response, url) {
   const newHeaders = new Headers(response.headers);
+  // ✅ OWNER BRIEF — step 1 (duplicate canonical Link cleanup):
+  // HuggingFace's edge appends its own rel="canonical" entry (the
+  // huggingface.co/space URL) to the origin's Link header AFTER the origin
+  // responds, so pages travel with TWO conflicting canonicals. Inside this
+  // function: read Link, drop every entry aimed at huggingface.co, keep every
+  // other entry exactly as the origin sent it. If an HTML response ends up
+  // with no canonical at all, add one for the same path on the custom domain.
+  // No other header is touched (CSP and all security headers unchanged).
+  if (newHeaders.has('Link')) {
+    const entries = (newHeaders.get('Link') || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const kept = entries.filter((e) => !/huggingface\.co/i.test(e));
+    if (kept.length !== entries.length) {
+      const hasCanonical = kept.some((e) => /rel\s*=\s*"?canonical/i.test(e));
+      const isHtml = /text\/html/i.test(newHeaders.get('Content-Type') || '');
+      if (kept.length > 0) {
+        if (!hasCanonical && isHtml && url) {
+          kept.push('<https://ahmedelbaz.qzz.io' + url.pathname + '>; rel="canonical"');
+        }
+        newHeaders.set('Link', kept.join(', '));
+      } else {
+        newHeaders.delete('Link');
+        if (isHtml && url) {
+          newHeaders.set('Link', '<https://ahmedelbaz.qzz.io' + url.pathname + '>; rel="canonical"');
+        }
+      }
+    }
+  } else if (/text\/html/i.test(newHeaders.get('Content-Type') || '') && url) {
+    // HTML with no Link header at all → give it exactly one canonical.
+    newHeaders.set('Link', '<https://ahmedelbaz.qzz.io' + url.pathname + '>; rel="canonical"');
+  }
   newHeaders.set('X-Content-Type-Options', 'nosniff');
   // ✅ SECURITY FIX (security-audit 2026-11-30, xfo-preserve-origin-decision):
   // only set XFO when the origin did not. The origin deliberately DROPS
