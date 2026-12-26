@@ -145,7 +145,13 @@ export default function Footer() {
 
       <div className="relative mx-auto max-w-7xl px-4 lg:px-6">
         {/* ── Main grid ── */}
-        <div className="grid gap-10 py-16 sm:grid-cols-2 lg:grid-cols-4">
+        {/* ✅ grid-cols-1 (owner brief task 2, 2026-12-27): the implicit single
+            auto track let this column's max-content (the 7-button social row)
+            size the track wider than the viewport, overflowing the Email button
+            past the left screen edge at 360px. minmax(0,1fr) pins the track to
+            the container so children can wrap/shrink instead of overflowing.
+            sm/lg templates already use minmax(0,1fr) — desktop unchanged. */}
+        <div className="grid grid-cols-1 gap-10 py-16 sm:grid-cols-2 lg:grid-cols-4">
           {/* Brand column */}
           <div className="lg:col-span-1">
             <Link to="/" className="group flex items-center gap-2.5">
@@ -175,7 +181,13 @@ export default function Footer() {
             </p>
 
             {/* Social links — solid brand-colored buttons */}
-            <div className="mt-5 flex items-center gap-3">
+            {/* ✅ flex-wrap (owner brief task 2, 2026-12-27): the row outgrew the
+                column once LinkedIn joined (7 buttons), so on phones the Email
+                button sat clipped at the screen edge. Below lg the row now wraps
+                to a second line (no clipping, no horizontal scroll, buttons keep
+                their 40px touch size); lg:flex-nowrap keeps the desktop single
+                row pixel-identical (items shrink-fit exactly as before). */}
+            <div className="mt-5 flex flex-wrap items-center gap-3 lg:flex-nowrap">
               {socialLinks.map((s) => {
                 const brand = SOLID_BRAND[s.label];
                 return (
