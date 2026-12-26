@@ -261,7 +261,7 @@ export default function ForgotPassword() {
                 <div className="space-y-3">
                   {[
                     { num: "1", ar: "افتح صندوق الوارد، وإن لم تجد الرسالة افحص مجلد الرسائل غير المرغوبة (Spam) فغالبًا تهبط هناك — وإن وجدتها هناك اضغط «ليست رسالة غير مرغوبة» لتصلك مباشرة المرة القادمة", en: 'Open your inbox — if nothing arrived, check the Spam folder (new domains often land there). If you find it there, mark it as "Not spam" so it reaches you directly next time' },
-                    { num: "2", ar: "ابحث عن رسالة من \"Ahmed Elbaz Platform\" فيها رمز من 6 أرقام", en: 'Look for an email from "Ahmed Elbaz Platform" containing a 6-digit code' },
+                    { num: "2", ar: "ابحث عن رسالة من \"أحمد إيتاب (Ahmed Etap)\" فيها رمز من 6 أرقام", en: 'Look for an email from "Ahmed Etap" containing a 6-digit code' },
                     { num: "3", ar: "أدخل الرمز أدناه مع كلمة المرور الجديدة، أو استخدم زر الرابط داخل الرسالة نفسها", en: "Enter the code below with your new password, or use the link button inside the email" },
                   ].map((item) => (
                     <div key={item.num} className="flex items-start gap-3">

@@ -74,7 +74,7 @@ maintenanceRouter.get("/maintenance/dump", async (c) => {
   try {
     const tables = await listBaseTables(conn);
     const parts: string[] = [
-      "-- Elbaz Platform — full database backup",
+      "-- Ahmed Etap — full database backup",
       `-- generated_at: ${new Date().toISOString()}`,
       "-- restore: gunzip -c <file>.sql.gz | mysql -h <host> -u <user> -p <dbname>",
       "SET NAMES utf8mb4;",

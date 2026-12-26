@@ -1,7 +1,7 @@
 {
-  "name": "Elbaz Platform — Electrical Engineering Courses",
-  "short_name": "Elbaz Courses",
-  "description": "Professional electrical engineering courses in ETAP, SKM, PowerFactory, PVSyst, and more. By Eng. Ahmed Elbaz.",
+  "name": "أحمد إيتاب — كورسات الهندسة الكهربية | Ahmed Etap",
+  "short_name": "أحمد إيتاب",
+  "description": "Professional electrical engineering courses in ETAP, SKM, PowerFactory, PVSyst, and more. By Eng. Ahmed Elbaz (Ahmed Etap).",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

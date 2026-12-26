@@ -58,24 +58,24 @@ export function welcomeEmailBody(name: string, lang: DripLang): { subject: strin
   const display = escapeHtml(name || (lang === "ar" ? "صديقنا" : "friend"));
   if (lang === "ar") {
     return {
-      subject: `أهلاً بيك في منصة الباز يا ${display} 🚀`,
+      subject: `أهلاً بيك في منصة أحمد إيتاب يا ${display} 🚀`,
       html: `<p>أهلاً ${display}،</p>
-<p>حلو إنك انضمّت لمنصة الباز — منصة تدريب مهندس القوى الكهربية عربي بالكامل.</p>
+<p>حلو إنك انضمّت لمنصة أحمد إيتاب — منصة تدريب مهندس القوى الكهربية عربي بالكامل.</p>
 <p><b>أول خطوة مقترحة:</b> افتح أول درس من كورس ETAP وشوف أسلوب الشرح بنفسك — من غير أي التزام.</p>
 <p><a href="${env.FRONTEND_URL}/courses">ابدأ من صفحة الكورسات</a></p>
 <p>وفي أي وقت، لو محتاج مساعدة الفريق التقني جاهز ليك من جوه المنصة.</p>
 <p>— م. أحمد الباز</p>`,
-      text: `أهلاً ${display}،\nحلو إنك انضمّت لمنصة الباز.\nابدأ من أول درس في كورس ETAP: ${env.FRONTEND_URL}/courses\n— م. أحمد الباز`,
+      text: `أهلاً ${display}،\nحلو إنك انضمّت لمنصة أحمد إيتاب.\nابدأ من أول درس في كورس ETAP: ${env.FRONTEND_URL}/courses\n— م. أحمد الباز`,
     };
   }
   return {
-    subject: `Welcome to Elbaz Platform, ${display} 🚀`,
+    subject: `Welcome to Ahmed Etap, ${display} 🚀`,
     html: `<p>Hi ${display},</p>
-<p>Glad you joined Elbaz Platform — Arabic-first power-engineering training.</p>
+<p>Glad you joined Ahmed Etap — Arabic-first power-engineering training.</p>
 <p><b>Suggested first step:</b> open the first ETAP lesson and see the teaching style for yourself — no commitment.</p>
 <p><a href="${env.FRONTEND_URL}/courses">Start from the courses page</a></p>
 <p>— Eng. Ahmed Elbaz</p>`,
-    text: `Hi ${display},\nGlad you joined Elbaz Platform.\nStart with the first ETAP lesson: ${env.FRONTEND_URL}/courses\n— Eng. Ahmed Elbaz`,
+    text: `Hi ${display},\nGlad you joined Ahmed Etap.\nStart with the first ETAP lesson: ${env.FRONTEND_URL}/courses\n— Eng. Ahmed Elbaz`,
   };
 }
 

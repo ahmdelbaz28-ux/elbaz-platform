@@ -59,7 +59,7 @@ const BASE_URL = "https://ahmedelbaz.qzz.io";
 
 // ✅ OWNER BRAND BRIEF (step 3): the unified brand signature — Arabic name
 // + Latin name with a space (per the owner naming rules). Replaces the old
-// person-based suffix " | م. أحمد الباز — Eng Ahmed Elbaz".
+// (replaces the retired person-based suffix).
 const BRAND_SUFFIX = " | أحمد إيتاب — Ahmed Etap";
 // ─────────────────────────────────────────────────────────────────────────────
 // Route classification
@@ -563,7 +563,7 @@ function buildWebSiteJsonLd(): object {
     "@type": "WebSite",
     // ✅ OWNER BRAND BRIEF (step 3): the site entity carries the unified
     // brand name; alternateName holds canonical variants only (no invented
-    // forms, no retired "منصة أحمد الباز للهندسة الكهربية").
+    // forms, no retired platform-name variants).
     name: "أحمد إيتاب — Ahmed Etap",
     alternateName: ["AhmedEtap", "Ahmed Elbaz", "أحمد الباز", "م. أحمد الباز"],
     url: `${BASE_URL}/`,

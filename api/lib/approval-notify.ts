@@ -129,7 +129,7 @@ export async function notifyUserOfApproval(params: {
     const title = isEn ? "Your join request was approved" : "تم قبول انضمامك إلى المنصة";
     const message = isEn
       ? `Welcome, ${displayName} — your invitation to join the platform has been officially approved. Your account is active; sign in and start learning.`
-      : `مرحبًا ${displayName} — تم قبول طلب انضمامك رسميًا إلى منصة أحمد الباز. حسابك مفعّل الآن؛ سجّل الدخول وابدأ رحلتك.`;
+      : `مرحبًا ${displayName} — تم قبول طلب انضمامك رسميًا إلى منصة أحمد إيتاب. حسابك مفعّل الآن؛ سجّل الدخول وابدأ رحلتك.`;
     await pushNotificationEvent("system", title, message, userId, {
       // ✅ DEEP-LINK FIX (owner report 2026-12-01): the approved user reads
       // this notification WHILE signed in — /login sent them to the auth

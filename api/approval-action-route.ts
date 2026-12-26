@@ -92,7 +92,7 @@ function page(title: string, bodyAr: string, bodyEn: string, tone: "ok" | "bad" 
     <h1 style="color:#e2e8f0; font-size:19px; margin:0 0 10px;">${title}</h1>
     <p style="color:#94a3b8; font-size:14px; line-height:1.9; margin:0 0 8px;">${bodyAr}</p>
     <p dir="ltr" style="color:#64748b; font-size:12px; line-height:1.8; margin:0;">${bodyEn}</p>
-    <p style="color:#475569; font-size:11px; margin-top:22px;">منصة أحمد الباز — Ahmed Elbaz Platform</p>
+    <p style="color:#475569; font-size:11px; margin-top:22px;">أحمد إيتاب — Ahmed Etap</p>
   </div>
 </body>
 </html>`;

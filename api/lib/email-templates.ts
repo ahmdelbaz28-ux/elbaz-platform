@@ -77,7 +77,7 @@ function codeBox(code: string, caption: string): string {
 function footer(): string {
   return `
       <hr style="border: none; border-top: 1px solid #1f2d44; margin: 24px 0;" />
-      <p style="color: #64748b; font-size: 12px;">منصة أحمد الباز للهندسة الكهربائية — Ahmed Elbaz Electrical Engineering Platform</p>`;
+      <p style="color: #64748b; font-size: 12px;">منصة أحمد إيتاب للهندسة الكهربائية — Ahmed Etap — Electrical Engineering Platform</p>`;
 }
 
 function button(url: string, label: string): string {
@@ -93,7 +93,7 @@ function button(url: string, label: string): string {
 function shell(inner: string, dir: "rtl" | "ltr"): string {
   return `<div dir="${dir}" style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #0a0e17; color: #e2e8f0; padding: 32px; border-radius: 14px;">
       <div style="text-align: center; margin-bottom: 8px;">
-        <h2 style="color: #06b6d4;">منصة أحمد الباز — Ahmed Elbaz Platform</h2>
+        <h2 style="color: #06b6d4;">منصة أحمد إيتاب — Ahmed Etap</h2>
       </div>
       ${inner}
       ${footer()}
@@ -117,10 +117,10 @@ export function buildVerificationEmail(
   const safeName = escapeHtml(name);
   const arIntro = isNewEmail
     ? `مرحبًا ${safeName}، طلبت تغيير بريدك الإلكتروني. استخدم الرمز التالي للتأكيد:`
-    : `مرحبًا ${safeName}، شكرًا لتسجيلك في منصة أحمد الباز للهندسة الكهربائية. استخدم الرمز التالي لتأكيد بريدك:`;
+    : `مرحبًا ${safeName}، شكرًا لتسجيلك في منصة أحمد إيتاب للهندسة الكهربائية. استخدم الرمز التالي لتأكيد بريدك:`;
   const enIntro = isNewEmail
     ? `Hi ${safeName}, you requested an email change. Use the code below to confirm it:`
-    : `Hi ${safeName}, thanks for registering on the Ahmed Elbaz Electrical Engineering Platform. Use the code below to verify your email:`;
+    : `Hi ${safeName}, thanks for registering on the Ahmed Etap — Electrical Engineering Platform. Use the code below to verify your email:`;
 
   const arSection = `
       <div dir="rtl">
@@ -150,8 +150,8 @@ export function buildVerificationEmail(
 
   return {
     subject: isNewEmail
-      ? "Confirm Your New Email — Ahmed Elbaz Platform"
-      : "Email Verification Code — Ahmed Elbaz Platform",
+      ? "Confirm Your New Email — Ahmed Etap"
+      : "Email Verification Code — Ahmed Etap",
     html: htmlByLang[lang],
     text: textByLang[lang],
   };
@@ -197,7 +197,7 @@ export function buildResetEmail(
   };
 
   return {
-    subject: "Password Reset Code — Ahmed Elbaz Platform",
+    subject: "Password Reset Code — Ahmed Etap",
     html: htmlByLang[lang],
     text: textByLang[lang],
   };
@@ -317,14 +317,14 @@ export function buildAccountApprovedEmail(input: AccountApprovedEmailInput): Ema
       <div dir="rtl">
         ${verdictBanner}
         <p style="font-size: 15px; line-height: 1.9;">مرحبًا ${safeName}،</p>
-        <p style="font-size: 15px; line-height: 1.9;">يسرّنا إبلاغك بأنه <b style="color: #10b981;">تم قبول طلب انضمامك رسميًا</b> إلى منصة أحمد الباز للهندسة الكهربائية. حسابك (<span dir="ltr">@${handle}</span>) أصبح مفعّلًا الآن، ويمكنك تسجيل الدخول فورًا بنفس البريد وكلمة المرور اللذين سجّلت بهما.</p>
+        <p style="font-size: 15px; line-height: 1.9;">يسرّنا إبلاغك بأنه <b style="color: #10b981;">تم قبول طلب انضمامك رسميًا</b> إلى منصة أحمد إيتاب للهندسة الكهربائية. حسابك (<span dir="ltr">@${handle}</span>) أصبح مفعّلًا الآن، ويمكنك تسجيل الدخول فورًا بنفس البريد وكلمة المرور اللذين سجّلت بهما.</p>
         <p style="font-size: 14px; line-height: 2;">بعد الدخول ستجد جميع الكورسات والدروس متاحة لك مباشرة، ولو احتجت أي مساعدة فريق الدعم جاهز لك من داخل المنصة.</p>
       </div>`;
 
   const enSection = `
       <div dir="ltr">
         <p style="font-size: 15px; line-height: 1.9;">Hi ${safeName},</p>
-        <p style="font-size: 15px; line-height: 1.9;">We are happy to inform you that <b style="color: #10b981;">your request to join the Ahmed Elbaz Electrical Engineering Platform has been officially approved</b>. Your account (<span dir="ltr">@${handle}</span>) is now active — you can sign in right away using the email and password you registered with.</p>
+        <p style="font-size: 15px; line-height: 1.9;">We are happy to inform you that <b style="color: #10b981;">your request to join the Ahmed Etap — Electrical Engineering Platform has been officially approved</b>. Your account (<span dir="ltr">@${handle}</span>) is now active — you can sign in right away using the email and password you registered with.</p>
         <p style="font-size: 14px; line-height: 2;">Once signed in, all courses and lessons are available to you immediately, and the support team is ready to help from inside the platform.</p>
       </div>`;
 
@@ -335,7 +335,7 @@ export function buildAccountApprovedEmail(input: AccountApprovedEmailInput): Ema
   };
   const textByLang: Record<EmailLang, string> = {
     ar: [
-      `تم قبول طلب انضمامك إلى منصة أحمد الباز`,
+      `تم قبول طلب انضمامك إلى منصة أحمد إيتاب`,
       ``,
       `مرحبًا ${safeName}، تم قبول طلب انضمامك رسميًا وحسابك (@${handle}) مفعّل الآن.`,
       `سجّل الدخول من الرابط: ${url}`,
@@ -343,7 +343,7 @@ export function buildAccountApprovedEmail(input: AccountApprovedEmailInput): Ema
       spamHintText("ar"),
     ].join("\n"),
     en: [
-      `Your join request was APPROVED — Ahmed Elbaz Platform`,
+      `Your join request was APPROVED — Ahmed Etap`,
       ``,
       `Hi ${safeName}, your invitation to join has been officially approved and your account (@${handle}) is now active.`,
       `Sign in here: ${url}`,
@@ -351,7 +351,7 @@ export function buildAccountApprovedEmail(input: AccountApprovedEmailInput): Ema
       spamHintText("en"),
     ].join("\n"),
     both: [
-      `تم قبول طلب انضمامك إلى منصة أحمد الباز`,
+      `تم قبول طلب انضمامك إلى منصة أحمد إيتاب`,
       ``,
       `مرحبًا ${safeName}، تم قبول طلب انضمامك رسميًا وحسابك (@${handle}) مفعّل الآن.`,
       `سجّل الدخول من الرابط: ${url}`,
@@ -360,7 +360,7 @@ export function buildAccountApprovedEmail(input: AccountApprovedEmailInput): Ema
       ``,
       `———`,
       ``,
-      `Your join request was APPROVED — Ahmed Elbaz Platform`,
+      `Your join request was APPROVED — Ahmed Etap`,
       ``,
       `Hi ${safeName}, your invitation to join has been officially approved and your account (@${handle}) is now active.`,
       `Sign in here: ${url}`,
@@ -370,7 +370,7 @@ export function buildAccountApprovedEmail(input: AccountApprovedEmailInput): Ema
   };
 
   return {
-    subject: "تم قبول انضمامك إلى منصة أحمد الباز — سجّل الدخول الآن",
+    subject: "تم قبول انضمامك إلى منصة أحمد إيتاب — سجّل الدخول الآن",
     html: htmlByLang[input.lang],
     text: textByLang[input.lang],
   };

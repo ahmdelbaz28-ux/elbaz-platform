@@ -84,7 +84,7 @@ const envSchema = z.object({
     // 🩺 NORMALIZE (2026-11-16: "emails never arrive" — live probe captured
     // `Resend API error 422`): the secret may arrive as a full header value
     // like "Ahmed Elbaz <noreply@…>" — email.ts wraps it AGAIN into
-    // `Ahmed Elbaz Platform <${value}>`, producing an invalid nested from
+    // `Brand <${value}>`, producing an invalid nested from
     // that Resend rejects with 422 on EVERY send. Extract the bare address
     // from any display-name wrapping, then validate.
     // S8786: `<([^>]+)>` is a single quantifier over one bounded character

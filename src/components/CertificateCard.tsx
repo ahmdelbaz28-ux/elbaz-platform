@@ -148,7 +148,7 @@ export default function CertificateCard({ data }: CertificateCardProps) {
           <div className="cert-logo-ring">
             <img
               src="/logo-circle.png?v=2"
-              alt="Elbaz Platform Logo"
+              alt="أحمد إيتاب (Ahmed Etap) Logo"
               width={120}
               height={120}
               loading="eager"
@@ -157,7 +157,7 @@ export default function CertificateCard({ data }: CertificateCardProps) {
               onError={(e) => { e.currentTarget.style.display = 'none'; e.currentTarget.onerror = null; const parent = e.currentTarget.closest('.cert-logo-ring') as HTMLElement | null; if (parent) parent.style.background = 'linear-gradient(135deg, rgba(6,182,212,0.3), rgba(16,185,129,0.2))'; }}
             />
           </div>
-          <span className="cert-platform-label">Elbaz Platform</span>
+          <span className="cert-platform-label">أحمد إيتاب — Ahmed Etap</span>
           <span className="cert-institution-name">Electrical Engineering Academy</span>
         </div>
 
@@ -260,7 +260,7 @@ export default function CertificateCard({ data }: CertificateCardProps) {
 
         /* ══════════════════════════════════════════════════
            CERTIFICATE — Dark Professional Theme
-           Matching Elbaz Platform visual identity:
+           Matching Ahmed Etap visual identity:
            Background: #0a1628 | Accent: #06b6d4 | Green: #10b981
            ══════════════════════════════════════════════════ */
 

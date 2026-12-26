@@ -230,10 +230,10 @@ export default function CertificateView() { // NOSONAR — certificate view with
     // location.origin always matches wherever the certificate is actually served.
     const certUrl = `${globalThis.location.origin}/certificate/${certificateNumber}`;
     const fallbackShareText = lang === "ar"
-      ? "لقد حصلت على شهادة من منصة الباز!"
-      : "I've earned a certificate from Elbaz Platform!";
+      ? "لقد حصلت على شهادة من منصة أحمد إيتاب!"
+      : "I've earned a certificate from Ahmed Etap!";
     const shareText = cert
-      ? `I've earned a certificate in "${cert.courseName}" from Elbaz Platform - Electrical Engineering Academy! 🎓`
+      ? `I've earned a certificate in "${cert.courseName}" from Ahmed Etap - Electrical Engineering Academy! 🎓`
       : fallbackShareText;
 
     const linkedInUrl = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(certUrl)}&summary=${encodeURIComponent(shareText)}`;

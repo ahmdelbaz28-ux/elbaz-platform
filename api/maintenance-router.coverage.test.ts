@@ -164,7 +164,7 @@ describe("maintenance-router.coverage — /maintenance/dump", () => {
     expect(res.headers.get("cache-control")).toBe("no-store");
 
     const sqlText = gunzipSync(Buffer.from(await res.arrayBuffer())).toString("utf8");
-    expect(sqlText).toContain("-- Elbaz Platform — full database backup");
+    expect(sqlText).toContain("-- Ahmed Etap — full database backup");
     expect(sqlText).toContain("SET NAMES utf8mb4;");
     expect(sqlText).toContain("SET SQL_MODE='NO_AUTO_VALUE_ON_ZERO,ANSI_QUOTES';");
     expect(sqlText).toContain("DROP TABLE IF EXISTS `users`;");

@@ -91,13 +91,13 @@ describe("welcomeEmailBody", () => {
     const body = welcomeEmailBody("أحمد", "ar");
     expect(body.subject).toContain("أحمد");
     expect(body.html).toContain("/courses");
-    expect(body.text).toContain("منصة الباز");
+    expect(body.text).toContain("منصة أحمد إيتاب");
   });
 
   it("English copy for en users", () => {
     const body = welcomeEmailBody("Ahmed", "en");
     expect(body.subject).toContain("Ahmed");
-    expect(body.html).toContain("Elbaz Platform");
+    expect(body.html).toContain("Ahmed Etap");
   });
 });
 

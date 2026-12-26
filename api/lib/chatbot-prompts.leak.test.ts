@@ -12,11 +12,11 @@ describe("containsPromptLeak", () => {
   });
 
   it("flags the English persona opener", () => {
-    expect(containsPromptLeak("You are the official AI Assistant of the Elbaz Platform.")).toBe(true);
+    expect(containsPromptLeak("You are the official AI Assistant of the Ahmed Etap.")).toBe(true);
   });
 
   it("flags the Arabic persona opener", () => {
-    expect(containsPromptLeak("أنت المساعد الذكي الرسمي لمنصة الباز")).toBe(true);
+    expect(containsPromptLeak("أنت المساعد الذكي الرسمي لمنصة أحمد إيتاب")).toBe(true);
   });
 
   it("flags internal protocol headers case-insensitively", () => {

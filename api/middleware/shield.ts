@@ -6,7 +6,7 @@ import { logger } from "../lib/logger.js";
 /**
  * 🛡️ Elite Shield Middleware v1
  * ═══════════════════════════
- * This is the ultimate "Digital Firewall" for the Elbaz Platform.
+ * This is the ultimate "Digital Firewall" for the platform.
  * 1. Rate Limiting (Flood Protection)
  * 2. Payload Size Guard (Anti-OOM)
  * 3. Bot/Scraper Filtering

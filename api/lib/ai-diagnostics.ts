@@ -98,7 +98,7 @@ export async function diagnoseError(error: Error | string, context: string = "Se
         "Authorization": `Bearer ${env.OPENROUTER_API_KEY}`,
         "Content-Type": "application/json",
         "HTTP-Referer": env.FRONTEND_URL,
-        "X-Title": "Elbaz Platform AI Guardian",
+        "X-Title": "Ahmed Etap AI Guardian",
       },
       body: JSON.stringify({
         model: "google/gemini-2.0-flash-001",

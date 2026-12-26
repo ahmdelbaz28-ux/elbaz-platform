@@ -1210,7 +1210,7 @@ async function rawUpstreamFetch(p: AttemptParams): Promise<{ ok: true; response:
             Authorization: `Bearer ${p.provider.apiKey}`,
             "Content-Type": "application/json",
             "HTTP-Referer": "https://ahmedelbaz.qzz.io",
-            "X-Title": "Elbaz Platform Chatbot",
+            "X-Title": "Ahmed Etap Chatbot",
           },
           body: buildUpstreamBody(p, p.stream),
         // ✅ Review fix: caller abort composes with the header-timeout ctrl —
@@ -1234,7 +1234,7 @@ async function rawUpstreamFetch(p: AttemptParams): Promise<{ ok: true; response:
           Authorization: `Bearer ${p.provider.apiKey}`,
           "Content-Type": "application/json",
           "HTTP-Referer": "https://ahmedelbaz.qzz.io",
-          "X-Title": "Elbaz Platform Chatbot",
+          "X-Title": "Ahmed Etap Chatbot",
         },
         body: buildUpstreamBody(p, p.stream),
         signal: callerAwareTimeout(p.abortSignal, attemptTimeoutMs),

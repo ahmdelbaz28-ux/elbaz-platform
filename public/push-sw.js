@@ -21,7 +21,7 @@ self.addEventListener('push', (event) => {
     // Malformed payload — fall through to the generic notification below.
   }
 
-  const title = payload?.title || '🔔 إشعار جديد من منصة أحمد الباز';
+  const title = payload?.title || '🔔 إشعار جديد من منصة أحمد إيتاب';
   const body = payload?.message || 'حلقة أو ملف جديد بانت لك — افتح المنصة وشوف كل جديد.';
   const data = {
     // ✅ DEEP-LINK FIX (owner report 2026-12-01): legacy payloads may carry

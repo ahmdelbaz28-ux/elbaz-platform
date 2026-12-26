@@ -1057,7 +1057,7 @@ export const localAuthRouter = createRouter({
     }
     const result = await sendEmailWithDiagnostics({
       to,
-      subject: "Email Delivery Self-Test — Ahmed Elbaz Platform",
+      subject: "Email Delivery Self-Test — Ahmed Etap",
       html: `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;"><h2 style="color: #06b6d4;">Email delivery self-test</h2><p>If you received this email, the platform's email provider is delivering successfully.</p><p style="color:#64748b;font-size:12px;">Triggered from the admin profile at ${new Date().toISOString()}.</p></div>`,
       text: `Email delivery self-test — if you received this, the provider is delivering. (${new Date().toISOString()})`,
     });

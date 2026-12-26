@@ -217,7 +217,7 @@ function hardSplitParagraph(para: string, cap: number): { pieces: string[]; rema
 /** DM /start + /help message with the platform's official buttons. */
 export function buildStartDm(lang: "ar" | "en"): string {
   return lang === "ar"
-    ? "أهلاً بيك في المساعد الذكي لمنصة أحمد الباز 👋\n\nاسألني أي حاجة في ETAP وهندسة القوى — خطوات البرنامج، الحمايات، تدفق الأحمال، الدواير القصيرة… وأجيبك من نفس العقل اللي شغال على الموقع.\n\n🌐 الموقع: https://ahmedelbaz.qzz.io"
+    ? "أهلاً بيك في المساعد الذكي لمنصة أحمد إيتاب 👋\n\nاسألني أي حاجة في ETAP وهندسة القوى — خطوات البرنامج، الحمايات، تدفق الأحمال، الدواير القصيرة… وأجيبك من نفس العقل اللي شغال على الموقع.\n\n🌐 الموقع: https://ahmedelbaz.qzz.io"
     : "Welcome to the Ahmed Elbaz platform assistant 👋\n\nAsk me anything about ETAP and power engineering — software steps, protection, load flow, short-circuit… powered by the exact same brain as the website.\n\n🌐 Site: https://ahmedelbaz.qzz.io";
 }
 

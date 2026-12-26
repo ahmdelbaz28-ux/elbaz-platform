@@ -48,7 +48,7 @@ export default function Logo3D({
   return (
     <span
       role="img"
-      aria-label="Elbaz Platform Logo"
+      aria-label="أحمد إيتاب (Ahmed Etap) Logo"
       className={`select-none inline-block ${className}`}
       style={{
         width: px,

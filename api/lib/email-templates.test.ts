@@ -56,7 +56,7 @@ describe("email-templates.ts", () => {
     it("renders Arabic RTL shell", () => {
       const tpl = buildVerificationEmail("أحمد", url, "483920", 30, false);
       expect(tpl.html).toContain('dir="rtl"');
-      expect(tpl.html).toContain("منصة أحمد الباز");
+      expect(tpl.html).toContain("منصة أحمد إيتاب");
     });
 
     it("ar variant: Arabic copy + Arabic spam guidance, no English section", () => {
