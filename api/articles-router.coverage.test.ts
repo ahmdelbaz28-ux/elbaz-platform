@@ -3,8 +3,10 @@
  *
  * Executes the blog/knowledge-base procedures against the established fake-db
  * pattern. Pins:
- *   • public list (category + escaped-search filters, parallel count), authed
- *     getBySlug with the fire-and-forget view bump (incl. swallowed failure),
+ *   • public list (category + escaped-search filters, parallel count), PUBLIC
+ *     getBySlug — anonymous full-text read (owner directive 2026-12-27) with
+ *     the fire-and-forget view bump (incl. swallowed failure), drafts stay
+ *     null for every caller (published-only filter),
  *   • categories / adminList payloads,
  *   • create: slug sanitization + conflict suffix + buildSlug fallbacks
  *     (Latin title → kebab; non-Latin title → random article-* token), author
@@ -169,6 +171,17 @@ describe("articles — public list & read", () => {
     expect(out).toEqual({ items: [], total: 0 });
   });
 
+  it("getBySlug answers an ANONYMOUS caller with the full published article (owner directive 2026-12-27: open reading)", async () => {
+    const { db, writes } = makeDb({ rows: [[articles, [[ARTICLE]]]] });
+    getDbMock.mockReturnValue(db);
+    // No ctx.user at all — exactly what a signed-out visitor / crawler sends.
+    const out = await P.getBySlug({ ctx: {}, input: { slug: "grid-basics" } });
+    expect(out).toMatchObject({ id: 3, slug: "grid-basics" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(writes).toHaveLength(1);
+    expect(writes[0].kind).toBe("update");
+  });
+
   it("getBySlug returns the full published article and fires the best-effort view bump", async () => {
     const { db, writes } = makeDb({ rows: [[articles, [[ARTICLE]]]] });
     getDbMock.mockReturnValue(db);
@@ -181,10 +194,12 @@ describe("articles — public list & read", () => {
     expect(writes[0].set).toHaveProperty("viewCount");
   });
 
-  it("getBySlug returns null for an unknown/unpublished slug", async () => {
+  it("getBySlug returns null for an unknown/unpublished slug — drafts stay protected for EVERY caller", async () => {
     const { db, writes } = makeDb({ rows: [[articles, [[]]]] });
     getDbMock.mockReturnValue(db);
-    expect(await P.getBySlug({ input: { slug: "nope" } })).toBeNull();
+    // null (not UNAUTHORIZED) for anonymous — same answer as for members, so
+    // the endpoint never distinguishes "draft exists" from "slug unknown".
+    expect(await P.getBySlug({ ctx: {}, input: { slug: "nope" } })).toBeNull();
     await new Promise((r) => setTimeout(r, 0));
     expect(writes).toHaveLength(0); // nothing to bump
   });

@@ -3,11 +3,16 @@
  *
  * Features:
  *   - list:         Public query — paginated published articles (no heavy content fields)
- *   - getBySlug:    AUTHED query — full article by slug (published only) + view counter.
- *                   ✅ OWNER CONTRACT (2026-11-22): the article BODY is platform content —
- *                   reading it requires a signed-in session. The list/categories stay
- *                   public (catalog metadata only), and SEO meta still exposes a short
- *                   excerpt for crawlers via api/lib/seo-meta.ts.
+ *   - getBySlug:    Public query — full article by slug (published only) + view counter.
+ *                   ✅ OWNER DIRECTIVE (2026-12-27): PUBLISHED articles are open reading —
+ *                   any visitor, search engine or AI assistant reads the full body WITHOUT
+ *                   an account, and every newly published article is readable automatically
+ *                   (the published-only filter below IS the rule; no per-article setup).
+ *                   Drafts and unpublished content stay protected: the query filters
+ *                   `isPublished = true` for EVERY caller, so a draft slug returns null to
+ *                   anonymous users and regular members alike (admins manage drafts via
+ *                   adminList / admin mutations only). Write/edit/publish powers are
+ *                   unchanged (adminMutation). The list/categories stay public metadata.
  *   - categories:   Public query — distinct categories of published articles
  *   - adminList:    Admin query — all articles including drafts
  *   - create:       Admin mutation — create a new article (draft or published)
@@ -24,7 +29,7 @@ import { articles } from "@db/schema";
 import { and, desc, eq, like, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { logger } from "./lib/logger.js";
-import { adminMutation, adminQuery, authedQuery, createRouter, publicQuery } from "./middleware";
+import { adminMutation, adminQuery, createRouter, publicQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 
 /** Build a URL-safe slug from a Latin title; falls back to a random token. */
@@ -125,10 +130,15 @@ export const articlesRouter = createRouter({
     }),
 
   // ─── Full article by slug (published only) + best-effort view increment ───
-  // ✅ OWNER CONTRACT (2026-11-22): the article BODY is platform content —
-  // anonymous callers get UNAUTHORIZED, not the content. The frontend route
-  // /articles/:slug is ProtectedRoute-guarded to match (login-first UX).
-  getBySlug: authedQuery
+  // ✅ OWNER DIRECTIVE (2026-12-27, supersedes the 2026-11-22 login-first
+  // contract): published article bodies are OPEN READING — anonymous visitors,
+  // search engines and AI assistants must get the full text, and every newly
+  // published article becomes readable with zero extra setup. The single
+  // source of protection is the `isPublished = true` filter in the query:
+  // drafts return null to every caller (no UNAUTHORIZED — an auth error would
+  // itself confirm the slug exists; null renders the generic unavailable
+  // state). The frontend route /articles/:slug is public to match.
+  getBySlug: publicQuery
     .input(z.object({ slug: z.string().min(1).max(300) }))
     .query(async ({ input }) => {
       const db = getDb();

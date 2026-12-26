@@ -311,12 +311,15 @@ export default function App() {
                 <Route path="/courses" element={<Courses />} />
                 <Route path="/courses/:slug" element={<CourseDetail />} />
                 <Route path="/articles" element={<Articles />} />
-                {/* ✅ OWNER CONTRACT (2026-11-22): the article BODY is platform
-                    content — opening it requires login. The catalog list stays
-                    public; the detail page redirects guests to /login. */}
-                <Route path="/articles/:slug" element={
-                  <ProtectedRoute><ArticleDetail /></ProtectedRoute>
-                } />
+                {/* ✅ OWNER DIRECTIVE (2026-12-27, supersedes the 2026-11-22
+                    login-first contract): published articles are OPEN READING —
+                    the detail page serves any visitor without an account, and a
+                    newly published slug works immediately (dynamic :slug route,
+                    no per-article registration). A draft / unknown slug renders
+                    the generic unavailable state — no content, no login bounce;
+                    the real protection is the published-only API filter.
+                    Other protected areas (dashboard/admin/…) keep their guards. */}
+                <Route path="/articles/:slug" element={<ArticleDetail />} />
                 <Route path="/references" element={<References />} />
                 <Route path="/faq" element={<Faq />} />
                 <Route path="/login" element={<Login />} />

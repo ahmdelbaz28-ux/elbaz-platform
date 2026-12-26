@@ -225,6 +225,46 @@ videoUrl: "https://www.youtube.com/embed/9bZkp7q19f0?origin=http://localhost:417
 youtubeId: "9bZkp7q19f0",
 };
 
+// ── Articles stubs (public-reading E2E, owner directive 2026-12-27) ─────────
+// Mirrors the REAL articles-router contract: getBySlug is a PUBLIC query for
+// PUBLISHED slugs (full body, anonymous OK) and answers null — never data —
+// for anything unpublished (drafts stay protected).
+const STUB_ARTICLE_PUBLIC = {
+  id: 9,
+  slug: "e2e-public-article",
+  titleAr: "دليل المقال العام التجريبي",
+  titleEn: "Stub Public Article",
+  excerptAr: "ملخص المقال العام التجريبي للزوار بدون حساب.",
+  excerptEn: "Stub public article excerpt for signed-out visitors.",
+  contentAr: "الفقرة الأولى الكاملة من المقال العام التجريبي.\n\n## قسم داخلي\n\nالفقرة الثانية الكاملة — النص الكامل يظهر للزائر بدون تسجيل.",
+  contentEn: null,
+  coverImage: null,
+  category: "grid",
+  tags: "etap,e2e",
+  authorName: "Ahmed Elbaz",
+  viewCount: 3,
+  readMinutes: 2,
+  isPublished: true,
+  publishedAt: "2026-12-01T09:00:00.000Z",
+};
+
+/** List shape = the light row the real `articles.list` selects (no content). */
+const STUB_ARTICLE_LIST_ITEM = {
+  id: STUB_ARTICLE_PUBLIC.id,
+  slug: STUB_ARTICLE_PUBLIC.slug,
+  titleAr: STUB_ARTICLE_PUBLIC.titleAr,
+  titleEn: STUB_ARTICLE_PUBLIC.titleEn,
+  excerptAr: STUB_ARTICLE_PUBLIC.excerptAr,
+  excerptEn: STUB_ARTICLE_PUBLIC.excerptEn,
+  coverImage: null,
+  category: STUB_ARTICLE_PUBLIC.category,
+  tags: STUB_ARTICLE_PUBLIC.tags,
+  authorName: STUB_ARTICLE_PUBLIC.authorName,
+  viewCount: STUB_ARTICLE_PUBLIC.viewCount,
+  readMinutes: STUB_ARTICLE_PUBLIC.readMinutes,
+  publishedAt: STUB_ARTICLE_PUBLIC.publishedAt,
+};
+
 // ── Student-dashboard stubs (dashboard E2E) ──────────────────────────────────
 // Shape mirrors the real procedures: course.enrollments (rows with course
 // summary + string progress), certificate.myCertificates, payment.history
@@ -390,6 +430,7 @@ const proc = pathName.slice("/api/trpc/".length).split("/").pop() || "";
 const rawBody = await readTrpcPostBody(req);
 const input = readTrpcInput(url, rawBody);
 
+if (stubArticlesProc(proc, req, res, input)) return true;
 if (stubGateProc(proc, req, res, input)) return true;
 if (stubPaymentProc(proc, req, res, input)) return true;
 if (stubDashboardProc(proc, res)) return true;
@@ -401,6 +442,34 @@ if (stubDashboardProc(proc, res)) return true;
 if (stubAdminProc(proc, res, input)) return true;
 if (stubAdminExtrasProc(proc, res, input)) return true;
 return false; // not stubbed here — fall through to the generic 404
+}
+
+// ── Articles procedures (public-reading E2E) ────────────────────────────────
+// Contract mirror: getBySlug answers the FULL published body for ANY caller
+// (anonymous included — owner directive 2026-12-27) and null for unpublished
+// slugs; list/categories stay the light public catalog rows.
+function stubArticlesProc(proc, req, res, input) {
+  switch (proc) {
+    case "articles.list": {
+      trpcSend(res, { items: [STUB_ARTICLE_LIST_ITEM], total: 1 });
+      return true;
+    }
+    case "articles.categories": {
+      trpcSend(res, [STUB_ARTICLE_PUBLIC.category]);
+      return true;
+    }
+    case "articles.getBySlug": {
+      if (input?.slug === STUB_ARTICLE_PUBLIC.slug) {
+        trpcSend(res, STUB_ARTICLE_PUBLIC);
+      } else {
+        // Draft / unknown slug → null, same as the real published-only filter.
+        trpcSend(res, null);
+      }
+      return true;
+    }
+    default:
+      return false;
+  }
 }
 
 // ── Payment-funnel procedures (payment-funnel E2E) ──────────────────────────
