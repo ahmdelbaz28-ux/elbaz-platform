@@ -369,6 +369,47 @@ interface ArticleRow {
   updatedAt: Date | null;
 }
 
+/**
+ * ✅ OWNER DIRECTIVE (2026-12-27, task 3 acceptance): live single-row fetch
+ * for a published slug that MISSED the 5-minute prerender cache — the fresh-
+ * publish window. Pairs with articleSlugPublished (the live 404-lane probe):
+ * a just-published article must render its FULL prerender block and SEO meta
+ * on its very next request, not wait out the cache TTL — the owner acceptance
+ * is "publish → instantly readable". One indexed single-row SELECT, the same
+ * cost class the 404 lane already pays on every article navigation. Never
+ * touches the shared cache. Returns null for draft/unknown slugs and on DB
+ * errors (content fails closed; the 404 lane keeps its own fail-open).
+ */
+async function fetchPublishedArticleLive(slug: string): Promise<ArticleRow | null> {
+  try {
+    const { db } = await import("../queries/connection.js");
+    const { articles } = await import("@db/schema");
+    const { and, eq } = await import("drizzle-orm");
+    const rows = await db
+      .select({
+        slug: articles.slug,
+        titleEn: articles.titleEn,
+        titleAr: articles.titleAr,
+        excerptAr: articles.excerptAr,
+        excerptEn: articles.excerptEn,
+        contentAr: articles.contentAr,
+        coverImage: articles.coverImage,
+        publishedAt: articles.publishedAt,
+        updatedAt: articles.updatedAt,
+      })
+      .from(articles)
+      .where(and(eq(articles.slug, slug), eq(articles.isPublished, true)))
+      .limit(1);
+    return (rows[0] as ArticleRow | undefined) ?? null;
+  } catch (err) {
+    appLogger.warn("[SEO] fetchPublishedArticleLive failed", {
+      slug,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+}
+
 let articlesCache: { bySlug: Map<string, ArticleRow>; expiry: number } = {
   bySlug: new Map(),
   expiry: 0,
@@ -976,7 +1017,10 @@ async function articleSeoFor(path: string, canonical: string): Promise<RouteSeo 
   if (!articleMatch) return undefined;
   const slug = decodeURIComponent(articleMatch[1]);
   await loadArticles();
-  const article = articlesCache.bySlug.get(slug);
+  // ✅ OWNER DIRECTIVE (2026-12-27): same live-miss fallback as the prerender
+  // block — a just-published article gets real meta/JSON-LD on its first
+  // request instead of the generic articles-list fallback for ≤5 minutes.
+  const article = articlesCache.bySlug.get(slug) ?? (await fetchPublishedArticleLive(slug));
   if (!article) return undefined; // Unknown article slug → let the SPA render; use articles meta as fallback.
   const name = article.titleAr || article.titleEn;
   // ✅ OWNER BRAND BRIEF (step 3): the two published articles carry
@@ -1446,7 +1490,11 @@ async function articlesListStaticHtml(): Promise<string> {
 
 async function articleStaticHtml(slug: string): Promise<string | null> {
   await loadArticles();
-  const article = articlesCache.bySlug.get(slug);
+  // ✅ OWNER DIRECTIVE (2026-12-27): cache miss on an article-detail request =
+  // the fresh-publish window — probe the DB live so the just-published
+  // article renders its full text immediately (same contract as the 404
+  // lane). Cached articles never pay the extra SELECT.
+  const article = articlesCache.bySlug.get(slug) ?? (await fetchPublishedArticleLive(slug));
   if (!article) return null;
   const name = article.titleAr || article.titleEn;
   const excerpt = article.excerptAr || article.excerptEn || "";

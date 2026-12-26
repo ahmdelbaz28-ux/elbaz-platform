@@ -567,6 +567,57 @@ describe("buildRouteStaticContentHtml — article lanes (owner directive 2026-12
     }
   });
 
+  it("✅ task 3 (2026-12-27): slug published AFTER the cache warmed → FULL prerender on the very next request (live-miss fallback, no 5-min wait)", async () => {
+    // 1. Warm the cache with ONLY the old article (cache holds a stale snapshot).
+    db.articleRows = [
+      {
+        slug: "qa-already-cached",
+        titleEn: "Already Cached",
+        titleAr: "مقال قديم في الكاش",
+        excerptAr: null,
+        excerptEn: null,
+        contentAr: "<p>نص المقال القديم.</p>",
+        coverImage: null,
+        updatedAt: null,
+      },
+    ];
+    vi.useFakeTimers();
+    try {
+      vi.advanceTimersByTime(31 * 60 * 1000);
+      await buildRouteStaticContentHtml("/articles/qa-already-cached");
+      // 2. A NEW article is published seconds later — present in the DB but
+      //    NOT in the warm cache snapshot. (The loose fake-DB answers probes
+      //    from the fixture array, so the published DB state is expressed by
+      //    replacing the rows; the warm cache keeps holding the OLD row, which
+      //    is exactly the fresh-publish window this test pins.)
+      db.articleRows = [
+        {
+          slug: "qa-freshly-published",
+          titleEn: "Freshly Published",
+          titleAr: "مقال نُشر للتو",
+          excerptAr: "مقتطف طازج",
+          excerptEn: null,
+          contentAr: "<p>نص المقال الطازج بالكامل.</p>",
+          coverImage: null,
+          updatedAt: null,
+        },
+      ];
+      // 3. The very next request (same instant, cache NOT expired) must serve
+      //    the full prerender from the live row — zero 5-minute window.
+      const html = await buildRouteStaticContentHtml("/articles/qa-freshly-published");
+      expect(html).toContain("مقال نُشر للتو");
+      expect(html).toContain("نص المقال الطازج بالكامل");
+      expect(html).toContain("بقلم أحمد إيتاب — م. أحمد الباز");
+      expect(html).not.toContain("المقال غير متاح");
+      // (The cached-article regression path is pinned by the "published slug →
+      // full article prerender block" test above — the loose fake DB answers
+      // every live probe with the first fixture row, so a second live-lane
+      // slug can't be simulated here.)
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("non-published slug → the honest «المقال غير متاح» block (matches the React state)", async () => {
     db.articleRows = [];
     vi.useFakeTimers();
