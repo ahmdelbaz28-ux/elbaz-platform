@@ -129,7 +129,7 @@ function DesktopNavLinks() {
   ];
 
   return (
-    <div className="hidden items-center gap-1 md:flex">
+    <div className="hidden items-center gap-1 xl:flex">
       {links.map((link) => (
         <Magnetic key={link.path}>
           <Link
@@ -306,7 +306,7 @@ function MobileMenu({ close, panelRef }: { readonly close: () => void; readonly 
           drawerDragGuard.current = false;
         }
       }}
-      className="mobile-menu-backdrop fixed z-[60] flex w-[300px] max-w-[85vw] flex-col rounded-[20px] shadow-[0_24px_60px_rgba(0,0,0,0.5)] md:hidden"
+      className="mobile-menu-backdrop fixed z-[60] flex w-[300px] max-w-[85vw] flex-col rounded-[20px] shadow-[0_24px_60px_rgba(0,0,0,0.5)] xl:hidden"
       /* SidebarX floating card: inset from every screen edge by 10px
          (EdgeInsets.all(10) in the Flutter original) + safe-area aware. */
       style={{
@@ -457,7 +457,7 @@ export default function Navbar() {
           <DesktopNavLinks />
 
           {/* ── Right Controls ── */}
-          <div className="hidden items-center gap-2 md:flex">
+          <div className="hidden items-center gap-2 xl:flex">
             <GlobalSearch />
 
             {isAuthenticated && <NotificationCenter />}
@@ -476,7 +476,7 @@ export default function Navbar() {
           </div>
 
           {/* ── Mobile Hamburger ── */}
-          <button className="rounded-lg p-2 text-text-secondary transition-colors hover:bg-white/5 hover:text-foreground md:hidden" onClick={() => setMobileOpen(!mobileOpen)} aria-label={t("فتح القائمة", "Toggle menu")} aria-expanded={mobileOpen}>
+          <button className="rounded-lg p-2 text-text-secondary transition-colors hover:bg-white/5 hover:text-foreground xl:hidden" onClick={() => setMobileOpen(!mobileOpen)} aria-label={t("فتح القائمة", "Toggle menu")} aria-expanded={mobileOpen}>
             {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
         </div>
@@ -491,7 +491,7 @@ export default function Navbar() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
-            className="fixed inset-0 z-[55] bg-black/60 backdrop-blur-sm md:hidden"
+            className="fixed inset-0 z-[55] bg-black/60 backdrop-blur-sm xl:hidden"
             onClick={closeMobileMenu}
             aria-hidden="true"
           />
