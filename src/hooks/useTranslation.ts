@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
+import { isArPathname } from "../lib/arRoutes";
 
 type Translations = Record<string, Record<string, string>>;
 
@@ -476,6 +477,15 @@ type Lang = "en" | "ar";
 // navigator.language or Accept-Language, so the raw HTML and the post-JS
 // DOM always agree on one default (en/ltr) for crawlers.
 function readStoredLang(): Lang {
+  // ✅ /ar/ ROUTES (phase 1, owner brief 2026-12-28): a /ar-prefixed URL IS
+  // the Arabic version of the page — the URL wins at boot so the raw HTML
+  // (lang=ar + Arabic meta + hreflang) and the post-JS DOM stay in lockstep.
+  // Everything else keeps the site-wide contract: English default, Arabic
+  // only from the explicit localStorage["language"] toggle — never from
+  // navigator.language or Accept-Language.
+  if (typeof window !== "undefined" && isArPathname(window.location.pathname)) {
+    return "ar";
+  }
   try {
     const stored = localStorage.getItem("language");
     return stored === "ar" ? "ar" : "en";

@@ -90,6 +90,13 @@ const seoHolder = vi.hoisted(() => {
   const articleSlugPublished = vi.fn(
     async (slug: string) => !state.missingArticleSlugs.has(slug),
   );
+  // ✅ /ar/ ROUTES (phase 1): mirrors the real splitArPath (seo-meta.ts) so
+  // the spa-handler's content-block routing works under the mock too.
+  const splitArPath = vi.fn((path: string) => {
+    if (path === "/ar") return { isAr: true, enPath: "/" };
+    if (path.startsWith("/ar/")) return { isAr: true, enPath: path.slice(3) || "/" };
+    return { isAr: false, enPath: path };
+  });
   return {
     state,
     isKnownSpaRoute,
@@ -98,6 +105,7 @@ const seoHolder = vi.hoisted(() => {
     resolveRouteSeo,
     applySeoToHtml,
     articleSlugPublished,
+    splitArPath,
   };
 });
 vi.mock("./seo-meta.js", () => ({
@@ -107,6 +115,7 @@ vi.mock("./seo-meta.js", () => ({
   resolveRouteSeo: seoHolder.resolveRouteSeo,
   applySeoToHtml: seoHolder.applySeoToHtml,
   articleSlugPublished: seoHolder.articleSlugPublished,
+  splitArPath: seoHolder.splitArPath,
   // ✅ OWNER BRAND BRIEF (step 2 + step 5): the raw-HTML prerender lane. The
   // harness has no DB, so the mock mirrors the real builder's fallback
   // behavior (nav + footer wrapped around the plain static-H1 block) — and
