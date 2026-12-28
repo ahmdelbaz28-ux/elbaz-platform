@@ -2,6 +2,7 @@ import { Mail } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { FacebookIcon, InstagramIcon, LinkedinIcon, TwitterIcon, YoutubeIcon } from "@/components/BrandIcons";
+import { OptimizedImage } from "@/components/ui/OptimizedImage";
 import { useContactSettings } from "@/hooks/useContactSettings";
 import { useTranslation } from "@/hooks/useTranslation";
 import { openExternal } from "@/lib/external-links";
@@ -156,10 +157,14 @@ export default function Footer() {
           <div className="lg:col-span-1">
             <Link to="/" className="group flex items-center gap-2.5">
               {/* Founder's real portrait — unifies the personal brand identity
-                  across the site (same asset as the Home instructor section). */}
-              <img
+                  across the site (same asset as the Home instructor section).
+                  🚀 PERF (PSI 2026-12-28): 224px AVIF/WebP (5.6-7.4KB) instead
+                  of the 512px 40.5KB JPEG for a 48px avatar. */}
+              <OptimizedImage
                 src="/instructor-ahmed-elbaz.jpg"
                 alt="أحمد إيتاب — م. أحمد الباز (Ahmed Etap)"
+                width={224}
+                height={224}
                 loading="lazy"
                 decoding="async"
                 className="h-12 w-12 rounded-full border border-border object-cover shadow-md shadow-accent-secondary/10 transition-transform duration-300 group-hover:scale-105"

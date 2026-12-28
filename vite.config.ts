@@ -152,6 +152,13 @@ export default defineConfig({
       // CRITICAL: 'prompt' means VitePWA only generates the SW file.
       // We register it manually in main.tsx to avoid double-registration.
       registerType: 'prompt',
+      // 🚀 PERF (PSI 2026-12-28, render-blocking): injectRegister null removes
+      // the auto-injected <script src="/registerSW.js"> from <head>. That sync
+      // 1.3KB script was flagged render-blocking AND double-registered the SW
+      // alongside main.tsx's own idle-time registration — the manual one already
+      // covers everything (build-signed URL, updateViaCache none, visibility
+      // checks), so the auto-injection was pure overhead on the critical path.
+      injectRegister: null,
       injectManifest: {},
       workbox: {
         // 📢 Web Push: the generated SW also loads our push/notificationclick
@@ -288,10 +295,19 @@ export default defineConfig({
           if (id.includes('node_modules')) {
             if (id.includes('@trpc') || id.includes('@tanstack/react-query')) return 'trpc-vendor';
             if (id.includes('sonner') || id.includes('superjson')) return 'ui-vendor';
-            if (id.includes('@radix-ui')) return 'radix-vendor';
             if (id.includes('hls.js')) return 'hls-vendor';
             if (id.includes('@aws-sdk')) return 'aws-vendor';
-            if (id.includes('lucide-react')) return 'lucide-vendor';
+            // 🚀 PERF (PSI 2026-12-28, unused JS −100 KiB): the old
+            // 'radix-vendor' / 'lucide-vendor' rules merged EVERY @radix-ui
+            // package and EVERY lucide icon into ONE chunk. Only
+            // @radix-ui/react-slot is in the eager graph (shadcn Button), so
+            // the whole ~37KB-brotli radix chunk was downloaded on first paint
+            // while ~32KB of it (dialog/select/dropdown… used only by lazy
+            // routes) was dead weight on every page. Without the rule,
+            // Rollup places each module in the chunk of its real importers:
+            // Slot inlines into the entry chunk (~2KB) and the rest ships
+            // inside the lazy route chunks that actually use them. Same for
+            // icons not used by the eager graph.
           }
         },
       },

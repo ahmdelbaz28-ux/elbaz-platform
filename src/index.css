@@ -213,24 +213,6 @@ body {
   transform: translateY(-1px);
 }
 
-/* Secondary Button */
-.btn-secondary {
-  background: transparent;
-  color: var(--color-accent);
-  border: 2px solid var(--color-accent);
-  padding: 12px 24px;
-  border-radius: 8px;
-  font-weight: 600;
-  transition: background-color 200ms ease;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.btn-secondary:hover {
-  background: rgba(249, 115, 22, 0.1);
-}
-
 /* Cards */
 .card {
   background: var(--color-primary);
@@ -263,32 +245,12 @@ body {
   box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.2);
 }
 
-/* Cyberpunk specific effects */
-.text-neon {
-  text-shadow: 0 0 8px rgba(249, 115, 22, 0.8), 0 0 20px rgba(249, 115, 22, 0.4);
-}
-.border-hud {
-  border: 1px solid var(--color-border);
-  box-shadow: inset 0 0 10px rgba(67, 56, 202, 0.2);
-}
-
 /* ════════════════════════════════════════════════════════════════════
    STARFIELD BACKGROUND — sits behind everything (z-index: -1).
    ════════════════════════════════════════════════════════════════════ */
 #root {
   position: relative;
   z-index: 0;
-}
-
-/* ── Hero glow effect ── */
-.hero-glow {
-  background: radial-gradient(ellipse at 20% 30%, rgba(249,115,22,0.15) 0%, transparent 50%);
-}
-
-/* ── CTA gradient banner ── */
-.cta-gradient {
-  background: linear-gradient(135deg, rgba(249,115,22,0.1) 0%, rgba(249,115,22,0.05) 100%);
-  border: 1px solid rgba(249,115,22,0.2);
 }
 
 /* ── Promo pattern overlay ── */
@@ -321,135 +283,38 @@ body {
   will-change: transform;
 }
 
-@keyframes floatSlow {
-  0%, 100% { transform: translateY(0) rotate(0deg); }
-  33% { transform: translateY(-6px) rotate(1deg); }
-  66% { transform: translateY(-3px) rotate(-1deg); }
-}
-.animate-float-slow {
-  animation: floatSlow 5s ease-in-out infinite;
-  will-change: transform;
-}
 
-@keyframes floatIcon {
-  0%, 100% { transform: translateY(0) scale(1); }
-  50% { transform: translateY(-5px) scale(1.05); }
-}
-.animate-float-icon {
-  animation: floatIcon 2.5s ease-in-out infinite;
-  will-change: transform;
-}
+
+
 
 /* ── Pulse glow for icons ── */
-@keyframes pulseGlow {
-  0%, 100% { box-shadow: 0 0 8px rgba(6,182,212,0.2); }
-  50% { box-shadow: 0 0 20px rgba(6,182,212,0.4), 0 0 40px rgba(6,182,212,0.1); }
-}
-.animate-pulse-glow {
-  animation: pulseGlow 3s ease-in-out infinite;
-}
+
 
 /* ── ADVANCED FLOATING ANIMATIONS ── */
 
 /* Float Up with subtle rotation - for scroll reveal */
-@keyframes floatUp {
-  0% { transform: translateY(40px) rotate(-2deg); opacity: 0; }
-  60% { transform: translateY(-8px) rotate(1deg); opacity: 1; }
-  100% { transform: translateY(0) rotate(0deg); opacity: 1; }
-}
-.animate-float-up {
-  animation: floatUp 0.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-  will-change: transform, opacity;
-}
+
 
 /* Float Down - for elements entering from top */
-@keyframes floatDown {
-  0% { transform: translateY(-40px) rotate(2deg); opacity: 0; }
-  60% { transform: translateY(8px) rotate(-1deg); opacity: 1; }
-  100% { transform: translateY(0) rotate(0deg); opacity: 1; }
-}
-.animate-float-down {
-  animation: floatDown 0.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-  will-change: transform, opacity;
-}
+
 
 /* Float Scale - for icon pop-in */
-@keyframes floatScale {
-  0% { transform: scale(0.5) translateY(20px); opacity: 0; }
-  70% { transform: scale(1.1) translateY(-5px); opacity: 1; }
-  100% { transform: scale(1) translateY(0); opacity: 1; }
-}
-.animate-float-scale {
-  animation: floatScale 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
-  will-change: transform, opacity;
-}
+
 
 /* Continuous Float with subtle drift - for hero sections */
-@keyframes floatDrift {
-  0%, 100% { transform: translateY(0) translateX(0) rotate(0deg); }
-  25% { transform: translateY(-12px) translateX(5px) rotate(1deg); }
-  50% { transform: translateY(-6px) translateX(-3px) rotate(-0.5deg); }
-  75% { transform: translateY(-15px) translateX(3px) rotate(0.5deg); }
-}
-.animate-float-drift {
-  animation: floatDrift 6s ease-in-out infinite;
-  will-change: transform;
-}
+
 
 /* Float Bounce - playful bounce effect */
-@keyframes floatBounce {
-  0%, 100% { transform: translateY(0); }
-  15% { transform: translateY(-12px) scale(1.05); }
-  30% { transform: translateY(-5px) scale(0.98); }
-  45% { transform: translateY(-10px) scale(1.02); }
-  60% { transform: translateY(-3px) scale(0.99); }
-  75% { transform: translateY(-7px) scale(1.01); }
-}
-.animate-float-bounce {
-  animation: floatBounce 4s ease-in-out infinite;
-  will-change: transform;
-}
+
 
 /* Float Wave - sequential wave effect for lists */
-@keyframes floatWave {
-  0%, 100% { transform: translateY(0) scale(1); }
-  50% { transform: translateY(-8px) scale(1.02); }
-}
-.animate-float-wave {
-  animation: floatWave 3s ease-in-out infinite;
-  will-change: transform;
-}
+
 
 /* Float Pulse - breathing effect combined with float */
-@keyframes floatPulse {
-  0%, 100% { transform: translateY(0) scale(1); opacity: 1; }
-  50% { transform: translateY(-10px) scale(1.03); opacity: 0.9; }
-}
-.animate-float-pulse {
-  animation: floatPulse 2.5s ease-in-out infinite;
-  will-change: transform, opacity;
-}
+
 
 /* Float Rotate - gentle rotation while floating */
-@keyframes floatRotate {
-  0%, 100% { transform: translateY(0) rotate(0deg); }
-  33% { transform: translateY(-10px) rotate(5deg); }
-  66% { transform: translateY(-5px) rotate(-3deg); }
-}
-.animate-float-rotate {
-  animation: floatRotate 4s ease-in-out infinite;
-  will-change: transform;
-}
 
-/* Scroll-triggered animation delay utilities */
-.delay-100 { animation-delay: 100ms; }
-.delay-200 { animation-delay: 200ms; }
-.delay-300 { animation-delay: 300ms; }
-.delay-400 { animation-delay: 400ms; }
-.delay-500 { animation-delay: 500ms; }
-.delay-600 { animation-delay: 600ms; }
-.delay-700 { animation-delay: 700ms; }
-.delay-800 { animation-delay: 800ms; }
 
 /* ── Grid pattern for sections ── */
 .grid-pattern {
@@ -459,17 +324,8 @@ body {
 }
 
 /* ── Fade in animation ── */
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-@keyframes fadeInUp {
-  from { opacity: 0; transform: translateY(16px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-.animate-fade-in-up {
-  animation: fadeInUp 0.6s ease-out forwards;
-}
+
+
 
 /* ── Glow button effect ── */
 .glow-btn {
@@ -484,61 +340,10 @@ body {
   transform: translateY(0);
 }
 
-/* ── Hero background image ── */
-.hero-bg-image {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center;
-  opacity: 0.4;
-  filter: brightness(0.8) saturate(1.2);
-}
-
 /* ── Hero image animations ── */
-@keyframes heroGlowPulse {
-  0%, 100% { box-shadow: 0 0 30px rgba(6,182,212,0.4), 0 0 60px rgba(6,182,212,0.2), 0 0 100px rgba(6,182,212,0.1), inset 0 0 30px rgba(6,182,212,0.05); }
-  50% { box-shadow: 0 0 40px rgba(6,182,212,0.6), 0 0 80px rgba(6,182,212,0.3), 0 0 120px rgba(6,182,212,0.15), inset 0 0 40px rgba(6,182,212,0.08); }
-}
-@keyframes heroShimmer {
-  0% { transform: translateX(-100%); }
-  50% { transform: translateX(100%); }
-  100% { transform: translateX(-100%); }
-}
-@keyframes heroFloat {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-12px); }
-}
-.hero-image-wrapper {
-  position: relative;
-  animation: heroFloat 4s ease-in-out infinite;
-  will-change: transform;
-}
-.hero-image-glow-ring {
-  position: relative;
-  border-radius: 1rem;
-  padding: 3px;
-  background: linear-gradient(135deg, rgba(6,182,212,0.6), rgba(16,185,129,0.3), rgba(6,182,212,0.6));
-  animation: heroGlowPulse 3s ease-in-out infinite;
-}
-.hero-image-display {
-  display: block;
-  width: 100%;
-  height: auto;
-  border-radius: 0.85rem;
-  opacity: 1;
-  object-fit: cover;
-}
-.hero-image-shimmer {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  border-radius: 0 0 1rem 1rem;
-  overflow: hidden;
-  background: linear-gradient(90deg, transparent, rgba(6,182,212,0.5), transparent);
-  animation: heroShimmer 4s ease-in-out infinite;
-}
+
+
+
 
 /* ── Video protection utilities ── */
 .no-select {
@@ -666,22 +471,6 @@ body {
   letter-spacing: normal !important;
 }
 
-/* Mirror hero glow for RTL */
-[dir="rtl"] .hero-glow {
-  background: radial-gradient(ellipse at 80% 30%, rgba(6,182,212,0.08) 0%, transparent 50%);
-}
-
-/* Mirror shimmer direction for RTL — combined with the animation-name
-   declaration below to avoid a duplicate selector (SonarCloud S4666). */
-[dir="rtl"] .hero-image-shimmer {
-  background: linear-gradient(270deg, transparent, rgba(6,182,212,0.5), transparent);
-  animation-name: heroShimmerRtl;
-}
-@keyframes heroShimmerRtl {
-  0% { transform: translateX(100%); }
-  50% { transform: translateX(-100%); }
-  100% { transform: translateX(100%); }
-}
 
 /* Safe area insets for notch phones + smooth scrolling. The two `html`
    rules were merged per SonarCloud S4666. */
@@ -860,15 +649,6 @@ button, a, [role="button"] {
   outline: none;
 }
 
-/* Skip nav link */
-.skip-link:focus {
-  clip: auto !important;
-  width: auto !important;
-  height: auto !important;
-  margin: 0 !important;
-  padding: 8px 16px !important;
-}
-
 /* ── Reduced motion preference — the ONE consolidated kill-switch for
    every motion-bearing selector in this file (SonarCloud S9440) ── */
 @media (prefers-reduced-motion: reduce) {
@@ -878,11 +658,7 @@ button, a, [role="button"] {
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
   }
-  .animate-float,
-  .animate-float-slow,
-  .animate-float-icon,
-  .animate-pulse-glow,
-  .logo-3d-container {
+  .animate-float {
     animation: none !important;
   }
 }
@@ -913,19 +689,6 @@ img[loading="lazy"] {
   background: #0a0e17;
 }
 
-/* ════════════════════════════════════════════════════════════════════
-   LOGO BADGE
-   ────────────────────────────────────────────────────────────────────
-   The breathing glow + hover scale on the Logo3D component are driven
-   inline by the component (so they stay co-located with the JSX). This
-   block is intentionally minimal — keep the container GPU-friendly.
-   ════════════════════════════════════════════════════════════════════ */
-
-.logo-3d-container {
-  transform-style: preserve-3d;
-  will-change: transform;
-}
-
 /* ── Card shimmer shine sweep effect ── */
 @keyframes shimmerShine {
   0% { transform: translateX(-100%) rotate(45deg); }
@@ -950,37 +713,12 @@ img[loading="lazy"] {
 }
 
 /* ── Animated gradient border on hover ── */
-@keyframes gradientShift {
-  0% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
-  100% { background-position: 0% 50%; }
-}
+
 
 /* ── Ripple effect for buttons ── */
 @keyframes ripple {
   0% { transform: scale(0); opacity: 0.6; }
   100% { transform: scale(4); opacity: 0; }
-}
-.ripple-effect {
-  position: relative;
-  overflow: hidden;
-}
-.ripple-effect::after {
-  content: '';
-  position: absolute;
-  width: 100%;
-  height: 100%;
-  top: 0;
-  left: 0;
-  pointer-events: none;
-  background-image: radial-gradient(circle, rgba(6,182,212,0.3) 10%, transparent 10%);
-  background-repeat: no-repeat;
-  background-position: center;
-  transform: scale(0);
-  opacity: 0;
-}
-.ripple-effect:active::after {
-  animation: ripple 0.6s ease-out;
 }
 
 /* ── Animated typing cursor for chatbot ── */
@@ -993,13 +731,7 @@ img[loading="lazy"] {
 }
 
 /* ── Streaming text fade-in (smooth appearance of each chunk) ── */
-@keyframes streamFadeIn {
-  from { opacity: 0.75; transform: translateY(3px); }
-  to   { opacity: 1;    transform: translateY(0); }
-}
-.animate-stream-fade {
-  animation: streamFadeIn 0.2s ease-out;
-}
+
 
 /* ── Typing indicator enter/exit (bouncing dots) ── */
 @keyframes typingEnter {
@@ -1018,67 +750,19 @@ img[loading="lazy"] {
 }
 
 /* ── Staggered entrance for testimonial cards ── */
-@keyframes slideInRight {
-  from { opacity: 0; transform: translateX(-20px); }
-  to { opacity: 1; transform: translateX(0); }
-}
-.testimonial-enter {
-  animation: slideInRight 0.5s ease-out forwards;
-}
+
 
 /* ── Animated number counter ── */
-@keyframes countUp {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-.count-up {
-  animation: countUp 0.4s ease-out forwards;
-}
 
-/* ── Glass morphism card effect ── */
-.glass-card {
-  background: rgba(17, 24, 39, 0.6);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(31, 45, 68, 0.5);
-}
-
-/* Light mode glass card */
-[data-theme="light"] .glass-card {
-  background: rgba(255, 255, 255, 0.8);
-  border-color: rgba(226, 232, 240, 0.6);
-}
-
-/* ── Hover scale with spring for cards ── */
-.card-hover-scale {
-  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1),
-              box-shadow 0.3s ease,
-              border-color 0.3s ease;
-}
-.card-hover-scale:hover {
-  transform: scale(1.02) translateY(-4px);
-}
 
 /* ── Software logo carousel animation ── */
 @keyframes scrollLogos {
   0% { transform: translateX(0); }
   100% { transform: translateX(-50%); }
 }
-.logo-carousel {
-  animation: scrollLogos 25s linear infinite;
-}
-.logo-carousel:hover {
-  animation-play-state: paused;
-}
 
 /* ── Section reveal with blur ── */
-@keyframes revealBlur {
-  from { opacity: 0; filter: blur(8px); transform: translateY(20px); }
-  to { opacity: 1; filter: blur(0); transform: translateY(0); }
-}
-.reveal-blur {
-  animation: revealBlur 0.6s ease-out forwards;
-}
+
 
 /* ── FAQ accordion smooth animation ── */
 .accordion-content {
@@ -1087,28 +771,7 @@ img[loading="lazy"] {
 }
 
 /* ── Loading skeleton pulse ── */
-@keyframes skeletonPulse {
-  0%, 100% { opacity: 0.4; }
-  50% { opacity: 0.7; }
-}
-.skeleton-pulse {
-  animation: skeletonPulse 1.5s ease-in-out infinite;
-}
-.footer-glow-text {
-  text-shadow: 0 0 10px rgba(6,182,212,0.3), 0 0 20px rgba(6,182,212,0.15);
-  transition: text-shadow 0.3s ease;
-}
-.footer-glow-text:hover {
-  text-shadow: 0 0 15px rgba(6,182,212,0.5), 0 0 30px rgba(6,182,212,0.25), 0 0 45px rgba(6,182,212,0.1);
-}
 
-/* Light mode footer glow */
-[data-theme="light"] .footer-glow-text {
-  text-shadow: 0 0 8px rgba(8,145,178,0.2), 0 0 15px rgba(8,145,178,0.1);
-}
-[data-theme="light"] .footer-glow-text:hover {
-  text-shadow: 0 0 12px rgba(8,145,178,0.4), 0 0 25px rgba(8,145,178,0.2);
-}
 
 /* ════════════════════════════════════════════════════════════════════
    LIGHT THEME OVERRIDES
@@ -1231,16 +894,6 @@ img[loading="lazy"] {
 [data-theme="light"] .border-\[\#1f2d44\].bg-\[\#111827\],
 [data-theme="light"] .border-\[\#1f2d44\].bg-\[\#0a0e17\] {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04) !important;
-}
-
-/* ── Hero radial glow — softer on light bg ─────────────────────────── */
-[data-theme="light"] .hero-glow {
-  background: radial-gradient(ellipse at 20% 30%, rgba(8, 145, 178, 0.06) 0%, transparent 50%) !important;
-}
-
-/* ── CTA gradient banner ───────────────────────────────────────────── */
-[data-theme="light"] .cta-gradient {
-  background: linear-gradient(135deg, rgba(8, 145, 178, 0.06) 0%, rgba(13, 148, 136, 0.04) 100%) !important;
 }
 
 /* ── Image placeholder while loading ───────────────────────────────── */
@@ -1496,7 +1149,6 @@ img[loading="lazy"] {
 [data-theme="light"] .text-red-400 { color: #dc2626 !important; }
 [data-theme="light"] .text-green-400 { color: #16a34a !important; }
 [data-theme="light"] .text-blue-400 { color: #2563eb !important; }
-[data-theme="light"] .text-orange-400 { color: #ea580c !important; }
 [data-theme="light"] .text-yellow-400 { color: #ca8a04 !important; }
 [data-theme="light"] .text-purple-400 { color: #9333ea !important; }
 [data-theme="light"] .text-violet-400 { color: #7c3aed !important; }
@@ -1961,6 +1613,14 @@ img[loading="lazy"] {
 .cv-auto-row {
   content-visibility: auto;
   contain-intrinsic-size: auto 72px;
+}
+/* 🚀 PERF (PSI 2026-12-28): whole below-the-fold homepage SECTIONS — same
+   mechanism as the card utilities above, sized for full sections (~800px
+   estimate; `auto` remembers the real height after first paint). Skips
+   layout+paint of ~8 offscreen sections on cold loads. */
+.cv-auto-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 800px;
 }
 
 /* ════════════════════════════════════════════════════════════════════

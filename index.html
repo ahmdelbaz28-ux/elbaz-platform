@@ -247,12 +247,17 @@
     <meta http-equiv="Expires" content="0" />
 
     <!-- CSP is enforced via HTTP header in boot.ts (not meta tag — avoids double-policy conflicts) -->
-    <!-- 🚀 PERF (round-2 LCP pass): preload the REAL hero image the homepage renders
-         (Home.tsx -> ParallaxHeroImage). It previously preloaded hero-main.svg — the
-         course-card fallback — so the browser spent an early connection on the wrong
-         file while the actual LCP image waited for JS parse. WebP saves ~36% vs the
-         progressive JPEG (94.7KB vs 148.5KB at PSNR 37.6dB). -->
-    <link rel="preload" as="image" href="/hero-main.webp" type="image/webp" fetchpriority="high" />
+    <!-- 🚀 PERF (round-2 LCP pass + PSI 2026-12-28): preload the REAL hero image
+         the homepage renders (Home.tsx -> ParallaxHeroImage), matching its
+         responsive srcset. Only the AVIF variant is preloaded: every engine the
+         hero's <picture> serves AVIF to (Chromium / Firefox / Safari 16+)
+         selects exactly this URL, while a WebP preload would be downloaded AND
+         unused on Chromium (type= only filters unsupported formats) — wasted
+         bytes competing with the LCP fetch. Browsers without AVIF discover the
+         WebP source from the markup (small, acceptable delay on a tiny share). -->
+    <link rel="preload" as="image" href="/hero-main-960.avif" type="image/avif" fetchpriority="high"
+          imagesrcset="/hero-main-640.avif 640w, /hero-main-960.avif 960w, /hero-main-1280.avif 1280w"
+          imagesizes="(max-width: 1023px) 92vw, (max-width: 1279px) 600px, 700px" />
   </head>
   <body>
     <!-- ⚠️ CRITICAL: Cache-nuke MUST run first — before React and Service Worker.

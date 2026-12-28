@@ -32,9 +32,20 @@ export default function BentoCard({
   const rotateX = useTransform(mouseYSpring, [-0.5, 0.5], ["8deg", "-8deg"]);
   const rotateY = useTransform(mouseXSpring, [-0.5, 0.5], ["-8deg", "8deg"]);
 
+  // 🚀 PERF (PSI 2026-12-28 — forced reflow #3): the mousemove handler AND the
+  // spotlight's useTransform callback both called getBoundingClientRect() — the
+  // callback runs on EVERY spring frame, forcing layout per frame while the
+  // cursor moved. The rect is measured once on pointerenter and reused.
+  const rectRef = useRef<DOMRect | null>(null);
+
+  const handleMouseEnter = (e: React.MouseEvent<HTMLDivElement>) => {
+    rectRef.current = e.currentTarget.getBoundingClientRect();
+  };
+
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!ref.current) return;
-    const rect = ref.current.getBoundingClientRect();
+    const rect = rectRef.current ?? ref.current.getBoundingClientRect();
+    rectRef.current = rect;
     const width = rect.width;
     const height = rect.height;
     const mouseX = e.clientX - rect.left;
@@ -46,6 +57,7 @@ export default function BentoCard({
   };
 
   const handleMouseLeave = () => {
+    rectRef.current = null;
     x.set(0);
     y.set(0);
   };
@@ -74,6 +86,7 @@ export default function BentoCard({
         transformStyle: "preserve-3d",
         perspective: 1000,
       }}
+      onMouseEnter={handleMouseEnter}
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
       className={cn(
@@ -97,8 +110,8 @@ export default function BentoCard({
             [mouseXSpring, mouseYSpring] as any, // eslint-disable-line @typescript-eslint/no-explicit-any -- framer-motion useTransform overload resolution issue
             // eslint-disable-next-line @typescript-eslint/no-explicit-any -- framer-motion useTransform overload resolution issue
             ([mx, my]: any) => {
-              if (!ref.current) return "transparent";
-              const rect = ref.current.getBoundingClientRect();
+              const rect = rectRef.current;
+              if (!rect) return "transparent";
               const x = (mx as number) * rect.width + rect.width / 2;
               const y = (my as number) * rect.height + rect.height / 2;
               return `radial-gradient(300px circle at ${x}px ${y}px, ${glowColor}, transparent 60%)`;

@@ -47,15 +47,23 @@ export default function ArcFlashButton({
   const [hovering, setHovering] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const arcId = useRef(0);
+  // 🚀 PERF (PSI 2026-12-28 — forced reflow #4): the 80ms spawn interval read
+  // offsetWidth/offsetHeight on EVERY tick while hovering (a layout read right
+  // before the SVG write = forced reflow ~12×/s). Dimensions are measured once
+  // on hover start and reused for the whole hover session.
+  const sizeRef = useRef({ w: 0, h: 0 });
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (!hovering) { setArcs([]); return; }
+    sizeRef.current = {
+      w: containerRef.current?.offsetWidth ?? 0,
+      h: containerRef.current?.offsetHeight ?? 0,
+    };
 
     const spawn = setInterval(() => {
-      if (!containerRef.current) return;
-      const w = containerRef.current.offsetWidth;
-      const h = containerRef.current.offsetHeight;
+      const { w, h } = sizeRef.current;
+      if (w === 0 || h === 0) return;
       // Spawn arc from random edge point
       const edge = Math.floor(visualRandom() * 4);
       let cx = 0, cy = 0;

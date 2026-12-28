@@ -120,15 +120,13 @@ export default function AnimatedIcon({ // NOSONAR — motion-variant JSX switch 
       }}
     >
       {variant === "glow" && (
+        /* 🚀 PERF (PSI 2026-12-28): box-shadow is not composited — animating it
+           repainted every frame. The halo is now a STATIC box-shadow layer whose
+           visibility animates via opacity only (GPU-composited, identical look). */
         <motion.div
           className="absolute inset-0 rounded-xl"
-          animate={{
-            boxShadow: [
-              `0 0 0px ${color}00`,
-              `0 0 20px ${color}40`,
-              `0 0 0px ${color}00`,
-            ],
-          }}
+          style={{ boxShadow: `0 0 20px ${color}40` }}
+          animate={{ opacity: [0, 1, 0] }}
           transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
         />
       )}
@@ -144,11 +142,15 @@ export default function AnimatedIcon({ // NOSONAR — motion-variant JSX switch 
         </>
       )}
       {variant === "morph" && (
+        /* 🚀 PERF (PSI 2026-12-28): borderRadius is a paint-only property — its
+           animation forced a repaint every frame. The shape-morph is now a
+           rotate+scale pulse (transform-only, GPU-composited) — same rhythm,
+           same accent, zero repaints. */
         <motion.div
           className="absolute inset-0 rounded-xl"
           style={{ background: `rgba(${hexToRgb(color)}, 0.05)` }}
           animate={{
-            borderRadius: ["12px", "50%", "12px"],
+            scale: [1, 1.08, 1],
             rotate: [0, 180, 360],
           }}
           transition={{ duration: 4, repeat: Infinity, ease: "easeInOut" }}

@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { generateQRCodeSVG } from "@/lib/qr-code";
+import { OptimizedImage } from "@/components/ui/OptimizedImage";
 
 export interface CertificateData {
   studentName: string;
@@ -208,11 +209,11 @@ export default function CertificateCard({ data }: CertificateCardProps) {
           <div className="cert-signature">
             {/* Founder's real portrait — ties the credential to a person,
                 mirroring the site-wide identity (same asset as Home/footer). */}
-            <img
+            <OptimizedImage
               src="/instructor-ahmed-elbaz.jpg"
               alt="Eng. Ahmed Elbaz — Founder & Head Instructor"
-              width={58}
-              height={58}
+              width={224}
+              height={224}
               loading="eager"
               decoding="async"
               className="cert-sig-photo"

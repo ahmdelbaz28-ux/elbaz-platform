@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { Mail, ArrowLeft, BadgeCheck, GraduationCap } from "lucide-react";
 import Seo from "@/components/SEO";
+import { OptimizedImage } from "@/components/ui/OptimizedImage";
 import { useTranslation } from "@/hooks/useTranslation";
 import { openExternal } from "@/lib/external-links";
 
@@ -75,9 +76,11 @@ export default function About() {
         <div className="relative overflow-hidden border-b border-border bg-gradient-to-br from-cyan-600/10 to-blue-600/10">
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_120%,rgba(6,182,212,0.15),transparent_60%)]" />
           <div className="relative mx-auto max-w-4xl px-4 py-12 sm:px-6 lg:px-8 text-center">
-            <img
+            <OptimizedImage
               src="/instructor-ahmed-elbaz.jpg"
               alt={isAr ? "م. أحمد الباز — أحمد إيتاب" : "Eng. Ahmed Elbaz — Ahmed Etap"}
+              width={224}
+              height={224}
               loading="eager"
               decoding="async"
               className="mx-auto mb-5 h-28 w-28 rounded-full border border-border object-cover shadow-lg shadow-accent-secondary/20"
