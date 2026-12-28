@@ -320,7 +320,12 @@ function MobileMenu({ close, panelRef }: { readonly close: () => void; readonly 
       {/* Panel header */}
       <div className="flex items-center justify-between px-5 py-4">
         <div className="flex items-center gap-2.5">
-          <img src="/logo-circle.png?v=2" alt="" className="h-9 w-9 rounded-full object-cover" />
+          {/* 🚀 PERF (PSI 2026-12-28): 96px WebP (5.4KB) instead of the 540px
+              49KB PNG for a 36px avatar; original PNG stays as fallback. */}
+          <picture>
+            <source srcSet="/logo-circle-96.webp?v=2" type="image/webp" />
+            <img src="/logo-circle.png?v=2" alt="" width="36" height="36" className="h-9 w-9 rounded-full object-cover" />
+          </picture>
           <span className="text-[13px] font-extrabold text-foreground">
             {t("أحمد الباز", "Eng. Ahmed Elbaz")}
           </span>
@@ -445,7 +450,10 @@ export default function Navbar() {
         >
           {/* ── Brand Mark ── */}
           <Link to="/" className="group flex shrink-0 items-center gap-3 outline-none">
-            <img src="/logo-circle.png?v=2" alt="Eng. Ahmed Elbaz Logo" className="h-10 w-10 object-cover rounded-full transition-transform duration-300 group-hover:scale-105" />
+            <picture>
+              <source srcSet="/logo-circle-96.webp?v=2" type="image/webp" />
+              <img src="/logo-circle.png?v=2" alt="Eng. Ahmed Elbaz Logo" width="40" height="40" className="h-10 w-10 object-cover rounded-full transition-transform duration-300 group-hover:scale-105" />
+            </picture>
             <div className="flex flex-col leading-none">
               <span className="whitespace-nowrap text-[13px] font-extrabold tracking-tight text-foreground">
                 {t("أحمد الباز", "Eng. Ahmed Elbaz")}

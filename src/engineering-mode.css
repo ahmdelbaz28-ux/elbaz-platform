@@ -37,15 +37,6 @@
   z-index: 9998;
 }
 
-@keyframes eng-scan {
-  0% { transform: translateY(-100%); }
-  100% { transform: translateY(100vh); }
-}
-
-@keyframes waveform-dash {
-  to { stroke-dashoffset: -12; }
-}
-
 .engineering-mode .software-logo-pill {
   transition: filter 0.3s ease, transform 0.3s ease;
   filter: grayscale(40%) brightness(0.85) opacity(0.8);

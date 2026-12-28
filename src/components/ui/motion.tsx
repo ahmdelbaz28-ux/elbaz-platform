@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 
 import { type HTMLMotionProps, motion, useMotionValue, useSpring } from "framer-motion";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 // ✅ FIX: Import cn() from utils.ts instead of duplicating it.
 // Duplicate cn() functions cause maintenance issues and bundle size bloat.
 import { cn } from "@/lib/utils";
@@ -146,8 +146,20 @@ export function TiltCard({ children, className, ...props }: DivMotionProps) {
   const rotateX = useSpring(rotateXMV, { stiffness: 150, damping: 20 });
   const rotateY = useSpring(rotateYMV, { stiffness: 150, damping: 20 });
 
+  // 🚀 PERF (PSI 2026-12-28 — forced reflow #1): getBoundingClientRect() inside
+  // mousemove forced a synchronous layout pass on EVERY pointer event while the
+  // cursor swept the card (Lighthouse measured 253ms of reflow time). The rect
+  // is now measured ONCE on pointerenter and reused for the whole hover;
+  // identical math, zero layout reads during mousemove.
+  const rectRef = useRef<DOMRect | null>(null);
+
+  const handleMouseEnter = (e: React.MouseEvent<HTMLDivElement>) => {
+    rectRef.current = e.currentTarget.getBoundingClientRect();
+  };
+
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
+    const rect = rectRef.current ?? e.currentTarget.getBoundingClientRect();
+    rectRef.current = rect;
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const centerX = rect.width / 2;
@@ -157,12 +169,14 @@ export function TiltCard({ children, className, ...props }: DivMotionProps) {
   };
 
   const handleMouseLeave = () => {
+    rectRef.current = null;
     rotateXMV.set(0);
     rotateYMV.set(0);
   };
 
   return (
     <motion.div
+      onMouseEnter={handleMouseEnter}
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
       style={{ rotateX, rotateY, perspective: 1000, transformStyle: "preserve-3d" }}
@@ -191,16 +205,28 @@ export function Magnetic({ children, ...props }: { readonly children: React.Reac
   const x = useSpring(xMV, { stiffness: 150, damping: 15, mass: 0.1 });
   const y = useSpring(yMV, { stiffness: 150, damping: 15, mass: 0.1 });
 
+  // 🚀 PERF (PSI 2026-12-28 — forced reflow #2): the per-mousemove
+  // getBoundingClientRect() on every Navbar link forced layout on each pointer
+  // event. Measure once on pointerenter, reuse during the hover.
+  const rectRef = React.useRef<DOMRect | null>(null);
+
+  const handleMouseEnter = (): void => {
+    rectRef.current = ref.current?.getBoundingClientRect() ?? null;
+  };
+
   const handleMouseMove = (e: MouseEvent) => {
+    if (!ref.current) return;
+    const rect = rectRef.current ?? ref.current.getBoundingClientRect();
+    rectRef.current = rect;
     const { clientX, clientY } = e;
-    const { left, top, width, height } = ref.current!.getBoundingClientRect();
-    const nx = clientX - (left + width / 2);
-    const ny = clientY - (top + height / 2);
+    const nx = clientX - (rect.left + rect.width / 2);
+    const ny = clientY - (rect.top + rect.height / 2);
     xMV.set(nx * 0.2);
     yMV.set(ny * 0.2);
   };
 
   const handleMouseLeave = () => {
+    rectRef.current = null;
     xMV.set(0);
     yMV.set(0);
   };
@@ -208,6 +234,8 @@ export function Magnetic({ children, ...props }: { readonly children: React.Reac
   return (
     <motion.div
       ref={ref}
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onMouseEnter={handleMouseEnter as any}
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       onMouseMove={handleMouseMove as any}
       onMouseLeave={handleMouseLeave}
@@ -231,19 +259,22 @@ export function NeonGlow({ children, className, color = "#06b6d4", intensity = 1
   readonly color?: string;
   readonly intensity?: number;
 }) {
+  // 🚀 PERF (PSI 2026-12-28): animating box-shadow repainted the whole element
+  // every frame (non-composited). The glow now lives on an absolutely
+  // positioned OVERLAY with a static box-shadow; only its opacity animates —
+  // GPU-composited, identical visual.
   return (
     <motion.div
-      animate={{ 
-        boxShadow: [
-          `0 0 0px ${color}33`, 
-          `0 0 ${20 * intensity}px ${color}55`, 
-          `0 0 0px ${color}33`
-        ] 
-      }}
-      transition={{ duration: 2.5, repeat: Infinity, ease: "easeInOut" }}
-      className={cn("rounded-xl", className)}
+      className={cn("relative rounded-xl", className)}
       {...props}
     >
+      <motion.div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 rounded-[inherit]"
+        style={{ boxShadow: `0 0 ${20 * intensity}px ${color}55` }}
+        animate={{ opacity: [0.35, 1, 0.35] }}
+        transition={{ duration: 2.5, repeat: Infinity, ease: "easeInOut" }}
+      />
       {children}
     </motion.div>
   );

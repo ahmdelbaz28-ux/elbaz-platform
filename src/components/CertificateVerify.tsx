@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { type SyntheticEvent, useState } from "react";
 import { useNavigate, useParams } from "react-router";
+import { OptimizedImage } from "@/components/ui/OptimizedImage";
 import { useTranslation } from "@/hooks/useTranslation";
 import { trpc } from "@/providers/trpc";
 
@@ -235,9 +236,11 @@ function ValidCertificateView({ cert, gradeColorClass, t, lang, onView }: ValidC
         {/* Issuer identity — the founder's real portrait ties the credential
             to a person, mirroring the site-wide visual identity. */}
         <div className="mb-6 flex items-center gap-3 rounded-xl border border-[#1f2d44] bg-[rgba(6,182,212,0.04)] p-3">
-          <img
+          <OptimizedImage
             src="/instructor-ahmed-elbaz.jpg"
             alt="Eng. Ahmed Elbaz — Founder"
+            width={224}
+            height={224}
             className="h-11 w-11 rounded-full border border-[rgba(6,182,212,0.3)] object-cover"
             loading="lazy"
             decoding="async"

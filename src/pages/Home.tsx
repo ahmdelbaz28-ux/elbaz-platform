@@ -7,6 +7,7 @@ import AnimatedCounter from "@/components/ui/AnimatedCounter";
 import AnimatedIcon from "@/components/ui/AnimatedIcon";
 import ArcFlashButton from "@/components/ui/ArcFlashButton";
 import BentoCard from "@/components/ui/BentoCard";
+import { OptimizedImage } from "@/components/ui/OptimizedImage";
 import { NeonGlow } from "@/components/ui/motion";
 import ScrollReveal from "@/components/ui/ScrollReveal";
 import { useTranslation } from "@/hooks/useTranslation";
@@ -140,10 +141,12 @@ function ArticleTeaserCard({ item, lang }: { readonly item: ArticleTeaser; reado
     >
       {item.coverImage && (
         <div className="aspect-[16/8] overflow-hidden">
-          <img
+          <OptimizedImage
             src={item.coverImage}
             alt={title}
             loading="lazy"
+            width={640}
+            height={320}
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
           />
         </div>
@@ -220,14 +223,20 @@ const CATEGORY_COVERS: Record<string, { src: string; alt: string; altAr: string 
 // ?v=20261010 busts browsers that cached the previous (broken 0x0) SVG under
 // the old 1-year immutable Cache-Control policy; /public/ assets now use a
 // 1-day policy (api/middleware/cache.ts) so future updates need no bump.
+// 🚀 PERF (PSI 2026-12-28): each pill now loads a pre-generated ~40px-2x WebP
+// (skm.png alone was a 46KB 484×144 PNG inside a 40px-high box); the original
+// PNG/SVG stays as the universal fallback via <picture>.
 const LOGO_V = "?v=20261010";
-const SOFTWARE_LOGOS: { name: string; logo: string; logoFallback: string; wide?: boolean }[] = [
-  { name: "ETAP", logo: `/software-logos/etap.png${LOGO_V}`, logoFallback: `/software-logos/etap.png${LOGO_V}` },
-  { name: "SKM", logo: `/software-logos/skm.png${LOGO_V}`, logoFallback: `/software-logos/skm.png${LOGO_V}` },
-  { name: "PowerFactory", logo: `/software-logos/powerfactory.svg${LOGO_V}`, logoFallback: `/software-logos/powerfactory.png${LOGO_V}`, wide: true },
-  { name: "PVSyst", logo: `/software-logos/pvsyst.png${LOGO_V}`, logoFallback: `/software-logos/pvsyst.png${LOGO_V}` },
-  { name: "AutoCAD", logo: `/software-logos/autocad.png${LOGO_V}`, logoFallback: `/software-logos/autocad.png${LOGO_V}` },
-  { name: "MATLAB", logo: `/software-logos/matlab.png${LOGO_V}`, logoFallback: `/software-logos/matlab.png${LOGO_V}` },
+// `svg` (when present) is the vendor's own vector logo — first <picture> source;
+// `webp` is the pre-generated ~2× display-height raster; `fallback` is the
+// original PNG for browsers without WebP support.
+const SOFTWARE_LOGOS: { name: string; svg?: string; webp: string; fallback: string; wide?: boolean }[] = [
+  { name: "ETAP", webp: `/software-logos/etap-h81.webp${LOGO_V}`, fallback: `/software-logos/etap.png${LOGO_V}` },
+  { name: "SKM", webp: `/software-logos/skm-h96.webp${LOGO_V}`, fallback: `/software-logos/skm.png${LOGO_V}` },
+  { name: "PowerFactory", svg: `/software-logos/powerfactory.svg${LOGO_V}`, webp: `/software-logos/powerfactory-h96.webp${LOGO_V}`, fallback: `/software-logos/powerfactory.png${LOGO_V}`, wide: true },
+  { name: "PVSyst", webp: `/software-logos/pvsyst-h96.webp${LOGO_V}`, fallback: `/software-logos/pvsyst.png${LOGO_V}` },
+  { name: "AutoCAD", webp: `/software-logos/autocad-h96.webp${LOGO_V}`, fallback: `/software-logos/autocad.png${LOGO_V}` },
+  { name: "MATLAB", webp: `/software-logos/matlab-h96.webp${LOGO_V}`, fallback: `/software-logos/matlab.png${LOGO_V}` },
 ];
 
 // ✅ HONESTY FIX (pre-launch audit): the old fallback invented numbers
@@ -380,7 +389,24 @@ function ParallaxHeroImage({ src, alt, className }: { readonly src: string; read
 
   return (
     <motion.div ref={ref} style={{ y, scale }} className={className}>
-      <img src={src} alt={alt} className="w-full h-auto object-cover max-h-[480px] lg:max-h-[600px] xl:max-h-[680px]" loading="eager" fetchPriority="high" decoding="async" width="1280" height="714" onError={() => setImgError(true)} />
+      {/* 🚀 PERF (PSI 2026-12-28): responsive hero variants — mobile no longer
+          downloads the full 1280px image (92.5KB webp / 65KB avif at 1280 →
+          27-49KB at 640/960). AVIF first, WebP second, original as fallback.
+          sizes matches the actual layout box: ~92vw on phones, capped 600/700px
+          on ≥lg. fetchpriority/eager stay on the LCP element only. */}
+      <picture>
+        <source
+          type="image/avif"
+          srcSet="/hero-main-640.avif 640w, /hero-main-960.avif 960w, /hero-main-1280.avif 1280w"
+          sizes="(max-width: 1023px) 92vw, (max-width: 1279px) 600px, 700px"
+        />
+        <source
+          type="image/webp"
+          srcSet="/hero-main-640.webp 640w, /hero-main-960.webp 960w, /hero-main.webp 1280w"
+          sizes="(max-width: 1023px) 92vw, (max-width: 1279px) 600px, 700px"
+        />
+        <img src={src} alt={alt} className="w-full h-auto object-cover max-h-[480px] lg:max-h-[600px] xl:max-h-[680px]" loading="eager" fetchPriority="high" decoding="async" width="1280" height="714" onError={() => setImgError(true)} />
+      </picture>
     </motion.div>
   );
 }
@@ -593,7 +619,7 @@ export default function Home() { // NOSONAR — landing page with hero + feature
       </section>
 
       {/* ═══════════════════ SOFTWARE STRIP ═══════════════════ */}
-      <section className="border-y border-border bg-primary py-10 overflow-hidden">
+      <section className="border-y border-border bg-primary py-10 overflow-hidden cv-auto-section">
         <div className="mx-auto max-w-7xl px-4 lg:px-6">
           <ScrollReveal>
             <p className="mb-8 text-center text-xs font-semibold uppercase tracking-[0.15em] text-text-muted">
@@ -608,10 +634,10 @@ export default function Home() { // NOSONAR — landing page with hero + feature
                 <motion.div key={`${tool.name}-${i}`} className={`software-logo-pill group flex flex-col items-center gap-2 cursor-default shrink-0 ${tool.wide ? "min-w-56" : "min-w-32"}`} whileHover={{ y: -6, scale: 1.05 }} title={tool.name}>
                   <div className={`flex h-16 items-center justify-center rounded-xl border border-border bg-background px-3 py-3 transition-all group-hover:border-accent-secondary/60 group-hover:bg-accent-secondary/5 shadow-lg ${tool.wide ? "w-52" : "w-32"}`}>
                     <picture>
-                      <source srcSet={tool.logo} type="image/svg+xml" />
-                      <source srcSet={tool.logoFallback} type="image/webp" />
+                      {tool.svg && <source srcSet={tool.svg} type="image/svg+xml" />}
+                      <source srcSet={tool.webp} type="image/webp" />
                       <img
-                        src={tool.logoFallback}
+                        src={tool.fallback}
                         alt={`${tool.name} official logo`}
                         width={120}
                         height={48}
@@ -634,7 +660,7 @@ export default function Home() { // NOSONAR — landing page with hero + feature
       </section>
 
       {/* ═══════════════════ CATEGORIES ═══════════════════ */}
-      <section className="py-24">
+      <section className="py-24 cv-auto-section">
         <div className="mx-auto max-w-7xl px-4 lg:px-6">
           <SectionHeader badge={t("curriculum")} title={t("browseByCategory")} subtitle={lang === "en" ? "Structured learning paths from fundamentals to advanced design." : "مسارات تعليمية منظمة من الأساسيات إلى التصميم المتقدم."} />
 
@@ -658,7 +684,7 @@ export default function Home() { // NOSONAR — landing page with hero + feature
                       <motion.div whileHover={{ y: -8, scale: 1.03 }} whileTap={{ scale: 0.98 }} transition={{ type: "spring", stiffness: 400, damping: 20 }} className={`group rounded-xl border border-border bg-primary transition-all hover:border-accent-secondary/40 hover:shadow-[0_12px_32px_rgba(6,182,212,0.1)] ${cover ? "overflow-hidden" : "p-8"}`}>
                         {cover && (
                           <div className="relative h-36 w-full overflow-hidden border-b border-border">
-                            <img src={cover.src} alt={lang === "ar" ? cover.altAr : cover.alt} loading="lazy" className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]" />
+                            <OptimizedImage src={cover.src} alt={lang === "ar" ? cover.altAr : cover.alt} loading="lazy" width={640} height={372} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]" />
                             <div className="absolute inset-0 bg-gradient-to-t from-[#0a1019]/75 via-transparent to-transparent" aria-hidden="true" />
                             <div className="absolute bottom-2.5 end-3 flex h-9 w-9 items-center justify-center rounded-lg border border-cyan-500/40 bg-[#0a1019]/85 text-[#06b6d4] backdrop-blur-sm">
                               {categoryIcons[cat.icon] || <Zap className="h-5 w-5" />}
@@ -685,7 +711,7 @@ export default function Home() { // NOSONAR — landing page with hero + feature
       </section>
 
       {/* ═══════════════════ FEATURED COURSES ═══════════════════ */}
-      <section className="relative py-24">
+      <section className="relative py-24 cv-auto-section">
         <div className="absolute inset-0 grid-pattern pointer-events-none" />
         <div className="relative z-10 mx-auto max-w-7xl px-4 lg:px-6">
           <SectionHeader badge={t("featured")} title={t("mostPopularCourses")} />
@@ -715,7 +741,7 @@ export default function Home() { // NOSONAR — landing page with hero + feature
 
       {/* ═══════════════════ MOST POPULAR ARTICLES ═══════════════════ */}
       {!articlesPending && articles.length > 0 && (
-        <section className="relative py-24">
+        <section className="relative py-24 cv-auto-section">
           <div className="absolute inset-0 grid-pattern pointer-events-none" />
           <div className="relative z-10 mx-auto max-w-7xl px-4 lg:px-6">
             <SectionHeader badge={t("featured")} title={t("mostPopularArticles")} />
@@ -737,7 +763,7 @@ export default function Home() { // NOSONAR — landing page with hero + feature
       )}
 
       {/* ═══════════════════ FEATURES BENTO GRID ═══════════════════ */}
-      <section className="border-t border-border py-24">
+      <section className="border-t border-border py-24 cv-auto-section">
         <div className="mx-auto max-w-7xl px-4 lg:px-6">
           <SectionHeader badge={t("whyUs")} title={t("builtForSeriousEngineers")} subtitle={lang === "en" ? "Every feature designed to maximize your learning and career growth." : "كل ميزة مصممة لتعظيم تعلمك ونمو مسيرتك المهنية."} />
 
@@ -813,7 +839,7 @@ export default function Home() { // NOSONAR — landing page with hero + feature
       </section>
 
       {/* ═══════════════════ AI ASSISTANT — Saadat expert ═══════════════════ */}
-      <section className="border-t border-border py-24">
+      <section className="border-t border-border py-24 cv-auto-section">
         <div className="mx-auto max-w-7xl px-4 lg:px-6">
           <SectionHeader
             badge={lang === "en" ? "AI Teaching Assistant" : "المساعد الذكي"}
@@ -897,16 +923,18 @@ export default function Home() { // NOSONAR — landing page with hero + feature
       </section>
 
       {/* ═══════════════════ INSTRUCTOR ═══════════════════ */}
-      <section className="border-t border-border py-24">
+      <section className="border-t border-border py-24 cv-auto-section">
         <div className="mx-auto max-w-7xl px-4 lg:px-6">
           <SectionHeader badge={t("yourInstructor")} title={lang === "en" ? "Ahmed Etap — Eng. Ahmed Elbaz" : "أحمد إيتاب — م. أحمد الباز"} />
 
           <div className="flex flex-col items-center gap-12 lg:flex-row lg:items-start">
             <ScrollReveal direction="left" className="flex-1 text-center lg:text-start">
               <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }} className="mx-auto mb-6 h-28 w-28 lg:mx-0">
-                <img
+                <OptimizedImage
                   src="/instructor-ahmed-elbaz.jpg"
                   alt="م. أحمد الباز (أحمد إيتاب) — Power Systems Engineer"
+                  width={224}
+                  height={224}
                   className="h-28 w-28 rounded-full border border-border object-cover shadow-lg shadow-accent-secondary/10"
                   loading="lazy"
                   decoding="async"
@@ -950,7 +978,7 @@ export default function Home() { // NOSONAR — landing page with hero + feature
       </section>
 
       {/* ═══════════════════ AI ASSISTANT CAPABILITIES ═══════════════════ */}
-      <section className="py-24">
+      <section className="py-24 cv-auto-section">
         <div className="mx-auto max-w-7xl px-4 lg:px-6">
           <SectionHeader
             badge={lang === "en" ? "AI Assistant Capabilities" : "إمكانيات المساعد الذكي"}
@@ -1020,7 +1048,7 @@ export default function Home() { // NOSONAR — landing page with hero + feature
       </section>
 
       {/* ═══════════════════ FAQ ═══════════════════ */}
-      <section className="py-24">
+      <section className="py-24 cv-auto-section">
         <div className="mx-auto max-w-3xl px-4 lg:px-6">
           <SectionHeader badge={t("faq")} title={t("commonQuestions")} />
 
@@ -1033,7 +1061,7 @@ export default function Home() { // NOSONAR — landing page with hero + feature
       </section>
 
       {/* ═══════════════════ CTA BANNER ═══════════════════ */}
-      <section className="border-y border-border py-20 relative overflow-hidden">
+      <section className="border-y border-border py-20 relative overflow-hidden cv-auto-section">
         <div className="relative z-10 mx-auto max-w-3xl px-4 text-center lg:px-6">
           <ScrollReveal>
             <motion.h2 initial={{ opacity: 0, y: 20 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ delay: 0.1 }} className="text-3xl font-bold text-foreground lg:text-4xl">

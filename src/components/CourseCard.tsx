@@ -1,6 +1,7 @@
 import { BadgeCheck, ChevronRight, Clock, ImageOff, Star, Users, Zap } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
+import { OptimizedImage } from "@/components/ui/OptimizedImage";
 import { TiltCard } from "@/components/ui/motion";
 import { useTranslation } from "@/hooks/useTranslation";
 import { formatNumber } from "@/lib/format";
@@ -170,7 +171,7 @@ export default function CourseCard({ course }: CourseCardProps) {
             {thumbError ? (
               <ThumbnailFallback title={title} />
             ) : (
-              <img
+              <OptimizedImage
                 src={thumbSrc || "/hero-main.svg"}
                 alt={title}
                 loading="lazy"
