@@ -36,8 +36,10 @@ export const PERSON_AR_NAME = "م. أحمد الباز";
  *  targets actively harm entity resolution in search + AI engines. The 5
  *  live social profiles are unchanged.
  *  ✅ OWNER DIRECTIVE (2026-12-27): the owner's LIVE personal LinkedIn
- *  profile joins the official set. PERSONAL account — it may appear in
- *  Person sameAs ONLY, never in the #organization sameAs (owner rule). */
+ *  profile joins the official set.
+ *  ✅ OWNER DIRECTIVE (2026-12-28): LinkedIn now also appears in the
+ *  #organization sameAs (index.html literal) so the EducationalOrganization
+ *  entity matches the Person entity (owner lang/SEO unification directive). */
 export const OFFICIAL_LINKS = {
   youtube: "https://www.youtube.com/@AhmedEtap",
   facebook: "https://www.facebook.com/engahmedetap/",
@@ -47,10 +49,11 @@ export const OFFICIAL_LINKS = {
   linkedin: "https://www.linkedin.com/in/ahmedetap",
 } as const;
 
-/** Order-stable list for PERSON sameAs arrays. Exactly the 6 LIVE official
+/** Order-stable list for PERSON sameAs arrays — the 6 LIVE official
  *  profiles (step 7: the dead GitHub link is gone; 2026-12-27: the owner's
- *  live personal LinkedIn profile added — Person entities only).
- *  The #organization sameAs keeps its own 5-link literal (index.html). */
+ *  live personal LinkedIn profile added).
+ *  The #organization sameAs (index.html literal) carries the same 6 links
+ *  since the 2026-12-28 owner directive (Person ↔ Organization parity). */
 export const OFFICIAL_LINK_LIST: string[] = [
   OFFICIAL_LINKS.youtube,
   OFFICIAL_LINKS.facebook,

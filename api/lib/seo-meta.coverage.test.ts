@@ -178,7 +178,7 @@ describe("resolveRouteSeo — DB degradation (runs before any cache is warm)", (
     vi.useFakeTimers();
     try {
       const courses = await resolveRouteSeo("/courses");
-      expect(courses.title).toContain("كل كورسات أحمد إيتاب — م. أحمد الباز");
+      expect(courses.title).toBe("Courses | أحمد إيتاب — م. أحمد الباز"); // English site default
       expect(courses.jsonLd).toEqual([]); // ItemList skipped, page still served
 
       const faq = await resolveRouteSeo("/faq");
@@ -334,7 +334,7 @@ describe("resolveRouteSeo — DB-backed routes", () => {
 
   it("uses short private titles for noindex routes with the exact robots directive", async () => {
     const login = await resolveRouteSeo("/login");
-    expect(login.title).toBe("تسجيل الدخول | أحمد إيتاب — م. أحمد الباز");
+    expect(login.title).toBe("Log In | أحمد إيتاب — م. أحمد الباز"); // English site default
     expect(login.robots).toBe("noindex, follow"); // auth pages keep follow
     expect(login.jsonLd).toEqual([]);
 
@@ -345,23 +345,23 @@ describe("resolveRouteSeo — DB-backed routes", () => {
 
   it("uses the generic private title for unnamed noindex detail routes", async () => {
     const seo = await resolveRouteSeo("/verify/ELZ-2026-XYZ");
-    expect(seo.title).toBe("أحمد إيتاب");
+    expect(seo.title).toBe("Ahmed Etap");
     expect(seo.robots).toBe("noindex, nofollow");
   });
 
   it("serves the static public route metas", async () => {
     const refs = await resolveRouteSeo("/references");
-    expect(refs.title).toContain("المراجع الهندسية");
+    expect(refs.title).toContain("Engineering References"); // English site default
     expect(refs.keywords).toBeDefined();
     expect(refs.ogType).toBe("website");
     const terms = await resolveRouteSeo("/terms");
-    expect(terms.title).toContain("الشروط والأحكام");
+    expect(terms.title).toContain("Terms & Conditions"); // English site default
   });
 
   it("serves the /about entity route meta (owner brief step 4)", async () => {
     const about = await resolveRouteSeo("/about");
-    expect(about.title).toBe("عن أحمد إيتاب — م. أحمد الباز | مهندس نظم قوى ومدرّس ETAP");
-    expect(about.description).toContain("أحمد إيتاب — م. أحمد الباز: مهندس تصميم");
+    expect(about.title).toBe("About — Who is Ahmed Etap? | أحمد إيتاب — م. أحمد الباز");
+    expect(about.description).toContain("Who is Ahmed Etap? Eng. Ahmed Elbaz");
     expect(about.canonical).toBe(`${BASE}/about`);
     expect(about.ogType).toBe("website");
     // indexable (not in NOINDEX_ROUTES)

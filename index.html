@@ -1,9 +1,14 @@
 <!doctype html>
-<!-- lang="ar" dir="rtl" — the platform's primary audience/content is Arabic.
-     Search engines index the RAW HTML before any JS runs, so the static
-     document must declare the real default (rtl-detect.js still overrides
-     per user preference for English visitors before React mounts). -->
-<html lang="ar" dir="rtl">
+<!-- ✅ LANG DEFAULT (owner directive 2026-12-28): English is the site-wide
+     DEFAULT in every layer — raw static HTML, server ROUTE_META,
+     rtl-detect.js and the React language store all agree on en/ltr.
+     Arabic applies ONLY after the user explicitly picks it from the
+     language toggle (persisted in localStorage["language"]); there is NO
+     navigator.language / Accept-Language auto-detection. Search engines
+     index the RAW HTML before any JS runs, so the static document must
+     declare the real default — and rtl-detect.js now reinforces it
+     (never contradicts it) before React mounts. -->
+<html lang="en" dir="ltr" data-lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
@@ -18,15 +23,17 @@
       body { background-color: #0a0e17 !important; color: #f0f4f8 !important; }
     </style>
 
-    <!-- Primary Meta Tags — ✅ OWNER BRAND BRIEF (step 3): owner-pinned
-         LITERAL home title/description (byte-for-byte from the owner's
-         brief). The server rewrites this title/description per route from
-         ROUTE_META — the home values stay byte-identical to ROUTE_META["/"].
-         The retired invented form «أحمد إيتاب (Ahmed Etap)» is gone. -->
-    <title>أحمد إيتاب — م. أحمد الباز | كورسات ETAP وهندسة القوى بالعربي</title>
-    <meta name="title" content="أحمد إيتاب — م. أحمد الباز | كورسات ETAP وهندسة القوى بالعربي" />
-    <meta name="description" content="أحمد إيتاب — م. أحمد الباز: مهندس نظم قوى ومدرّس ETAP بالعربي. كورس ETAP كامل مجانًا، Load Flow و Short Circuit و Arc Flash، وشهادات إتمام موثقة." />
-    <meta name="description" lang="ar" content="أحمد إيتاب — م. أحمد الباز: مهندس نظم قوى ومدرّس ETAP بالعربي. كورس ETAP كامل مجانًا، Load Flow و Short Circuit و Arc Flash، وشهادات إتمام موثقة." />
+    <!-- Primary Meta Tags — ✅ LANG/SEO UNIFICATION (owner directive
+         2026-12-28): the DEFAULT meta is the ENGLISH version that actually
+         renders after JS (SEO.tsx + ROUTE_META["/"] carry the exact same
+         strings). The Arabic brand name stays in the title tail and in
+         keywords; the duplicated <meta name="description" lang="ar"> was
+         removed — one canonical description, zero conflicts. When the user
+         explicitly switches to Arabic, React rewrites these tags to the
+         owner-pinned Arabic literals. -->
+    <title>Ahmed Etap — ETAP & Power Systems Courses | أحمد إيتاب — م. أحمد الباز</title>
+    <meta name="title" content="Ahmed Etap — ETAP & Power Systems Courses | أحمد إيتاب — م. أحمد الباز" />
+    <meta name="description" content="Master electrical engineering with professional courses in ETAP, SKM, PowerFactory, and PVSyst." />
     <meta name="keywords" content="أحمد إيتاب, AhmedEtap, م أحمد الباز, كورس ETAP بالعربي, تعلم ETAP, Load Flow, Short Circuit, Arc Flash, كورس SKM, DIgSILENT PowerFactory, PVSyst, هندسة قوى كهربية, كورسات كهربية, electrical engineering courses, Ahmed Elbaz" />
 
     <!-- Theme Color — must match the header background, not the brand color (mobile-native skill §10) -->
@@ -43,16 +50,16 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="أحمد إيتاب — Ahmed Etap" />
     <meta property="og:url" content="https://ahmedelbaz.qzz.io/" />
-    <meta property="og:title" content="أحمد إيتاب — م. أحمد الباز | كورسات ETAP وهندسة القوى بالعربي" />
-    <meta property="og:description" content="أحمد إيتاب — م. أحمد الباز: مهندس نظم قوى ومدرّس ETAP بالعربي. كورس ETAP كامل مجانًا، Load Flow و Short Circuit و Arc Flash، وشهادات إتمام موثقة." />
+    <meta property="og:title" content="Ahmed Etap — ETAP & Power Systems Courses | أحمد إيتاب — م. أحمد الباز" />
+    <meta property="og:description" content="Master electrical engineering with professional courses in ETAP, SKM, PowerFactory, and PVSyst." />
     <meta property="og:image" content="https://ahmedelbaz.qzz.io/og-image.png" />
     <meta property="og:image:secure_url" content="https://ahmedelbaz.qzz.io/og-image.png" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="أحمد إيتاب — كورسات الهندسة الكهربية" />
-    <meta property="og:locale" content="ar_EG" />
-    <meta property="og:locale:alternate" content="en_US" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:locale:alternate" content="ar_EG" />
 
     <!-- 🔧 SEO: Canonical URL (prevents duplicate content issues) -->
     <link rel="canonical" href="https://ahmedelbaz.qzz.io/" />
@@ -68,8 +75,8 @@
          image per route in the same name= form. -->
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:url" content="https://ahmedelbaz.qzz.io/" />
-    <meta name="twitter:title" content="أحمد إيتاب — م. أحمد الباز | كورسات ETAP وهندسة القوى بالعربي" />
-    <meta name="twitter:description" content="أحمد إيتاب — م. أحمد الباز: مهندس نظم قوى ومدرّس ETAP بالعربي. كورس ETAP كامل مجانًا، Load Flow و Short Circuit و Arc Flash، وشهادات إتمام موثقة." />
+    <meta name="twitter:title" content="Ahmed Etap — ETAP & Power Systems Courses | أحمد إيتاب — م. أحمد الباز" />
+    <meta name="twitter:description" content="Master electrical engineering with professional courses in ETAP, SKM, PowerFactory, and PVSyst." />
     <meta name="twitter:image" content="https://ahmedelbaz.qzz.io/og-image.png" />
     <meta name="twitter:image:alt" content="أحمد إيتاب — كورسات الهندسة الكهربية" />
 
@@ -212,10 +219,12 @@
     }
     </script>
 
-    <!-- ✅ OWNER BRAND BRIEF (step 4): EducationalOrganization — the
-         owner-pinned EXACT JSON (byte-for-byte): @id #organization, name
+    <!-- ✅ OWNER BRAND BRIEF (step 4) + OWNER DIRECTIVE (2026-12-28):
+         EducationalOrganization — owner-pinned @id #organization, name
          "Ahmed Etap — م. أحمد الباز", 3 alternateName variants, founder →
-         #person, logo, official inbox, and the 5 LIVE official channels.
+         #person, logo, official inbox, and the 6 LIVE official channels —
+         the LinkedIn profile now mirrors the Person sameAs so the two
+         entities resolve to the SAME real-world identity.
          Every provider/publisher elsewhere references THIS node by @id. -->
     <script type="application/ld+json">
     {
@@ -228,7 +237,7 @@
       "logo": "https://ahmedelbaz.qzz.io/logo-circle.png",
       "founder": { "@id": "https://ahmedelbaz.qzz.io/#person" },
       "email": "ahmedetap@ahmedelbaz.qzz.io",
-      "sameAs": ["https://www.youtube.com/@AhmedEtap", "https://www.facebook.com/engahmedetap/", "https://www.instagram.com/ahmedetap1/", "https://www.tiktok.com/@ahmedetap", "https://t.me/engahmedetap"]
+      "sameAs": ["https://www.youtube.com/@AhmedEtap", "https://www.facebook.com/engahmedetap/", "https://www.instagram.com/ahmedetap1/", "https://www.tiktok.com/@ahmedetap", "https://t.me/engahmedetap", "https://www.linkedin.com/in/ahmedetap"]
     }
     </script>
 

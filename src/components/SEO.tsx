@@ -43,6 +43,15 @@ export default function SEO({ title, description, image, url, type = 'website', 
     if (image) setMetaTag('property', 'og:image', image);
     if (url) setMetaTag('property', 'og:url', url);
 
+    // 3b. og:locale — keep the locale tags in lockstep with the ACTUAL
+    // document language (owner directive 2026-12-28). Defaults are
+    // en_US + ar_EG alternate (matching the raw-HTML tags); they swap when
+    // the user explicitly switches to Arabic. Same consistency contract as
+    // lang/dir/data-lang — no attribute may contradict the rest.
+    const docLang = document.documentElement.lang === 'ar' ? 'ar' : 'en';
+    setMetaTag('property', 'og:locale', docLang === 'ar' ? 'ar_EG' : 'en_US');
+    setMetaTag('property', 'og:locale:alternate', docLang === 'ar' ? 'en_US' : 'ar_EG');
+
     // 4. Update Twitter Card
     setMetaTag('name', 'twitter:title', fullTitle);
     setMetaTag('name', 'twitter:description', description);

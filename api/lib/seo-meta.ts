@@ -8,7 +8,11 @@
  * page — a serious indexing/ranking problem.
  *
  * This module gives the SPA handler real per-route SEO:
- *   - Bilingual (Arabic-first) title + description + keywords per route
+ *   - English-first (site default) title + description + keywords per route,
+ *     byte-identical to what React's SEO.tsx renders at the default
+ *     language — raw HTML and post-JS DOM agree (owner directive 2026-12-28).
+ *     Arabic strings are applied client-side ONLY after an explicit user
+ *     switch, and later by dedicated /ar/ routes (i18n routing plan).
  *   - Exact canonical URL per route (also emitted as a `Link` HTTP header to
  *     fight the HuggingFace Spaces injected `rel=canonical` header that
  *     points at huggingface.co — that header actively tells Google NOT to
@@ -186,95 +190,105 @@ interface StaticMeta {
 
 const ROUTE_META: Record<string, StaticMeta> = {
   "/": {
-    // ✅ OWNER BRAND BRIEF (step 3): owner-pinned LITERAL title/description
-    // (byte-for-byte from the owner's brief — no invented forms like
-    // «أحمد إيتاب (Ahmed Etap)»). Kept byte-identical to the static defaults
-    // in index.html and the client-side Seo on Home.tsx.
-    title: "أحمد إيتاب — م. أحمد الباز | كورسات ETAP وهندسة القوى بالعربي",
+    // ✅ LANG/SEO UNIFICATION (owner directive 2026-12-28): the default meta
+    // is the ENGLISH version that actually renders after JS — byte-identical
+    // to the static defaults in index.html and to what React's SEO.tsx
+    // renders for the home route at the default language (the client appends
+    // the same BRAND_SUFFIX to the bare English title). The Arabic brand
+    // name is preserved in the title tail and keywords.
+    title: "Ahmed Etap — ETAP & Power Systems Courses | أحمد إيتاب — م. أحمد الباز",
     description:
-      "أحمد إيتاب — م. أحمد الباز: مهندس نظم قوى ومدرّس ETAP بالعربي. كورس ETAP كامل مجانًا، Load Flow و Short Circuit و Arc Flash، وشهادات إتمام موثقة.",
+      "Master electrical engineering with professional courses in ETAP, SKM, PowerFactory, and PVSyst.",
     keywords:
       "أحمد إيتاب, AhmedEtap, م أحمد الباز, كورس ETAP بالعربي, تعلم ETAP, Load Flow, Short Circuit, Arc Flash, كورس SKM, DIgSILENT PowerFactory, PVSyst, هندسة قوى كهربية, كورسات كهربية, electrical engineering courses, Ahmed Elbaz",
   },
   "/about": {
-    // ✅ OWNER BRAND BRIEF (step 3): owner-pinned literal title/description.
-    title: "عن أحمد إيتاب — م. أحمد الباز | مهندس نظم قوى ومدرّس ETAP",
+    // ✅ LANG/SEO UNIFICATION: English default — byte-identical to the
+    // About.tsx Seo props at the default language (title + BRAND_SUFFIX).
+    title: `About — Who is Ahmed Etap?${BRAND_SUFFIX}`,
     description:
-      "أحمد إيتاب — م. أحمد الباز: مهندس تصميم نظم قوى كهربية ومدرّس ETAP، بكالوريوس هندسة المنصورة 2016، ومشاريع شبكة السعودية وأرامكو.",
+      "Who is Ahmed Etap? Eng. Ahmed Elbaz — Power Systems Design Engineer and practical ETAP instructor. Hands-on Arabic ETAP training with verifiable certificates.",
     keywords:
       "من نحن, من هو أحمد إيتاب, من هو Ahmed Etap, م. أحمد الباز, أحمد الباز, مدرس ETAP, كورس ETAP بالعربي",
   },
   "/courses": {
-    // ✅ OWNER BRAND BRIEF (step 3): owner-pinned literal title/description.
-    title: "كل كورسات أحمد إيتاب — م. أحمد الباز | ETAP وهندسة القوى بالعربي",
-    description:
-      "كل كورسات أحمد إيتاب — م. أحمد الباز: ETAP و DIgSILENT PowerFactory و SKM و PVsyst وتصميم اللوحات، بالعربي ومع شهادات إتمام موثقة.",
+    // English default — byte-identical to Courses.tsx Seo props (title + BRAND_SUFFIX).
+    title: `Courses${BRAND_SUFFIX}`,
+    description: "Explore our premium electrical engineering courses.",
     keywords:
       "كورسات كهربية مجانية, كورس ETAP بالعربي, كورس SKM PowerFactory, كورس PVSyst, كورسات هندسة القوى, electrical courses online",
   },
   "/articles": {
-    // ✅ OWNER BRAND BRIEF (step 3): owner-pinned literal title/description.
-    title: "مقالات هندسية في القوى الكهربية و ETAP | أحمد إيتاب — م. أحمد الباز",
+    // English default — byte-identical to Articles.tsx Seo props (title + BRAND_SUFFIX).
+    title: `Engineering Articles${BRAND_SUFFIX}`,
     description:
-      "مقالات أحمد إيتاب — م. أحمد الباز في القوى الكهربية و ETAP والحماية: خطوات عملية من شغل مشاريع حقيقي.",
+      "Specialized engineering articles — power system analysis, electrical simulation software like ETAP and PowerFactory, and practical lessons for engineers",
     keywords:
       "مقالات هندسة كهربية, مقالات ETAP, أنظمة القوى الكهربية, الحماية الكهربية, تصميم اللوحات, مقالات هندسية بالعربي, electrical engineering articles",
   },
   "/references": {
-    title: `المراجع الهندسية والملفات المجانية${BRAND_SUFFIX}`,
+    // English default — byte-identical to References.tsx Seo props (title + BRAND_SUFFIX).
+    title: `Engineering References${BRAND_SUFFIX}`,
     description:
-      "مكتبة مراجع هندسية مجانية: كتب وملفات وموارد تعليمية في الهندسة الكهربية وأنظمة القوى الكهربية ومحطات المحولات — تحميل مباشر ومجاني.",
+      "Engineering reference library — PDF books, Excel spreadsheets, AutoCAD files, and more",
     keywords:
       "مراجع هندسة كهربية, كتب هندسة كهربية pdf, ملفات هندسية, مراجع قوى كهربية, مراجع ETAP SKM مجانا",
   },
   "/faq": {
-    // ✅ OWNER BRAND BRIEF (step 3): owner-pinned literal title/description.
-    title: "الأسئلة الشائعة عن الكورسات والشهادات | أحمد إيتاب — م. أحمد الباز",
+    // English default — byte-identical to Faq.tsx Seo props (title + BRAND_SUFFIX).
+    title: `Frequently Asked Questions${BRAND_SUFFIX}`,
     description:
-      "أسئلة الطلبة عن كورسات أحمد إيتاب — م. أحمد الباز: التسجيل والدفع والشهادات والوصول للكورس والدعم.",
+      "Answers to the most common questions about courses, payments, and certificates",
     keywords:
       "أسئلة شائعة, كيف اشترك في الكورس, شهادة موثقة, طرق الدفع, فودافون كاش, انستاباي, دعم فني",
   },
   "/verify": {
-    title: `التحقق من صحة الشهادات${BRAND_SUFFIX}`,
+    // Server-only meta (the /verify page has no client Seo component) — English default.
+    title: `Certificate Verification${BRAND_SUFFIX}`,
     description:
-      "تحقق من صحة شهادات كورسات م. أحمد الباز عبر رقم الشهادة — خدمة تحقق فورية ومجانية لأصحاب العمل والجهات المعنية.",
+      "Verify the authenticity of Eng. Ahmed Elbaz course certificates by certificate number — instant, free verification for employers and organizations.",
     keywords: "التحقق من الشهادات, شهادة موثقة, certificate verification",
   },
   "/terms": {
-    title: `الشروط والأحكام${BRAND_SUFFIX}`,
+    // Server-only meta — English default.
+    title: `Terms & Conditions${BRAND_SUFFIX}`,
     description:
-      "الشروط والأحكام الخاصة باستخدام منصة أحمد إيتاب: حقوق الاستخدام، سياسة الحسابات، والالتزامات المتبادلة بين المنصة والمستخدم.",
+      "Terms and conditions for using the Ahmed Etap platform: usage rights, account policy, and the mutual obligations between the platform and its users.",
     keywords: "الشروط والأحكام, terms of service",
   },
   "/privacy": {
-    title: `سياسة الخصوصية${BRAND_SUFFIX}`,
+    // Server-only meta — English default.
+    title: `Privacy Policy${BRAND_SUFFIX}`,
     description:
-      "سياسة الخصوصية الخاصة بمنصة أحمد إيتاب: البيانات التي نجمعها، كيف نستخدمها، وكيف نحمي خصوصية مستخدمي المنصة.",
+      "Privacy policy for the Ahmed Etap platform: the data we collect, how we use it, and how we protect our users' privacy.",
     keywords: "سياسة الخصوصية, privacy policy",
   },
   "/refund": {
-    title: `سياسة الاسترداد والاسترجاع${BRAND_SUFFIX}`,
+    // Server-only meta — English default.
+    title: `Refund & Return Policy${BRAND_SUFFIX}`,
     description:
-      "سياسة الاسترداد الخاصة بمنصة أحمد إيتاب: حالات استرداد قيمة الكورسات، مدة الاسترجاع، وخطوات تقديم طلب الاسترداد.",
+      "Refund policy for Ahmed Etap courses: eligible refund cases, the refund window, and how to submit a refund request.",
     keywords: "سياسة الاسترداد, استرجاع أموال, refund policy",
   },
 };
 
-/** Titles for private/noindex routes (kept short). */
+/** Titles for private/noindex routes (kept short). ✅ LANG/SEO UNIFICATION
+ *  (owner directive 2026-12-28): English site default — the Arabic brand
+ *  suffix is retained so every <title> still carries the brand identity.
+ *  Wishlist/LearningJourney/Documents match their client Seo titles. */
 const PRIVATE_TITLES: Record<string, string> = {
-  "/login": `تسجيل الدخول${BRAND_SUFFIX}`,
-  "/register": `إنشاء حساب جديد${BRAND_SUFFIX}`,
-  "/forgot-password": `استعادة كلمة المرور${BRAND_SUFFIX}`,
-  "/reset-password": `إعادة تعيين كلمة المرور${BRAND_SUFFIX}`,
-  "/verify-email": `تأكيد البريد الإلكتروني${BRAND_SUFFIX}`,
-  "/dashboard": `لوحة التحكم${BRAND_SUFFIX}`,
-  "/profile": `الملف الشخصي${BRAND_SUFFIX}`,
-  "/support": `الدعم الفني${BRAND_SUFFIX}`,
-  "/wishlist": `قائمة المفضلة${BRAND_SUFFIX}`,
-  "/journey": `رحلة التعلم${BRAND_SUFFIX}`,
-  "/documents": `مستنداتي${BRAND_SUFFIX}`,
-  "/admin": `لوحة الإدارة${BRAND_SUFFIX}`,
+  "/login": `Log In${BRAND_SUFFIX}`,
+  "/register": `Create Account${BRAND_SUFFIX}`,
+  "/forgot-password": `Forgot Password${BRAND_SUFFIX}`,
+  "/reset-password": `Reset Password${BRAND_SUFFIX}`,
+  "/verify-email": `Verify Email${BRAND_SUFFIX}`,
+  "/dashboard": `Dashboard${BRAND_SUFFIX}`,
+  "/profile": `Profile${BRAND_SUFFIX}`,
+  "/support": `Support${BRAND_SUFFIX}`,
+  "/wishlist": `Wishlist${BRAND_SUFFIX}`,
+  "/journey": `Learning Journey${BRAND_SUFFIX}`,
+  "/documents": `My Documents${BRAND_SUFFIX}`,
+  "/admin": `Admin${BRAND_SUFFIX}`,
 };
 
 const HOME_FALLBACK = ROUTE_META["/"];
@@ -1144,8 +1158,8 @@ export async function resolveRouteSeo(path: string): Promise<RouteSeo> {
   // Private / utility routes → noindex with simple titles
   if (isNoindexPath(path)) {
     return {
-      title: PRIVATE_TITLES[path] ?? `أحمد إيتاب`,
-      description: "هذه الصفحة خاصة بمستخدمي المنصة ولا تُفهرس في محركات البحث.",
+      title: PRIVATE_TITLES[path] ?? "Ahmed Etap",
+      description: "This page is private to platform members and is not indexed by search engines.",
       ogType: "website",
       canonical,
       robots: robotsDirectiveFor(path),
@@ -1208,15 +1222,13 @@ export function applySeoToHtml(
   // 1. <title>
   out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${title}</title>`);
 
-  // 2. description (replace the first/primary one; also the lang="ar" variant)
+  // 2. description (single canonical tag — the duplicated
+  //    <meta name="description" lang="ar"> was removed from index.html with
+  //    the 2026-12-28 lang/SEO unification)
   if (/<meta\s+name="description"/i.test(out)) {
     out = out.replace(
       /<meta\s+name="description"([^>]*)\/?>/i,
       `<meta name="description" content="${description}" />`
-    );
-    out = out.replace(
-      /<meta\s+name="description"\s+lang="ar"([^>]*)\/?>/i,
-      `<meta name="description" lang="ar" content="${description}" />`
     );
   } else {
     out = out.replace("</head>", `  <meta name="description" content="${description}" />\n  </head>`);

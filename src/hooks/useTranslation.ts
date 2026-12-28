@@ -470,6 +470,11 @@ const translations: Translations = {
 // synchronously-initialized value and live updates on switch.
 type Lang = "en" | "ar";
 
+// ✅ LANG DEFAULT (owner directive 2026-12-28): English is the site-wide
+// default. Arabic is applied ONLY from an explicit user choice stored in
+// localStorage["language"] by the Navbar toggle — never from
+// navigator.language or Accept-Language, so the raw HTML and the post-JS
+// DOM always agree on one default (en/ltr) for crawlers.
 function readStoredLang(): Lang {
   try {
     const stored = localStorage.getItem("language");
@@ -482,9 +487,15 @@ function readStoredLang(): Lang {
 let currentLang: Lang = readStoredLang();
 const langListeners = new Set<() => void>();
 
+// ✅ LANG/SEO UNIFICATION (owner directive 2026-12-28): data-lang must
+// always match lang/dir — the stale `data-lang="ar"` next to `lang="en"`
+// observed in the Googlebot Live Test came from updating lang/dir without
+// data-lang. All three attributes now move together, in lockstep with
+// public/rtl-detect.js (which shares the SAME localStorage key + default).
 function applyDocumentLang(lang: Lang): void {
   document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
   document.documentElement.lang = lang;
+  document.documentElement.dataset.lang = lang;
 }
 
 // Apply the persisted language to <html> once at module load so first paint

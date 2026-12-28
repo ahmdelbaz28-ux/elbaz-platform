@@ -54,9 +54,9 @@ describe("isNoindexPath — articles are indexable", () => {
 });
 
 describe("resolveRouteSeo — articles listing meta (no DB needed)", () => {
-  it("returns Arabic-first articles meta with an exact canonical", async () => {
+  it("returns the English-default articles meta with an exact canonical (2026-12-28 lang/SEO unification)", async () => {
     const seo = await resolveRouteSeo("/articles");
-    expect(seo.title).toContain("مقالات");
+    expect(seo.title).toContain("Engineering Articles");
     expect(seo.canonical).toBe("https://ahmedelbaz.qzz.io/articles");
     expect(seo.description.length).toBeGreaterThan(50);
   });

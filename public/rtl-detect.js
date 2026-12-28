@@ -1,30 +1,40 @@
 /**
- * rtl-detect.js — Early RTL detection to prevent FOUC (Flash of Unstyled Content).
+ * rtl-detect.js — Early language/direction bootstrap to prevent FOUC
+ * (Flash of Unstyled Content).
  *
- * Reads the user's saved language preference from localStorage and sets
- * the `dir` and `lang` attributes on <html> BEFORE React hydrates.
- * This prevents the page from flashing LTR then switching to RTL.
+ * ✅ LANG/SEO UNIFICATION (owner directive 2026-12-28):
+ * English is the site-wide DEFAULT in every layer. Arabic is applied ONLY
+ * when the user has explicitly chosen it via the language toggle
+ * (persisted in localStorage["language"] — the SAME key and the SAME
+ * default that the React language store in src/hooks/useTranslation.ts
+ * reads). There is intentionally NO navigator.language or
+ * Accept-Language detection: the raw HTML served to crawlers and the
+ * post-JS DOM must agree on one default (<html lang="en" dir="ltr"
+ * data-lang="en">).
  *
- * This file MUST be loaded synchronously in <head> before React mounts.
+ * `lang`, `dir` and `data-lang` on <html> always move together so no
+ * attribute can contradict the others (the stale data-lang="ar" next to
+ * lang="en" seen in the Googlebot Live Test is gone).
+ *
+ * This file MUST be loaded synchronously before React mounts.
  * It's excluded from Workbox precache in vite.config.ts.
  */
 (function () {
   "use strict";
 
   try {
-    var lang = localStorage.getItem("elbaz-lang") || "ar";
-    var isRtl = lang === "ar";
+    // Explicit user choice only — English is the default.
+    var lang = localStorage.getItem("language") === "ar" ? "ar" : "en";
 
-    // Set direction + language on <html> immediately
     var html = document.documentElement;
-    html.setAttribute("dir", isRtl ? "rtl" : "ltr");
     html.setAttribute("lang", lang);
-
-    // Also set a data attribute so CSS can target RTL/LTR before React loads
+    html.setAttribute("dir", lang === "ar" ? "rtl" : "ltr");
     html.setAttribute("data-lang", lang);
   } catch (err) {
-    // localStorage might be blocked (private mode) — default to RTL (Arabic)
-    document.documentElement.setAttribute("dir", "rtl");
-    document.documentElement.setAttribute("lang", "ar");
+    // localStorage might be blocked (private mode) — fall back to the
+    // static default, identical to the raw-HTML attributes.
+    document.documentElement.setAttribute("lang", "en");
+    document.documentElement.setAttribute("dir", "ltr");
+    document.documentElement.setAttribute("data-lang", "en");
   }
 })();

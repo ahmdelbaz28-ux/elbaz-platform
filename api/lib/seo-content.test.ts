@@ -209,7 +209,7 @@ describe("EducationalOrganization JSON-LD (owner brief step 4)", () => {
     throw new Error("EducationalOrganization JSON-LD block missing from index.html");
   }
 
-  it("is the owner-pinned EXACT JSON (step 4): @id + name + 3 alternateName variants", () => {
+  it("is the owner-pinned EXACT JSON (step 4): @id + name + 3 alternateName variants + the 6-link sameAs (2026-12-28: LinkedIn mirrors the Person entity)", () => {
     const org = extractOrgBlock();
     expect(org["@id"]).toBe("https://ahmedelbaz.qzz.io/#organization");
     expect(org["name"]).toBe("Ahmed Etap — م. أحمد الباز");
@@ -217,12 +217,15 @@ describe("EducationalOrganization JSON-LD (owner brief step 4)", () => {
     expect(org["url"]).toBe("https://ahmedelbaz.qzz.io");
     expect(org["logo"]).toBe("https://ahmedelbaz.qzz.io/logo-circle.png");
     expect(org["email"]).toBe("ahmedetap@ahmedelbaz.qzz.io");
+    // ✅ OWNER DIRECTIVE (2026-12-28): LinkedIn joins the #organization
+    // sameAs — EducationalOrganization now matches the Person entity.
     expect(org["sameAs"]).toEqual([
       "https://www.youtube.com/@AhmedEtap",
       "https://www.facebook.com/engahmedetap/",
       "https://www.instagram.com/ahmedetap1/",
       "https://www.tiktok.com/@ahmedetap",
       "https://t.me/engahmedetap",
+      "https://www.linkedin.com/in/ahmedetap",
     ]);
   });
 
