@@ -33,6 +33,7 @@ import {
   isNoindexPath,
   resolveRouteSeo,
   robotsDirectiveFor,
+  splitArPath,
 } from "./seo-meta.js";
 
 /** Mirrors seo-meta's ARTICLE_DETAIL_RE (single shape: /articles/<slug>). */
@@ -261,13 +262,19 @@ export function createSpaHandler(getBuildId: () => string | null) {
       // plain static H1 when there is no DB content. Crawlers previously saw
       // no content outside home.
       // The marker is consumed on EVERY route so the raw comment never ships.
+      // ✅ /ar/ ROUTES (phase 1): the crawlable prerender block is keyed by
+      // the ENGLISH route — the /ar/ variant serves the same content block
+      // in phase 1 (Arabic prerender copy is phase 2), so the DB-driven
+      // builders keep hitting their existing per-route caches.
+      const { isAr: contentIsAr, enPath: contentEnPath } = splitArPath(routePath);
+      const contentRoute = contentIsAr ? contentEnPath : routePath;
       html = html.replaceAll(
         "<!--SEO_STATIC_CONTENT-->",
-        routePath === "/"
+        contentRoute === "/"
           ? buildHomepageStaticContentHtml()
-          : routePath === "/about"
+          : contentRoute === "/about"
             ? buildAboutStaticContentHtml()
-            : (await buildRouteStaticContentHtml(routePath))
+            : (await buildRouteStaticContentHtml(contentRoute))
       );
 
       // ── Unknown SPA paths + non-published article slugs → real HTTP 404 ──

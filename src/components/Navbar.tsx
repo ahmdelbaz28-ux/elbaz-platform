@@ -15,6 +15,7 @@ import { Magnetic } from "@/components/ui/motion";
 import { useAuth } from "@/hooks/useAuth";
 import { useEyeProtection } from "@/hooks/useEyeProtection";
 import { useTranslation } from "@/hooks/useTranslation";
+import { useLanguageSwitch } from "@/hooks/useLanguageSwitch";
 
 /** Bilingual label picker — one place for the ar/en choice (ForgotPassword pattern). */
 type TFn = (ar: string, en: string) => string;
@@ -243,13 +244,14 @@ function AuthActions() {
 
 // ── Mobile drawer footer: language toggle + sign out / auth buttons ──
 function MobileMenuFooter({ close }: { readonly close: () => void }) {
-  const { lang, setLang } = useTranslation();
+  const { lang } = useTranslation();
+  const toggleLanguage = useLanguageSwitch();
   const { isAuthenticated, logout } = useAuth();
   const t: TFn = (ar, en) => (lang === "ar" ? ar : en);
 
   return (
     <div className="space-y-3 border-t border-border px-5 py-4">
-      <button onClick={() => setLang(lang === "en" ? "ar" : "en")} className="w-full rounded-xl border border-border px-4 py-2.5 text-sm font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent">
+      <button onClick={toggleLanguage} className="w-full rounded-xl border border-border px-4 py-2.5 text-sm font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent">
         {lang === "en" ? "العربية" : "English"}
       </button>
       {isAuthenticated ? (
@@ -392,7 +394,8 @@ function MobileMenu({ close, panelRef }: { readonly close: () => void; readonly 
 }
 
 export default function Navbar() {
-  const { lang, setLang } = useTranslation();
+  const { lang } = useTranslation();
+  const toggleLanguage = useLanguageSwitch();
   const { isAuthenticated } = useAuth();
   const { isEyeProtectionActive, toggleEyeProtection } = useEyeProtection();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -466,7 +469,7 @@ export default function Navbar() {
               <SunDim className="h-4 w-4" />
             </button>
 
-            <button data-testid="language-toggle" onClick={() => setLang(lang === "en" ? "ar" : "en")} aria-label={t("Switch to English", "Switch to Arabic")} className="rounded-lg border border-border bg-primary px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-text-secondary transition-all hover:border-accent hover:text-accent">
+            <button data-testid="language-toggle" onClick={toggleLanguage} aria-label={t("Switch to English", "Switch to Arabic")} className="rounded-lg border border-border bg-primary px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-text-secondary transition-all hover:border-accent hover:text-accent">
               {t("EN", "عربي")}
             </button>
 

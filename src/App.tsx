@@ -1,5 +1,5 @@
 import { MotionConfig } from "framer-motion";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { Route, Routes, useLocation, useNavigationType } from "react-router";
 import { Toaster } from "sonner";
 import CookieConsent from "@/components/CookieConsent";
@@ -282,6 +282,23 @@ function Layout({ children }: { readonly children: React.ReactNode }) {
   );
 }
 
+// ── /ar/ ROUTES — Phase 1 (owner brief 2026-12-28: server + hreflang) ──────
+// The /ar-prefixed paths are the ARABIC VERSIONS of the public pages. The
+// server already serves them with <html lang="ar" dir="rtl" data-lang="ar">,
+// Arabic title/description, og:locale ar_EG and the hreflang en + ar +
+// x-default triple; this gate boots the SAME page components with the Arabic
+// UI active (readStoredLang also honors the /ar/ URL at module load, so the
+// raw HTML and the post-JS DOM stay consistent). SEO.tsx then renders
+// og:locale ar_EG and the /ar/ canonical from the live pathname. Private and
+// protected areas intentionally stay English-only (no /ar twin).
+function ArGate({ children }: { children: ReactNode }) {
+  const { setLang } = useTranslation();
+  useEffect(() => {
+    setLang("ar");
+  }, [setLang]);
+  return <>{children}</>;
+}
+
 export default function App() {
   // 🚀 Prefetch route chunks on hover/focus (see PREFETCHABLE_ROUTES above).
   useRoutePrefetch();
@@ -327,6 +344,22 @@ export default function App() {
                 <Route path="/terms" element={<TermsOfService />} />
                 <Route path="/privacy" element={<PrivacyPolicy />} />
                 <Route path="/refund" element={<RefundPolicy />} />
+
+                {/* ── Arabic Routes (/ar/ — phase 1: server + hreflang) ──
+                    Mirrors the public indexable set in api/lib/seo-meta.ts
+                    (AR_SUPPORTED_PATHS) and src/lib/arRoutes.ts. Detail
+                    slugs and private areas have no /ar twin in phase 1 —
+                    unknown /ar/… paths hit the catch-all NotFound. */}
+                <Route path="/ar" element={<ArGate><Home /></ArGate>} />
+                <Route path="/ar/about" element={<ArGate><About /></ArGate>} />
+                <Route path="/ar/courses" element={<ArGate><Courses /></ArGate>} />
+                <Route path="/ar/articles" element={<ArGate><Articles /></ArGate>} />
+                <Route path="/ar/references" element={<ArGate><References /></ArGate>} />
+                <Route path="/ar/faq" element={<ArGate><Faq /></ArGate>} />
+                <Route path="/ar/verify" element={<ArGate><CertificateVerify /></ArGate>} />
+                <Route path="/ar/terms" element={<ArGate><TermsOfService /></ArGate>} />
+                <Route path="/ar/privacy" element={<ArGate><PrivacyPolicy /></ArGate>} />
+                <Route path="/ar/refund" element={<ArGate><RefundPolicy /></ArGate>} />
 
                 {/* ── Certificate Routes (public) ── */}
                 <Route path="/certificate/:certificateNumber" element={<CertificateView />} />

@@ -62,6 +62,16 @@ export interface RouteSeo {
   ogImage?: string;
   /** JSON-LD objects to inject for this route */
   jsonLd: object[];
+  /** ✅ /ar/ ROUTES (phase 1, owner brief 2026-12-28): document language the
+   *  raw <html> tag must declare. Defaults to "en" (the site default);
+   *  the dedicated /ar/ variants resolve with "ar" so lang/dir/data-lang,
+   *  og:locale and the meta blocks all declare the same language. */
+  htmlLang?: "en" | "ar";
+  /** ✅ /ar/ ROUTES (phase 1): hreflang alternates for the public static
+   *  pairs — the full en + ar + x-default set, emitted on BOTH variants so
+   *  each page points at the other. Omitted for noindex/private routes and
+   *  for detail slugs (courses/articles have no /ar twin in phase 1). */
+  alternates?: Array<{ hreflang: string; href: string }>;
 }
 
 const BASE_URL = "https://ahmedelbaz.qzz.io";
@@ -139,8 +149,73 @@ const DYNAMIC_ROUTE_PATTERNS: RegExp[] = [
 
 /** Is this path a real SPA route? (unknown paths → 404 status) */
 export function isKnownSpaRoute(path: string): boolean {
+  const { isAr, enPath } = splitArPath(path);
+  if (isAr) return AR_SUPPORTED_PATHS.has(enPath);
   if (STATIC_ROUTES.has(path)) return true;
   return DYNAMIC_ROUTE_PATTERNS.some((re) => re.test(path));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ✅ /ar/ ROUTES — PHASE 1: server + hreflang (owner brief 2026-12-28)
+//
+// The /ar-prefixed URLs are DEDICATED ARABIC VERSIONS of the public pages:
+// the spa-handler serves the same SPA shell with <html lang="ar" dir="rtl"
+// data-lang="ar"> + Arabic title/description + og:locale ar_EG and the
+// canonical https://ahmedelbaz.qzz.io/ar<path>, while every public static
+// page (both variants) carries the hreflang en + ar + x-default triple.
+//
+// Scope discipline (phase 1 = server + hreflang only):
+//   • Only PUBLIC, indexable, static routes get an Arabic twin — private
+//     areas (/dashboard, /admin, …) and noindex details (/verify/:n) do NOT,
+//     so /ar/dashboard is a real 404 exactly like any unknown path.
+//   • Dynamic detail slugs (/courses/:slug, /articles/:slug) have NO /ar
+//     variant in phase 1 — therefore NO hreflang is emitted for them either
+//     (a hreflang pointing at a 404 would be worse than none).
+//   • The Arabic meta strings are the owner's previous ROUTE_META wording
+//     (git history @441cf188) — which the pages render byte-identically at
+//     language=ar (Home.tsx / About.tsx / … pass these literals to Seo).
+//   • Client mirrors of this table live in src/lib/arRoutes.ts (the server
+//     cannot import browser code) and must stay in lockstep.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const AR_PATH_PREFIX = "/ar";
+
+/** Public indexable routes that have a dedicated Arabic variant. */
+const AR_SUPPORTED_PATHS = new Set([
+  "/",
+  "/about",
+  "/courses",
+  "/articles",
+  "/references",
+  "/faq",
+  "/verify",
+  "/terms",
+  "/privacy",
+  "/refund",
+]);
+
+/** Split /ar-prefixed paths: "/ar" → enPath "/"; "/ar/about" → "/about". */
+export function splitArPath(path: string): { isAr: boolean; enPath: string } {
+  if (path === AR_PATH_PREFIX) return { isAr: true, enPath: "/" };
+  if (path.startsWith(`${AR_PATH_PREFIX}/`)) {
+    return { isAr: true, enPath: path.slice(AR_PATH_PREFIX.length) || "/" };
+  }
+  return { isAr: false, enPath: path };
+}
+
+/** The /ar twin of an English route: "/" → "/ar", "/about" → "/ar/about". */
+export function arPathFor(enPath: string): string {
+  return enPath === "/" ? AR_PATH_PREFIX : `${AR_PATH_PREFIX}${enPath}`;
+}
+
+/** hreflang triple (en + ar + x-default) for a supported public pair. */
+function buildHreflangAlternates(enPath: string): Array<{ hreflang: string; href: string }> {
+  const enHref = `${BASE_URL}${enPath === "/" ? "/" : enPath}`;
+  return [
+    { hreflang: "en", href: enHref },
+    { hreflang: "ar", href: `${BASE_URL}${arPathFor(enPath)}` },
+    { hreflang: "x-default", href: enHref },
+  ];
 }
 
 /** Should this path be kept out of search indexes? */
@@ -268,6 +343,79 @@ const ROUTE_META: Record<string, StaticMeta> = {
     title: `Refund & Return Policy${BRAND_SUFFIX}`,
     description:
       "Refund policy for Ahmed Etap courses: eligible refund cases, the refund window, and how to submit a refund request.",
+    keywords: "سياسة الاسترداد, استرجاع أموال, refund policy",
+  },
+};
+
+/** ✅ /ar/ ROUTES (phase 1): Arabic meta for the dedicated Arabic variants.
+ *  Owner's literals from the previous ROUTE_META (git @441cf188) — these are
+ *  byte-identical to what each page renders at language=ar, preserving the
+ *  raw-HTML ↔ post-JS-DOM consistency contract on the /ar/ URLs too. */
+const ROUTE_META_AR: Record<string, StaticMeta> = {
+  "/": {
+    title: "أحمد إيتاب — م. أحمد الباز | كورسات ETAP وهندسة القوى بالعربي",
+    description:
+      "أحمد إيتاب — م. أحمد الباز: مهندس نظم قوى ومدرّس ETAP بالعربي. كورس ETAP كامل مجانًا، Load Flow و Short Circuit و Arc Flash، وشهادات إتمام موثقة.",
+    keywords:
+      "أحمد إيتاب, AhmedEtap, م أحمد الباز, كورس ETAP بالعربي, تعلم ETAP, Load Flow, Short Circuit, Arc Flash, كورس SKM, DIgSILENT PowerFactory, PVSyst, هندسة قوى كهربية, كورسات كهربية, electrical engineering courses, Ahmed Elbaz",
+  },
+  "/about": {
+    title: "عن أحمد إيتاب — م. أحمد الباز | مهندس نظم قوى ومدرّس ETAP",
+    description:
+      "أحمد إيتاب — م. أحمد الباز: مهندس تصميم نظم قوى كهربية ومدرّس ETAP، بكالوريوس هندسة المنصورة 2016، ومشاريع شبكة السعودية وأرامكو.",
+    keywords:
+      "من نحن, من هو أحمد إيتاب, من هو Ahmed Etap, م. أحمد الباز, أحمد الباز, مدرس ETAP, كورس ETAP بالعربي",
+  },
+  "/courses": {
+    title: "كل كورسات أحمد إيتاب — م. أحمد الباز | ETAP وهندسة القوى بالعربي",
+    description:
+      "كل كورسات أحمد إيتاب — م. أحمد الباز: ETAP و DIgSILENT PowerFactory و SKM و PVsyst وتصميم اللوحات، بالعربي ومع شهادات إتمام موثقة.",
+    keywords:
+      "كورسات كهربية مجانية, كورس ETAP بالعربي, كورس SKM PowerFactory, كورس PVSyst, كورسات هندسة القوى, electrical courses online",
+  },
+  "/articles": {
+    title: "مقالات هندسية في القوى الكهربية و ETAP | أحمد إيتاب — م. أحمد الباز",
+    description:
+      "مقالات أحمد إيتاب — م. أحمد الباز في القوى الكهربية و ETAP والحماية: خطوات عملية من شغل مشاريع حقيقي.",
+    keywords:
+      "مقالات هندسة كهربية, مقالات ETAP, أنظمة القوى الكهربية, الحماية الكهربية, تصميم اللوحات, مقالات هندسية بالعربي, electrical engineering articles",
+  },
+  "/references": {
+    title: `المراجع الهندسية والملفات المجانية${BRAND_SUFFIX}`,
+    description:
+      "مكتبة مراجع هندسية مجانية: كتب وملفات وموارد تعليمية في الهندسة الكهربية وأنظمة القوى الكهربية ومحطات المحولات — تحميل مباشر ومجاني.",
+    keywords:
+      "مراجع هندسة كهربية, كتب هندسة كهربية pdf, ملفات هندسية, مراجع قوى كهربية, مراجع ETAP SKM مجانا",
+  },
+  "/faq": {
+    title: "الأسئلة الشائعة عن الكورسات والشهادات | أحمد إيتاب — م. أحمد الباز",
+    description:
+      "أسئلة الطلبة عن كورسات أحمد إيتاب — م. أحمد الباز: التسجيل والدفع والشهادات والوصول للكورس والدعم.",
+    keywords:
+      "أسئلة شائعة, كيف اشترك في الكورس, شهادة موثقة, طرق الدفع, فودافون كاش, انستاباي, دعم فني",
+  },
+  "/verify": {
+    title: `التحقق من صحة الشهادات${BRAND_SUFFIX}`,
+    description:
+      "تحقق من صحة شهادات كورسات م. أحمد الباز عبر رقم الشهادة — خدمة تحقق فورية ومجانية لأصحاب العمل والجهات المعنية.",
+    keywords: "التحقق من الشهادات, شهادة موثقة, certificate verification",
+  },
+  "/terms": {
+    title: `الشروط والأحكام${BRAND_SUFFIX}`,
+    description:
+      "الشروط والأحكام الخاصة باستخدام منصة أحمد إيتاب: حقوق الاستخدام، سياسة الحسابات، والالتزامات المتبادلة بين المنصة والمستخدم.",
+    keywords: "الشروط والأحكام, terms of service",
+  },
+  "/privacy": {
+    title: `سياسة الخصوصية${BRAND_SUFFIX}`,
+    description:
+      "سياسة الخصوصية الخاصة بمنصة أحمد إيتاب: البيانات التي نجمعها، كيف نستخدمها، وكيف نحمي خصوصية مستخدمي المنصة.",
+    keywords: "سياسة الخصوصية, privacy policy",
+  },
+  "/refund": {
+    title: `سياسة الاسترداد والاسترجاع${BRAND_SUFFIX}`,
+    description:
+      "سياسة الاسترداد الخاصة بمنصة أحمد إيتاب: حالات استرداد قيمة الكورسات، مدة الاسترجاع، وخطوات تقديم طلب الاسترداد.",
     keywords: "سياسة الاسترداد, استرجاع أموال, refund policy",
   },
 };
@@ -1079,8 +1227,40 @@ async function articleSeoFor(path: string, canonical: string): Promise<RouteSeo 
   };
 }
 
-/** Resolve SEO metadata for a SPA route path (no query string). */
+/**
+ * Per-route SEO resolution — public entry point.
+ *
+ * ✅ /ar/ ROUTES (phase 1, owner brief 2026-12-28): an /ar-prefixed path
+ * resolves its English counterpart below, then transforms into the Arabic
+ * variant — Arabic title/description/keywords (the owner's literals),
+ * canonical https://…/ar<path>, htmlLang "ar" (→ lang/dir/data-lang +
+ * og:locale ar_EG) and the same hreflang triple the English twin carries.
+ * English routes of the supported public pairs gain the hreflang triple;
+ * noindex/private routes and detail slugs never do.
+ */
 export async function resolveRouteSeo(path: string): Promise<RouteSeo> {
+  const { isAr, enPath } = splitArPath(path);
+  const seo = await resolveEnRouteSeo(enPath);
+  if (!isAr) {
+    if (!AR_SUPPORTED_PATHS.has(enPath) || isNoindexPath(enPath)) {
+      return { ...seo, htmlLang: "en" };
+    }
+    return { ...seo, htmlLang: "en", alternates: buildHreflangAlternates(enPath) };
+  }
+  const arMeta = ROUTE_META_AR[enPath];
+  return {
+    ...seo,
+    title: arMeta?.title ?? seo.title,
+    description: arMeta?.description ?? seo.description,
+    keywords: arMeta?.keywords ?? seo.keywords,
+    canonical: `${BASE_URL}${arPathFor(enPath)}`,
+    htmlLang: "ar",
+    alternates: buildHreflangAlternates(enPath),
+  };
+}
+
+/** English-route resolution (the pre-/ar/ body of resolveRouteSeo). */
+async function resolveEnRouteSeo(path: string): Promise<RouteSeo> {
   const canonical = `${BASE_URL}${path === "/" ? "/" : path}`;
 
   // Course detail pages — pull live data from DB
@@ -1219,6 +1399,20 @@ export function applySeoToHtml(
   const description = escapeHtmlAttr(seo.description);
   const canonical = escapeHtmlAttr(seo.canonical);
 
+  // 0. <html> lang/dir/data-lang — ✅ /ar/ ROUTES (phase 1): the raw <html>
+  //    tag must declare the SAME language the meta blocks declare, on every
+  //    route. EN routes keep the site default (en/ltr); AR routes flip all
+  //    three attributes together — the same lockstep contract that
+  //    public/rtl-detect.js and useTranslation.applyDocumentLang enforce on
+  //    the client, so no attribute can contradict the others.
+  const docLang: "en" | "ar" = seo.htmlLang === "ar" ? "ar" : "en";
+  out = out.replace(
+    /<html[^>]*>/i,
+    docLang === "ar"
+      ? '<html lang="ar" dir="rtl" data-lang="ar">'
+      : '<html lang="en" dir="ltr" data-lang="en">'
+  );
+
   // 1. <title>
   out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${title}</title>`);
 
@@ -1287,6 +1481,12 @@ export function applySeoToHtml(
   og("og:description", description);
   og("og:url", canonical);
   og("og:type", seo.ogType);
+  // og:locale — kept in lockstep with the declared document language
+  // (✅ /ar/ ROUTES phase 1): ar_EG on the /ar/ variants with en_US as the
+  // alternate; the site default stays en_US + ar_EG alternate. Set
+  // explicitly on BOTH paths so the raw HTML can never contradict itself.
+  og("og:locale", docLang === "ar" ? "ar_EG" : "en_US");
+  og("og:locale:alternate", docLang === "ar" ? "en_US" : "ar_EG");
   if (seo.ogImage) {
     og("og:image", escapeHtmlAttr(seo.ogImage));
     tw("twitter:image", escapeHtmlAttr(seo.ogImage));
@@ -1294,6 +1494,20 @@ export function applySeoToHtml(
 
   tw("twitter:title", title);
   tw("twitter:description", description);
+
+  // 7b. hreflang alternates — ✅ /ar/ ROUTES (phase 1): every public static
+  //     page declares the full en + ar + x-default set (each variant points
+  //     at the other two). Strip-then-inject keeps the rewrite idempotent.
+  if (seo.alternates && seo.alternates.length > 0) {
+    out = out.replace(/<link\s+rel="alternate"[^>]*hreflang[^>]*>\s*/gi, "");
+    const links = seo.alternates
+      .map(
+        (a) =>
+          `<link rel="alternate" hreflang="${escapeHtmlAttr(a.hreflang)}" href="${escapeHtmlAttr(a.href)}" />`
+      )
+      .join("\n    ");
+    out = out.replace("</head>", `  ${links}\n  </head>`);
+  }
 
   // 8. Verification meta tags (Google Search Console / Bing Webmaster)
   if (opts.verifications.google) {

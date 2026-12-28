@@ -331,24 +331,61 @@ app.get("/sitemap.xml", async (c) => {
     const baseUrl = env.FRONTEND_URL.replace(/\/$/, "");
     const now = new Date().toISOString().split("T")[0];
 
-    const staticUrls = [
-      { loc: `${baseUrl}/`, priority: "1", changefreq: "weekly", lastmod: now },
+    // ✅ /ar/ ROUTES (phase 1 — server + hreflang, owner brief 2026-12-28):
+    // the sitemap lists BOTH language variants of every public static page
+    // and cross-links them with xhtml:link alternates — the same en + ar +
+    // x-default triple the HTML <head> declares — so Google discovers the
+    // /ar/ twins and their pairing in one fetch. Detail slugs (courses /
+    // articles) have NO /ar twin in phase 1, so they stay unpaired.
+    type SitemapUrl = {
+      loc: string;
+      priority: string;
+      changefreq: string;
+      lastmod: string;
+      alts?: Array<{ hreflang: string; href: string }>;
+    };
+
+    const staticPaths = [
+      { path: "/", priority: "1", changefreq: "weekly" },
       // ✅ OWNER BRAND BRIEF (step 4): the /about entity page.
-      { loc: `${baseUrl}/about`, priority: "0.8", changefreq: "monthly", lastmod: now },
-      { loc: `${baseUrl}/courses`, priority: "0.9", changefreq: "weekly", lastmod: now },
-      { loc: `${baseUrl}/articles`, priority: "0.6", changefreq: "weekly", lastmod: now },
-      { loc: `${baseUrl}/references`, priority: "0.6", changefreq: "weekly", lastmod: now },
-      { loc: `${baseUrl}/faq`, priority: "0.6", changefreq: "monthly", lastmod: now },
-      { loc: `${baseUrl}/verify`, priority: "0.5", changefreq: "yearly", lastmod: now },
-      { loc: `${baseUrl}/terms`, priority: "0.3", changefreq: "yearly", lastmod: now },
-      { loc: `${baseUrl}/privacy`, priority: "0.3", changefreq: "yearly", lastmod: now },
-      { loc: `${baseUrl}/refund`, priority: "0.3", changefreq: "yearly", lastmod: now },
+      { path: "/about", priority: "0.8", changefreq: "monthly" },
+      { path: "/courses", priority: "0.9", changefreq: "weekly" },
+      { path: "/articles", priority: "0.6", changefreq: "weekly" },
+      { path: "/references", priority: "0.6", changefreq: "weekly" },
+      { path: "/faq", priority: "0.6", changefreq: "monthly" },
+      { path: "/verify", priority: "0.5", changefreq: "yearly" },
+      { path: "/terms", priority: "0.3", changefreq: "yearly" },
+      { path: "/privacy", priority: "0.3", changefreq: "yearly" },
+      { path: "/refund", priority: "0.3", changefreq: "yearly" },
     ];
+
+    const AR_PAIR_PATHS = new Set([
+      "/", "/about", "/courses", "/articles", "/references",
+      "/faq", "/verify", "/terms", "/privacy", "/refund",
+    ]);
+    const arPathFor = (p: string) => (p === "/" ? "/ar" : `/ar${p}`);
+
+    const staticUrls: SitemapUrl[] = staticPaths.flatMap((entry) => {
+      const loc = `${baseUrl}${entry.path}`;
+      const base = { priority: entry.priority, changefreq: entry.changefreq, lastmod: now };
+      if (!AR_PAIR_PATHS.has(entry.path)) return [{ loc, ...base }];
+      const arLoc = `${baseUrl}${arPathFor(entry.path)}`;
+      // Both variants carry the SAME triple (each points at the other two).
+      const alts = [
+        { hreflang: "en", href: loc },
+        { hreflang: "ar", href: arLoc },
+        { hreflang: "x-default", href: loc },
+      ];
+      return [
+        { loc, ...base, alts },
+        { loc: arLoc, ...base, alts },
+      ];
+    });
 
     // Escape XML special characters in slugs to prevent XML injection
     const escapeXml = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;").replaceAll("'", "&apos;");
 
-    const courseUrls = publishedCourses.map((course) => ({
+    const courseUrls: SitemapUrl[] = publishedCourses.map((course) => ({
       loc: `${baseUrl}/courses/${escapeXml(course.slug)}`,
       priority: "0.8",
       changefreq: "monthly",
@@ -364,24 +401,31 @@ app.get("/sitemap.xml", async (c) => {
       .where(eq(articles.isPublished, true))
       .orderBy(desc(articles.publishedAt));
 
-    const articleUrls = publishedArticles.map((article) => ({
+    const articleUrls: SitemapUrl[] = publishedArticles.map((article) => ({
       loc: `${baseUrl}/articles/${escapeXml(article.slug)}`,
       priority: "0.5",
       changefreq: "monthly",
       lastmod: article.updatedAt ? article.updatedAt.toISOString().split("T")[0] : now,
     }));
 
-    const allUrls = [...staticUrls, ...courseUrls, ...articleUrls];
+    const allUrls: SitemapUrl[] = [...staticUrls, ...courseUrls, ...articleUrls];
 
     const xml = [
       // ✅ SEO (2026-12-23): version must be "1.0" per the XML spec — plain
       // "1" fails strict parsers (Python ElementTree rejects the whole
       // document as "declaration not well-formed", and lint tools flag it).
       '<?xml version="1.0" encoding="UTF-8"?>',
-      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
-      ...allUrls.map((u) =>
-        `  <url>\n    <loc>${u.loc}</loc>\n    <lastmod>${u.lastmod}</lastmod>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`
-      ),
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">',
+      ...allUrls.map((u) => {
+        // ✅ /ar/ ROUTES (phase 1): xhtml:link alternates only on the paired
+        // static entries — course/article slugs stay unpaired in phase 1.
+        const alts = u.alts
+          ? u.alts
+              .map((a) => `    <xhtml:link rel="alternate" hreflang="${a.hreflang}" href="${a.href}"/>`)
+              .join("\n")
+          : "";
+        return `  <url>\n    <loc>${u.loc}</loc>\n${alts ? alts + "\n" : ""}    <lastmod>${u.lastmod}</lastmod>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`;
+      }),
       '</urlset>',
     ].join("\n");
 
