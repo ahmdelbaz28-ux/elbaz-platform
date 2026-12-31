@@ -444,8 +444,10 @@ lint ✓ + tsc ✓ + **vitest 3013/3013 (180 ملف)** + `vite build` ✓ + `ver
 
 ### هـ) بوابات الفحص
 - PR Quality Gate: خطوة جديدة بعد البناء تشغّل مُحقِّقَي المقالين + `verify_geo_seo.ts` (محلية، بلا قاعدة بيانات).
-- SonarCloud (قبل الجولة: ERROR): Reliability C بسبب 3 أخطاء — `useLanguageSwitch.ts` (وعدان عائمان `navigate()` → `void`) و`seo-meta.ts` (`reduce` بلا قيمة أولية) — كلها أُصلحت. تبقى تغطية الكود الجديد 63.3% < 80% (تحتاج جولة اختبارات مخصصة). أُغلقت أيضًا 3 Code Smells رخيصة في `seo-meta.ts` (تكرار `escapeHtmlText`، ternary متداخل في عنوان المقال، template متداخل).
+- SonarCloud (قبل الجولة: ERROR): Reliability C بسبب 3 أخطاء — `useLanguageSwitch.ts` (وعدان عائمان `navigate()` → `void`) و`seo-meta.ts` (`reduce` بلا قيمة أولية) — كلها أُصلحت. تبقى تغطية الكود الجديد 63.3% < 80% (تحتاج جولة اختبارات مخصصة). أُغلقت أيضًا 3 Code Smells رخيصة في `seo-meta.ts` (تكرار `escapeHtmlText`، ternary متداخل في عنوان المقال، template متداخل) + S5869 في `richtext-links.ts`.
+- تغطية الكود الجديد (تحليل PR): كانت 63.3% → 79.4% بعد جولة الاختبارات (الحد 80%) — بقيت تحت الحد بفارق ضئيل بسبب `src/pages/**` (مستثناة من تغطية الوحدات بسياسة 2026-12-14، ومملوكة لـ Playwright E2E) وأسطر `db-init`/`useLanguageSwitch` غير المختبرة وحدويًا.
+- اختبارات مضافة: `richtext-links.test.ts` (12)، `article-inline.test.ts` (6: React glue عبر renderToStaticMarkup — نُقلت من ArticleDetail.tsx إلى `src/lib/article-inline.tsx` لتدخل نطاق تغطية الوحدات)، `useLanguageSwitch.coverage.test.ts` (4)، `db-init-article-seed.test.ts` (5: زرع insert-if-missing بلا تحديث + تحمّل فشل بذرة) بعد رفع البذرة إلى دالة مصدَّرة `seedOwnerCommissionedArticles(conn)`.
 - `verify_geo_seo.ts` كان أحمر منذ 2026-12-28 (توقع 5 روابط لـ sameAs المؤسسة بعد توجيه المالك بإضافة LinkedIn) — حُدِّث إلى تعادل Person ↔ Organization (6 روابط).
 
 ### و) البوابة المحلية قبل النشر
-npm ci ✓ + lint (eslint + biome) ✓ + tsc ✓ + vitest (UTC) 3045/3045 (182 ملف) ✓ + build ✓ + المُحقِّقان ALL PASS ✓ + `verify_geo_seo.ts` ALL PASS ✓. ملاحظة: `src/lib/format.test.ts` يعتمد على منطقة زمنية UTC (يفشل محليًا تحت HKT) — اختبار هش قديم، لا علاقة له بالجولة.
+npm ci ✓ + lint (eslint + biome) ✓ + tsc ✓ + vitest (UTC) 3062/3062 (185 ملف) ✓ + build ✓ + المُحقِّقان ALL PASS ✓ + `verify_geo_seo.ts` 46 ALL PASS ✓. تحليل SonarCloud على PR: Reliability A (0 أخطاء)، Security A، Maintainability A، تكرار 0%، Hotspots 100%. ملاحظة: `src/lib/format.test.ts` يعتمد على منطقة زمنية UTC (يفشل محليًا تحت HKT) — اختبار هش قديم، لا علاقة له بالجولة.

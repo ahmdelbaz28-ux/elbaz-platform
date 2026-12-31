@@ -35,7 +35,7 @@ export const SITE_ORIGIN = "https://ahmedelbaz.qzz.io";
  * never be glued into the href. Upper-case scheme letters are candidates too
  * (`new URL` normalises the protocol).
  */
-const URL_CANDIDATE_RE = /https?:\/\/[A-Za-z0-9\-._~%!$&*+,;=:@/?#]+/gi;
+const URL_CANDIDATE_RE = /https?:\/\/[\w\-.~%!$&*+,;=:@/?#]+/gi;
 /** Sentence punctuation that may directly follow a URL (Latin + Arabic). */
 const TRAILING_PUNCTUATION = new Set([".", ",", ";", ":", "!", "?", "،", "؛", "…"]);
 

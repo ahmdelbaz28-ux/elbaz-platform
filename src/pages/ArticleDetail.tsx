@@ -5,7 +5,7 @@ import Seo from "@/components/SEO";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/hooks/useTranslation";
 import { type ScreenDetails, useScreenDetails } from "@/lib/screen-context";
-import { splitTextWithLinks } from "@/lib/richtext-links";
+import { renderInlineArticleNodes } from "@/lib/article-inline";
 import { parsePipeTableBlock } from "@/lib/richtext-tables";
 import { trpc } from "@/providers/trpc";
 
@@ -33,36 +33,6 @@ const ARTICLE_META_OVERRIDES: Record<string, { title: string; description: strin
 };
 
 /* ── Helpers ── */
-
-/**
- * Inline article text: plain text segments stay text, and a same-origin URL
- * written in the body becomes a real internal <Link> (richtext-links.ts
- * only ever returns normalised same-site paths). Strings in a React children
- * array need no key; each link gets a content-derived key with an occurrence
- * counter so a repeated link inside one block stays unique (Sonar S6479).
- */
-function renderInlineArticleText(text: string): ReactNode[] {
-  const nodes: ReactNode[] = [];
-  const occurrences = new Map<string, number>();
-  for (const segment of splitTextWithLinks(text)) {
-    if (segment.type !== "link") {
-      nodes.push(segment.text);
-      continue;
-    }
-    const count = (occurrences.get(segment.href) ?? 0) + 1;
-    occurrences.set(segment.href, count);
-    nodes.push(
-      <Link
-        key={`${segment.href}#${count}`}
-        to={segment.href}
-        className="break-all font-semibold text-accent-secondary hover:underline"
-      >
-        {segment.text}
-      </Link>
-    );
-  }
-  return nodes;
-}
 
 /**
  * Safe text renderer — converts plain-text blocks into JSX (no raw HTML).
@@ -119,14 +89,14 @@ function renderContent(content: string, isRTL: boolean): ReactNode {
       return (
         <ul key={block} className={`mt-3 mb-4 space-y-2 ${isRTL ? "pr-5" : "pl-5"} list-disc text-text-muted`}>
           {items.map((li) => (
-            <li key={li} className="leading-relaxed">{renderInlineArticleText(li)}</li>
+            <li key={li} className="leading-relaxed">{renderInlineArticleNodes(li)}</li>
           ))}
         </ul>
       );
     }
     return (
       <p key={block} className="mb-4 leading-loose text-text-muted">
-        {renderInlineArticleText(block)}
+        {renderInlineArticleNodes(block)}
       </p>
     );
   });
