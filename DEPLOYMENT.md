@@ -420,3 +420,34 @@ GitHub → Actions → `Deploy to HuggingFace Spaces` → اختر آخر run أ
 
 ### د) البوابة المحلية قبل النشر (الدقائق مستنزفة — قناة §12)
 lint ✓ + tsc ✓ + **vitest 3013/3013 (180 ملف)** + `vite build` ✓ + `verify_geo_seo.ts` ALL PASS ✓ + playwright أوفلاين 4/4 ✓. النشر: دفع main على GitHub + دفع مباشر للـSpace (إعادة بناء Docker ثم db-init يحدّث `linkedinUrl` عند الإقلاع).
+
+## 21) جولة 2026-12-31 — المقال الثاني «دراسة تيار القصر» + ربط كيانات JSON-LD + روابط داخلية حقيقية + إصلاح وصف Meta الخام
+
+**الطلب:** مقال تقني جديد تحت `/articles/etap-short-circuit-iec-60909-vs-ieee-c37` (IEC 60909 مقابل ANSI/IEEE C37 داخل ETAP + أهم أخطاء النمذجة) بمراجع رسمية فقط، مع تحسين SEO/GEO للمقالات، ومراجعة بوابات CI وSonar، والتأكد أن المقال عام بدون تسجيل.
+
+### أ) المقال الثاني (seed مُصدَّر)
+- `db/seed-content/article-etap-short-circuit-iec-60909-vs-ieee-c37.ts` — نفس عقد المقال الأول (`SeededArticle`)، يُزرع INSERT-if-missing عند الإقلاع؛ `db-init.ts` صار يمرّ على قائمة `SEEDED_ARTICLES` (المقالان) مع try/catch لكل مقال حتى لا يعطّل فشلُ واحدٌ أخاه أو الإقلاع.
+- دقة المعلومات: المراجع الأربعة المطلوبة + صفحة ETAP الرسمية وFact Sheet — كل الروابط مُتحقق منها حيًا (HTTP 200 أو نتائج البحث الرسمية). بلا أرقام بنود/معادلات أو مسارات قوائم لإصدار بعينه («راجع دليل إصدارك»). لا روابط GitHub الميتة.
+- Title/Description فريدان (66 حرفًا للعنوان مع العلامة، 157 للوصف) مثبتان في `ARTICLE_META_OVERRIDES` على الخادم و`ArticleDetail.tsx` معًا؛ canonical تلقائي من `resolveRouteSeo`.
+- `public/sitemap.xml` (الاحتياطي): مدخل المقال بـ `lastmod` = 2026-12-31؛ الديناميكي في `api/boot.ts` يلتقطه من قاعدة البيانات تلقائيًا؛ llms.txt/llms-full.txt من قاعدة البيانات أيضًا.
+- مُحقِّق جديد `scripts/validate_short_circuit_article.ts` (39 فحصًا) دخل بوابة الـ PR.
+
+### ب) ربط الكيانات في Article JSON-LD (GEO)
+- `buildArticleJsonLd`: `author` = `{"@id": …/#person"}` و`publisher` = `{"@id": …/#organization"}` — إشارة إلى العُقدتين المُثبَّتتين في index.html (نفس اتفاقية `provider` في الكورسات/VideoObject) بدل إعادة تعريفهما داخل كل مقال.
+
+### ج) روابط داخلية حقيقية
+- `src/lib/richtext-links.ts` (نقي + مُختبَر): أي URL من نفس النطاق مكتوب في جسم المقال يصير `<a href="/…">` حقيقيًا في HTML الخام (`renderArticleContentHtml`) وفي React (`<Link>`)؛ أي نطاق آخر يبقى نصًا خامًا (لا روابط خارجية ميتة بالصدفة). مكتشف المقال يحمل روابط الكورس + المقالين السابقين.
+
+### د) إصلاح «وصف Meta لا يصل للزواحف» (خلل حقيقي في كل الصفحات)
+- التعليق التوضيحي في index.html كان يحتوي نص `<meta name="description" lang="ar">` حرفيًا، فكان `applySeoToHtml` يستبدل نص التعليق بدل الوسم الحقيقي → الوصف العام الإنجليزي هو المقدَّم في HTML الخام لكل المسارات (قياس حي 2026-12-31).
+- الإصلاح: مطابقة «وسم حقيقي في بداية سطر» فقط (`replaceRealMeta`) + إزالة النص الوسميّ من التعليق. تحقق: `verify_geo_seo.ts` (46 فحصًا ALL PASS) وفحص انحدار جديد في `seo-meta.coverage.test.ts`.
+
+### هـ) بوابات الفحص
+- PR Quality Gate: خطوة جديدة بعد البناء تشغّل مُحقِّقَي المقالين + `verify_geo_seo.ts` (محلية، بلا قاعدة بيانات).
+- SonarCloud (قبل الجولة: ERROR): Reliability C بسبب 3 أخطاء — `useLanguageSwitch.ts` (وعدان عائمان `navigate()` → `void`) و`seo-meta.ts` (`reduce` بلا قيمة أولية) — كلها أُصلحت. تبقى تغطية الكود الجديد 63.3% < 80% (تحتاج جولة اختبارات مخصصة). أُغلقت أيضًا 3 Code Smells رخيصة في `seo-meta.ts` (تكرار `escapeHtmlText`، ternary متداخل في عنوان المقال، template متداخل) + S5869 في `richtext-links.ts`.
+- تغطية الكود الجديد (تحليل PR): كانت 63.3% → 79.4% بعد جولة الاختبارات (الحد 80%) — بقيت تحت الحد بفارق ضئيل بسبب `src/pages/**` (مستثناة من تغطية الوحدات بسياسة 2026-12-14، ومملوكة لـ Playwright E2E) وأسطر `db-init`/`useLanguageSwitch` غير المختبرة وحدويًا.
+- اختبارات مضافة: `richtext-links.test.ts` (12)، `article-inline.test.ts` (6: React glue عبر renderToStaticMarkup — نُقلت من ArticleDetail.tsx إلى `src/lib/article-inline.tsx` لتدخل نطاق تغطية الوحدات)، `useLanguageSwitch.coverage.test.ts` (4)، `db-init-article-seed.test.ts` (5: زرع insert-if-missing بلا تحديث + تحمّل فشل بذرة) بعد رفع البذرة إلى دالة مصدَّرة `seedOwnerCommissionedArticles(conn)`.
+- `verify_geo_seo.ts` كان أحمر منذ 2026-12-28 (توقع 5 روابط لـ sameAs المؤسسة بعد توجيه المالك بإضافة LinkedIn) — حُدِّث إلى تعادل Person ↔ Organization (6 روابط).
+
+### و) البوابة المحلية قبل النشر
+npm ci ✓ + lint (eslint + biome) ✓ + tsc ✓ + vitest (UTC) 3062/3062 (185 ملف) ✓ + build ✓ + المُحقِّقان ALL PASS ✓ + `verify_geo_seo.ts` 46 ALL PASS ✓. تحليل SonarCloud على PR: Reliability A (0 أخطاء)، Security A، Maintainability A، تكرار 0%، Hotspots 100%. ملاحظة: `src/lib/format.test.ts` يعتمد على منطقة زمنية UTC (يفشل محليًا تحت HKT) — اختبار هش قديم، لا علاقة له بالجولة.

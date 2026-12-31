@@ -9,6 +9,8 @@
 import { describe, it, expect } from "vitest";
 
 import {
+  ORGANIZATION_NODE_ID,
+  PERSON_NODE_ID,
   buildVideoItemListJsonLd,
   buildArticleJsonLd,
   buildCourseJsonLd,
@@ -107,28 +109,26 @@ describe("buildArticleJsonLd", () => {
       "https://ahmedelbaz.qzz.io/articles/etap-guide"
     ) as Record<string, unknown>;
     expect(out["@type"]).toBe("Article");
-    // ✅ GEO (2026-12-23): identity unified — canonical person name + the
-    // ONLY official profiles (sameAs), no retired @AhmedElbazEng links.
-    // ✅ ENTITY-SEO (2026-12-24): official GitHub account appended.
-    // ✅ OWNER BRAND BRIEF (step 6): canonical person identity — brand name —
-    // engineer name, byte-identical to the #person JSON-LD in index.html.
-    expect((out.author as Record<string, unknown>)["name"]).toBe("أحمد إيتاب — م. أحمد الباز");
-    expect((out.author as Record<string, unknown>)["sameAs"]).toEqual([
-      "https://www.youtube.com/@AhmedEtap",
-      "https://www.facebook.com/engahmedetap/",
-      "https://www.instagram.com/ahmedetap1/",
-      "https://www.tiktok.com/@ahmedetap",
-      "https://t.me/engahmedetap",
-      // ✅ OWNER DIRECTIVE (2026-12-27): the owner's live personal LinkedIn
-      // profile — PERSON entities only, never the publisher/organization.
-      "https://www.linkedin.com/in/ahmedetap",
-    ]);
-    // ✅ OWNER BRAND BRIEF (step 3): the publisher entity carries the unified
-    // brand name.
-    expect((out.publisher as Record<string, unknown>)["name"]).toBe("أحمد إيتاب");
+    // ✅ ENTITY LINKING (2026-12-31): the Article no longer re-defines an
+    // inline author/publisher — both are @id references to the site-wide
+    // nodes defined ONCE in index.html (the same convention as `provider` on
+    // courses and VideoObjects), so search and AI engines resolve ONE
+    // canonical author and ONE publisher site-wide.
+    expect(out.author).toEqual({ "@id": "https://ahmedelbaz.qzz.io/#person" });
+    expect(out.publisher).toEqual({ "@id": "https://ahmedelbaz.qzz.io/#organization" });
     expect(out.datePublished).toBe("2026-12-01T10:00:00.000Z");
     expect(out.dateModified).toBe("2026-12-20T10:00:00.000Z");
     expect(out.mainEntityOfPage).toBe("https://ahmedelbaz.qzz.io/articles/etap-guide");
+  });
+
+  it("references the SAME @id nodes that index.html defines (no drift)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const shell = readFileSync(new URL("../../index.html", import.meta.url), "utf-8");
+    // the SPA shell ships with every route — the referenced nodes exist on it
+    expect(shell).toContain(`"@id": "${PERSON_NODE_ID}"`);
+    expect(shell).toContain(`"@id": "${ORGANIZATION_NODE_ID}"`);
+    expect(shell).toContain('"@type": "Person"');
+    expect(shell).toContain('"@type": "EducationalOrganization"');
   });
 });
 

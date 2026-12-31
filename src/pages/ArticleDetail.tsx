@@ -5,6 +5,7 @@ import Seo from "@/components/SEO";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/hooks/useTranslation";
 import { type ScreenDetails, useScreenDetails } from "@/lib/screen-context";
+import { renderInlineArticleNodes } from "@/lib/article-inline";
 import { parsePipeTableBlock } from "@/lib/richtext-tables";
 import { trpc } from "@/providers/trpc";
 
@@ -23,6 +24,11 @@ const ARTICLE_META_OVERRIDES: Record<string, { title: string; description: strin
     title: "برنامج الإيتاب ETAP: الدليل الشامل | أحمد إيتاب — م. أحمد الباز",
     description:
       "دليل شامل لبرنامج الإيتاب ETAP: وحداته، سير العمل الهندسي، مقارنته بالبدائل، وخطة تعلّم من الصفر — بقلم أحمد إيتاب — م. أحمد الباز.",
+  },
+  "etap-short-circuit-iec-60909-vs-ieee-c37": {
+    title: "تيار القصر Short Circuit في ETAP: IEC 60909 وIEEE C37 | أحمد إيتاب",
+    description:
+      "دراسة تيار القصر Short Circuit في ETAP: الفرق العملي بين IEC 60909 وANSI/IEEE C37، معامل c، قراءة نتائج Peak وBreaking، وأشهر أخطاء النمذجة — بقلم أحمد إيتاب.",
   },
 };
 
@@ -83,14 +89,14 @@ function renderContent(content: string, isRTL: boolean): ReactNode {
       return (
         <ul key={block} className={`mt-3 mb-4 space-y-2 ${isRTL ? "pr-5" : "pl-5"} list-disc text-text-muted`}>
           {items.map((li) => (
-            <li key={li} className="leading-relaxed">{li}</li>
+            <li key={li} className="leading-relaxed">{renderInlineArticleNodes(li)}</li>
           ))}
         </ul>
       );
     }
     return (
       <p key={block} className="mb-4 leading-loose text-text-muted">
-        {block}
+        {renderInlineArticleNodes(block)}
       </p>
     );
   });

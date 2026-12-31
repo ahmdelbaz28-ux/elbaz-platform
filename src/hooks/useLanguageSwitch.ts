@@ -29,9 +29,11 @@ export function useLanguageSwitch(): () => void {
     const path = location.pathname;
     if (next === "ar" && !isArPathname(path)) {
       const arHref = arPathnameFor(path);
-      if (arHref) navigate(arHref);
+      // react-router v7 navigate() returns a Promise: the switch is fire-and-
+      // forget by design (void = explicitly ignored, Sonar S9383).
+      if (arHref) void navigate(arHref);
     } else if (next === "en" && isArPathname(path)) {
-      navigate(enPathFromArPathname(path));
+      void navigate(enPathFromArPathname(path));
     }
   }, [lang, setLang, location.pathname, navigate]);
 }

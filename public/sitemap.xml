@@ -38,6 +38,16 @@
     <changefreq>weekly</changefreq>
     <priority>0.6</priority>
   </url>
+  <!-- ✅ ARTICLE #2 (2026-12-31): Short-Circuit Analysis — IEC 60909 vs
+       ANSI/IEEE C37. The dynamic sitemap in api/boot.ts is authoritative
+       (DB-driven lastmod); this fallback entry keeps the article discoverable
+       even when the DB is down. -->
+  <url>
+    <loc>https://ahmedelbaz.qzz.io/articles/etap-short-circuit-iec-60909-vs-ieee-c37</loc>
+    <lastmod>2026-12-31</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.6</priority>
+  </url>
   <url>
     <loc>https://ahmedelbaz.qzz.io/references</loc>
     <lastmod>2026-12-23</lastmod>

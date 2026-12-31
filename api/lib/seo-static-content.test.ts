@@ -31,6 +31,32 @@ describe("renderArticleContentHtml (owner brief step 2)", () => {
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;");
   });
+
+  // ✅ INTERNAL LINKS (2026-12-31): a same-origin URL written in the body
+  // becomes a real anchor in the raw HTML crawlers read (link equity +
+  // discovery between articles and the course page).
+  it("renders same-origin URLs as real anchors in paragraphs and list items", () => {
+    const html = renderArticleContentHtml(
+      "- الكورس: https://ahmedelbaz.qzz.io/courses/etap-complete-course\n- مقال: https://ahmedelbaz.qzz.io/articles/etap-load-flow-convergence."
+    );
+    expect(html).toContain('<a href="/courses/etap-complete-course" style="color:#06b6d4;text-decoration:none;font-weight:600;">https://ahmedelbaz.qzz.io/courses/etap-complete-course</a>');
+    expect(html).toContain('<a href="/articles/etap-load-flow-convergence"');
+    // the sentence point after the URL stays outside the anchor
+    expect(html).toContain("</a>.</li>");
+  });
+
+  it("keeps other hosts as plain text (no accidental outbound or dead links)", () => {
+    const html = renderArticleContentHtml("مرجع: https://standards.ieee.org/ieee/3002.3/4774");
+    expect(html).not.toContain("<a ");
+    expect(html).toContain("https://standards.ieee.org/ieee/3002.3/4774");
+  });
+
+  it("can never emit a protocol-relative or injected href", () => {
+    const html = renderArticleContentHtml(
+      "x https://ahmedelbaz.qzz.io//evil.example/courses y https://user:pw@ahmedelbaz.qzz.io/a"
+    );
+    expect(html).not.toContain("<a ");
+  });
 });
 
 describe("buildRouteStaticContentHtml (owner brief step 2)", () => {
