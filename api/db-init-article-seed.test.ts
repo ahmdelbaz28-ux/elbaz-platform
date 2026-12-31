@@ -93,7 +93,7 @@ describe("owner-commissioned article seeds", () => {
     expect(inserted).toHaveLength(1);
     expect(inserted[0].params[0]).toBe(second.slug);
     // both slugs were probed — only the missing one was inserted
-    expect(calls.filter((c) => c.sql.includes("SELECT id FROM articles")).length).toBe(2);
+    expect(calls.filter((c) => c.sql.includes("SELECT id FROM articles"))).toHaveLength(2);
   });
 
   it("tolerates a failing seed and still lands its sibling (boot must not die)", async () => {
@@ -107,6 +107,6 @@ describe("owner-commissioned article seeds", () => {
 
   it("is wired into every boot path (fresh AND existing databases)", () => {
     const callSites = dbInitSource.match(/await seedOwnerCommissionedArticles\(conn\);/g) ?? [];
-    expect(callSites.length).toBe(2);
+    expect(callSites).toHaveLength(2);
   });
 });

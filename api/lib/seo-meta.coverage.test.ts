@@ -446,7 +446,7 @@ describe("applySeoToHtml — HTML rewriting", () => {
     // the comment survives untouched
     expect(out).toContain('<meta name="description" lang="ar"> was removed');
     const realTags = out.match(new RegExp(String.raw`^[ \t]*<meta\s+name="description"[^>]*?>`, "gim")) ?? [];
-    expect(realTags.length).toBe(1);
+    expect(realTags).toHaveLength(1);
   });
 
   it("honours a per-route robots directive when noindex is requested", () => {
