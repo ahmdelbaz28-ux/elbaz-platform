@@ -513,7 +513,7 @@ describe("routeChatCompletion", () => {
     const fetchCallsBefore = dispatch.fetchImpl.mock.calls.length;
     const second = await routeChatCompletion({ messages: [{ role: "user", content: "س" }], systemPrompt: "S", mode: "thinking", vision: false, gen: GEN });
     expect(second.ok).toBe(false);
-    expect(dispatch.fetchImpl.mock.calls.length).toBe(fetchCallsBefore);
+    expect(dispatch.fetchImpl.mock.calls).toHaveLength(fetchCallsBefore);
   });
 
   it("classifies 429 as rate_limited and 404 as a dead model (model-scoped cooldowns)", async () => {

@@ -34,7 +34,7 @@ describe("HOMEPAGE_FAQS ↔ Home.tsx visible FAQ parity", () => {
   );
 
   it("matches every visible question and answer on the homepage", () => {
-    expect(HOMEPAGE_FAQS.length).toBe(5);
+    expect(HOMEPAGE_FAQS).toHaveLength(5);
     for (const faq of HOMEPAGE_FAQS) {
       expect(homeSource).toContain(faq.q);
       expect(homeSource).toContain(faq.a);
