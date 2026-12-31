@@ -314,6 +314,17 @@ describe("health-router.coverage — /health fresh run (all checks gathered)", (
     expect(checks.email.error).toBe("API key is revoked");
   });
 
+  it("Resend 401 'restricted to only send emails' → HEALTHY: the key is valid, only its scope is narrower", async () => {
+    envMock.RESEND_API_KEY = "re-sending-only";
+    // the exact live answer of the Space's sending-only key on GET /domains (probe run 2026-12-30)
+    fetchMock.mockResolvedValue(jsonRes(401, { name: "restricted_api_key", message: "This API key is restricted to only send emails" }));
+    await get("/health");
+    const checks = (handlers.cacheStore.get("health:check") as { checks: Record<string, { status: string; detail?: string; error?: string }> }).checks;
+    expect(checks.email.status).toBe("healthy");
+    expect(checks.email.detail).toBe("Resend sending-only key (list-domains needs full access — verified-domain count unavailable)");
+    expect(checks.email.error).toBeUndefined();
+  });
+
   it("Resend verified-domain count decides healthy (2 verified) vs degraded sandbox (0 verified)", async () => {
     envMock.RESEND_API_KEY = "re-key";
     fetchMock.mockResolvedValue(jsonRes(200, { data: [{ status: "verified" }, { status: "verified" }, { status: "pending" }] }));
@@ -619,5 +630,38 @@ describe("health-router.coverage — /health/providers deep probe", () => {
     const resend = body.providers.find((p) => p.name === "resend");
     expect(resend?.status).toBe("HEALTHY");
     expect(resend?.detail).toBe("key accepted");
+  });
+
+  it("resend probe: a sending-only key's 401 scope answer is HEALTHY, so the scheduled Provider probe stops failing", async () => {
+    envMock.EDGE_ORIGIN_SECRET = SECRET;
+    envMock.OPENROUTER_API_KEY = "or-key";
+    envMock.RESEND_API_KEY = "re-sending-only";
+    fetchMock.mockImplementation(async (url: string) => {
+      if (String(url).includes("resend.com")) {
+        return jsonRes(401, { name: "restricted_api_key", message: "This API key is restricted to only send emails" });
+      }
+      return jsonRes(200, {});
+    });
+    const res = await get("/health/providers", { Authorization: `Bearer ${SECRET}` });
+    // 200 — no provider is failing any more (was 503 while resend was UNHEALTHY)
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; providers: Array<{ name: string; status: string; detail: string }> };
+    expect(body.ok).toBe(true);
+    const resend = body.providers.find((p) => p.name === "resend");
+    expect(resend).toMatchObject({ status: "HEALTHY", detail: "sending-only key (scope answer proves auth)" });
+  });
+
+  it("resend probe: any other 401 text stays UNHEALTHY (a revoked key is never excused)", async () => {
+    envMock.EDGE_ORIGIN_SECRET = SECRET;
+    envMock.RESEND_API_KEY = "re-key";
+    fetchMock.mockImplementation(async (url: string) => {
+      if (String(url).includes("resend.com")) return jsonRes(401, { message: "API key is revoked" });
+      return jsonRes(200, {});
+    });
+    const res = await get("/health/providers", { Authorization: `Bearer ${SECRET}` });
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as { ok: boolean; providers: Array<{ name: string; status: string; detail: string }> };
+    expect(body.ok).toBe(false);
+    expect(body.providers.find((p) => p.name === "resend")).toMatchObject({ status: "UNHEALTHY", detail: "HTTP 401 — API key is revoked" });
   });
 });
