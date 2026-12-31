@@ -444,10 +444,33 @@ lint ✓ + tsc ✓ + **vitest 3013/3013 (180 ملف)** + `vite build` ✓ + `ver
 
 ### هـ) بوابات الفحص
 - PR Quality Gate: خطوة جديدة بعد البناء تشغّل مُحقِّقَي المقالين + `verify_geo_seo.ts` (محلية، بلا قاعدة بيانات).
-- SonarCloud (قبل الجولة: ERROR): Reliability C بسبب 3 أخطاء — `useLanguageSwitch.ts` (وعدان عائمان `navigate()` → `void`) و`seo-meta.ts` (`reduce` بلا قيمة أولية) — كلها أُصلحت. تبقى تغطية الكود الجديد 63.3% < 80% (تحتاج جولة اختبارات مخصصة). أُغلقت أيضًا 3 Code Smells رخيصة في `seo-meta.ts` (تكرار `escapeHtmlText`، ternary متداخل في عنوان المقال، template متداخل) + S5869 في `richtext-links.ts`.
-- تغطية الكود الجديد (تحليل PR): كانت 63.3% → 79.4% بعد جولة الاختبارات (الحد 80%) — بقيت تحت الحد بفارق ضئيل بسبب `src/pages/**` (مستثناة من تغطية الوحدات بسياسة 2026-12-14، ومملوكة لـ Playwright E2E) وأسطر `db-init`/`useLanguageSwitch` غير المختبرة وحدويًا.
+- SonarCloud (قبل الجولة: ERROR): Reliability C بسبب 3 أخطاء — `useLanguageSwitch.ts` (وعدان عائمان `navigate()` → `void`) و`seo-meta.ts` (`reduce` بلا قيمة أولية) — كلها أُصلحت. كانت تغطية الكود الجديد 63.3% < 80% قبل جولة الاختبارات. أُغلقت أيضًا 3 Code Smells رخيصة في `seo-meta.ts` (تكرار `escapeHtmlText`، ternary متداخل في عنوان المقال، template متداخل) + S5869 في `richtext-links.ts`.
+- النتيجة النهائية لتحليل SonarCloud على PR #93 (2026-12-31T08:29Z): البوابة **OK** — Reliability A، Security A، Maintainability A، تغطية الكود الجديد **95.6%** (الحد 80%)، تكرار 0%، Hotspots 100%.
 - اختبارات مضافة: `richtext-links.test.ts` (12)، `article-inline.test.ts` (6: React glue عبر renderToStaticMarkup — نُقلت من ArticleDetail.tsx إلى `src/lib/article-inline.tsx` لتدخل نطاق تغطية الوحدات)، `useLanguageSwitch.coverage.test.ts` (4)، `db-init-article-seed.test.ts` (5: زرع insert-if-missing بلا تحديث + تحمّل فشل بذرة) بعد رفع البذرة إلى دالة مصدَّرة `seedOwnerCommissionedArticles(conn)`.
 - `verify_geo_seo.ts` كان أحمر منذ 2026-12-28 (توقع 5 روابط لـ sameAs المؤسسة بعد توجيه المالك بإضافة LinkedIn) — حُدِّث إلى تعادل Person ↔ Organization (6 روابط).
 
 ### و) البوابة المحلية قبل النشر
 npm ci ✓ + lint (eslint + biome) ✓ + tsc ✓ + vitest (UTC) 3062/3062 (185 ملف) ✓ + build ✓ + المُحقِّقان ALL PASS ✓ + `verify_geo_seo.ts` 46 ALL PASS ✓. تحليل SonarCloud على PR: Reliability A (0 أخطاء)، Security A، Maintainability A، تكرار 0%، Hotspots 100%. ملاحظة: `src/lib/format.test.ts` يعتمد على منطقة زمنية UTC (يفشل محليًا تحت HKT) — اختبار هش قديم، لا علاقة له بالجولة.
+
+## 22) جولة 2026-12-31 (2) — تحديث تحليل SonarCloud على main + تحديثات Dependabot الأمنية في PR واحد
+
+**الطلب:** بعد نشر المقال الثاني، مراجعة بوابات الفحص وSonar والتأكد من عدم بقاء شيء يحتاج صيانة (مقتضى مهارة `sonarqube-audit` في القراءة فقط — لا تغييرات على حالة أي finding عن بُعد).
+
+### أ) تحليل SonarCloud على main كان قديمًا — أُعيد تشغيله
+- السبب: `sonarcloud.yml` لا يعمل على `push` (المشغّلات: `pull_request` + خانة أسبوعية الاثنين 04:17 UTC + `workflow_dispatch`، §15) → تحليل `main` توقف عند 2026-12-28T13:07Z (بوابة ERROR: Reliability C + تغطية 63.3%) بينما الكود المُصلَح مدموج منذ `22a63c7`.
+- الفعل: `workflow_dispatch` على `main` (الكوميت `22a63c7`) — run `52935242008` نجح؛ التحليل الجديد 2026-12-31T09:03:52Z. الريبو عام، فالسكنر يعمل بلا دقائق مقياسة، والخانة الأسبوعية تعمل تلقائيًا من الآن.
+- النتيجة: **0 Bugs، 0 Vulnerabilities، 0 Hotspots بانتظار مراجعة**، Reliability A، Security A، Maintainability A، تكرار 0.1%. البوابة على main تبقى **ERROR لسبب واحد فقط: تغطية الكود الجديد 67.0% < 80%**.
+- لماذا 95.6% على الـPR و67% على main: تحليل الـPR يقيس سطور الـPR وحدها (كُتبت لها اختبارات)، أما «الكود الجديد» على main فكل السطور المتغيرة منذ نقطة مرجع الكود الجديد، وفيها `src/pages/**` (مستثناة من تغطية الوحدات بسياسة 2026-12-14) وملفات API كبيرة. **قرار مالك مطلوب** لأحد المسارات: (1) تحديث مرجع الكود الجديد / حد انتقالي للـmain، (2) إدخال `src/pages/**` في نطاق التغطية مع اختبارات مكوّنات، (3) تقرير تغطية من Playwright E2E. البوابة استشارية ولا تمنع النشر (§1).
+- 70 Code Smell مفتوحة على main (12 Critical / 21 Major / 37 Minor)، كلها سابقة لهذه الجولة. أُغلق منها **S5906 ×6** (`toHaveLength` بدل `.length).toBe` في 4 ملفات اختبار) في هذا الـPR → 64. الأثقل المتبقي: S3776 (تعقيد إدراكي ×11: `chatbot-router.ts`، `Admin.tsx`، `spa-handler.ts`، `seo-meta.ts`…) وS3358 (شروط متداخلة ×9) — backlog refactor يحتاج قرار مالك، لا خطأ تشغيل.
+
+### ب) Dependabot — 4 تحديثات أمنية في PR واحد
+- الواقع بعد النشر: **21 تنبيهًا مفتوحًا** (5 High: `tar` ×2، `ws` ×2 و`js-yaml` — الأخيران dev فقط) و4 PRs منفصلة من Dependabot كلها خضراء على كل البوابات (#92 `tar` 8.2.3، #94 `@isaacs/nonrecursive-glob-match` 1.1.14، #95 `ws` 8.23.4، #96 `js-yaml` 4.3.3) + PR مجموعة ضخم عالق (#89: 47 تحديثًا) + PR لـAction السكنر (#88: 9.0.0 major).
+- الفعل: دمج رؤوس الـPRs الأربعة في فرع واحد → **`package-lock.json` فقط (13+/12−)، بلا أي تغغير في package.json**. لماذا PR واحد: كل دمج منفصل = إعادة نشر كاملة للـSpace (`deploy-hf` بلا `concurrency`)؛ PR واحد = نشر واحد. تحقق إضافي: الـ4 integrity في القفل = registry؛ `npm ci` ✓ + tsc ✓ + eslint ✓ + `vite build` ✓ + vitest (UTC) 3062/3062 (185 ملف) ✓. عند الدمج يعيد Dependabot فحص القفل ويغلق تنبيهات الحِزم المحدَّثة وPRsها الأربعة تلقائيًا.
+- سياق المخاطر: `tar`/`glob`/`semver` تصل إلى شجرة prod عبر `@capacitor/cli` و`minimatch`/`glob` تبعيتان مباشرتان — لا تعالج مدخلات المستخدم في الخادم. `Dockerfile` ينفذ `npm ci` كاملة (dev + prod) لأن البناء داخل الصورة، فحزم dev (`ws` خاصة vite) موجودة في الصورة لكنها لا تُحمَّل وقت التشغيل.
+- **تُرك لقرار المالك:** #89 (47 تحديثًا minor/patch في مجموعة واحدة — قديمة القاعدة وتحتاج مراجعة وربطًا متسلسلًا؛ توصية: تضييق المجموعة في `dependabot.yml`) و#88 (major للسكنر). التنبيهات المتبقية (`glob` ×4، `minimatch` ×3، `semver`، `postcss-selector-parser`) لا إصدار مصحح لها في النطاق بعد — تُحل عند صدور إصلاح من upstream.
+
+### ج) «Provider probe» اليومي كان أحمر منذ 2026-12-28 — إنذار كاذب أُصلح
+- الجذر: مفتاح Resend على الـSpace **sending-only** (صلاحية الإرسال فقط)، والفحص يضرب نقطة إدارة `GET /domains` → Resend يرد `401 "This API key is restricted to only send emails"`. كان الفحص يعدّ كل 401 «مفتاحًا ملغى» → `resend@space` غير سليم → `NOT RESILIENT` → فشل السكنر المجدول يوميًا، رغم أن الإرسال يعمل (الموقع يستخدم `POST /emails` فقط).
+- الدليل: مفتاح وهمي يرد `400 "API key is invalid"` (قياس حي 2026-12-31) — أي أن 401 مع نص الصلاحية = مفتاح **صالح** بنطاق أضيق، ولا يمكن أن يخفي مفتاحًا ملغى.
+- الإصلاح: `api/lib/resend-scope.ts` (نقي + 5 اختبارات) يميّز ردّ الصلاحية؛ `health-router.ts` يستخدمه في `checkEmail` (healthy مع توضيح النطاق) وفي `probeAuthGet("resend")` (HEALTHY `sending-only key (scope answer proves auth)`) + 3 اختبارات في `health-router.coverage.test.ts`. أي 401 بنص آخر (revoked) يبقى UNHEALTHY.
+- ملاحظات من نفس التقرير تحتاج قرار مالك (لم تُمس): `kilo` و`nvidia` → المفتاح صالح لكن النموذج غير مُقدَّم (402 و410) — سلاسلهما عمليًا خارج الخدمة، والدردشة تعمل عبر `bynara`/`openrouter@space`/`groq@space`؛ ومفتاحا `OPENROUTER_API_KEY`/`GROQ_API_KEY` غير موجودين في أسرار GitHub (على الـSpace فقط) — ف_gap في الجدول.

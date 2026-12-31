@@ -267,8 +267,8 @@ describe("initiatePasswordReset", () => {
     dbState.selectQueue.push([userRow({ id: 8, email })]);
     const out = await initiatePasswordReset(email);
     expect(out).toEqual({ success: true, message: GENERIC });
-    expect(dbState.updates.length).toBe(updatesBefore); // no token churn on suppressed calls
-    expect(dbState.executes.length).toBe(executesBefore);
+    expect(dbState.updates).toHaveLength(updatesBefore); // no token churn on suppressed calls
+    expect(dbState.executes).toHaveLength(executesBefore);
   });
 
   it("a delivery failure still answers generically (no registered-vs-unknown oracle)", async () => {

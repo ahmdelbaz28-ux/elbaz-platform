@@ -8,6 +8,7 @@ import { type HealthCheckSnapshot, isOverallHealthy } from "./lib/health-critica
 import { logger } from "./lib/logger.js";
 import { resolvePaymobRuntimeConfig } from "./lib/payments-config.js";
 import { isPaymobConfigComplete } from "./lib/paymob.js";
+import { isResendSendingOnlyKey, RESEND_SENDING_ONLY_DETAIL, RESEND_SENDING_ONLY_PROBE_DETAIL } from "./lib/resend-scope.js";
 import { getTelegramBotStatus } from "./lib/telegram-bot.js";
 import { db, pool } from "./queries/connection.js";
 
@@ -212,6 +213,12 @@ async function checkEmail(): Promise<HealthCheckSnapshot> {
   })();
   if (!emailResponse.ok) {
     if (emailResponse.status === 401) {
+      // Sending-only key on a management endpoint — VALID key, narrower scope
+      // (api/lib/resend-scope.ts). The domain count is unknowable here, so the
+      // plain "reachable" verdict is the honest one.
+      if (isResendSendingOnlyKey(emailResponse.status, resendMsg)) {
+        return { status: "healthy", latency_ms: emailLatency, detail: RESEND_SENDING_ONLY_DETAIL };
+      }
       return {
         status: "unhealthy",
         latency_ms: emailLatency,
@@ -511,6 +518,11 @@ async function probeAuthGet(name: string, key: string | undefined, url: string, 
       return { name, configured: true, status: "HEALTHY", latency_ms: latency, detail: describeBody?.(parsed) ?? `HTTP ${res.status}` };
     }
     const msg = probeJsonMessage(text);
+    // Resend's scope answer for a VALID sending-only key (GET /domains needs full
+    // access; the site only ever sends) — auth is proven, so the row is healthy.
+    if (isResendSendingOnlyKey(res.status, msg)) {
+      return { name, configured: true, status: "HEALTHY", latency_ms: latency, detail: RESEND_SENDING_ONLY_PROBE_DETAIL };
+    }
     const detailSuffix = msg ? ` — ${msg}` : "";
     return { name, configured: true, status: "UNHEALTHY", latency_ms: latency, detail: `HTTP ${res.status}${detailSuffix}` };
   } catch (err) {

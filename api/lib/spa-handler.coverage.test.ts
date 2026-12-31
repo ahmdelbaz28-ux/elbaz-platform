@@ -318,12 +318,12 @@ describe("spa-handler.coverage — HTML shell lanes", () => {
     const readsAfterFirst = fsHolder.readFile.mock.calls.length;
     await app.request("/courses", { headers: HTML_ACCEPT });
     expect(courseHolder.selectCalls).toHaveBeenCalledTimes(1);
-    expect(fsHolder.readFile.mock.calls.length).toBe(readsAfterFirst + 1);
+    expect(fsHolder.readFile.mock.calls).toHaveLength(readsAfterFirst + 1);
 
     // freeze mtime → template cache hit, no new read
     fsHolder.state.frozen = true;
     await app.request("/courses", { headers: HTML_ACCEPT });
-    expect(fsHolder.readFile.mock.calls.length).toBe(readsAfterFirst + 1);
+    expect(fsHolder.readFile.mock.calls).toHaveLength(readsAfterFirst + 1);
 
     // 6 minutes later the TTL lapses → exactly one re-query
     vi.setSystemTime(Date.now() + 60 * 60_000);
