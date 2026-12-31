@@ -44,6 +44,7 @@ import {
 } from "./seo-content.js";
 import { buildYouTubeThumbnailUrl, extractYouTubeId } from "../../src/lib/youtube-url";
 import { parsePipeTableBlock } from "../../src/lib/richtext-tables";
+import { splitTextWithLinks } from "../../src/lib/richtext-links";
 
 export interface RouteSeo {
   /** <title> text (Arabic-first, bilingual) */
@@ -791,7 +792,10 @@ export function bestDescription(
     .filter((v) => v.length > 0);
   if (cleaned.length === 0) return fallback;
   const good = cleaned.find((v) => v.length >= MIN_DESCRIPTION_CHARS);
-  return good ?? cleaned.reduce((a, b) => (b.length > a.length ? b : a));
+  // Initial value = first candidate: the longest non-empty candidate wins
+  // (cleaned is non-empty here — the empty case returned above); passing the
+  // seed explicitly keeps the reduce total on an empty rest-array (S6959).
+  return good ?? cleaned.reduce((a, b) => (b.length > a.length ? b : a), cleaned[0] ?? fallback);
 }
 
 function buildWebSiteJsonLd(): object {
@@ -1004,7 +1008,17 @@ export function buildVideoItemListJsonLd(
   };
 }
 
-/** ✅ GEO: Article JSON-LD for article detail pages (author + publisher). */
+/** Site-wide entity nodes — defined ONCE in index.html (the SPA shell that
+ *  ships with every route). Every article/course node references them by @id
+ *  so search and AI engines resolve ONE author and ONE publisher site-wide. */
+export const PERSON_NODE_ID = "https://ahmedelbaz.qzz.io/#person";
+export const ORGANIZATION_NODE_ID = "https://ahmedelbaz.qzz.io/#organization";
+
+/** ✅ GEO: Article JSON-LD for article detail pages (author + publisher).
+ *  ✅ ENTITY LINKING (2026-12-31): `author` and `publisher` are @id references
+ *  to the site-wide #person / #organization nodes in index.html — the same
+ *  convention as `provider` on courses and VideoObjects (no inline
+ *  re-definition that could drift from the owner-pinned entities). */
 export function buildArticleJsonLd(article: ArticleRow, canonical: string): object {
   const name = article.titleAr || article.titleEn;
   return {
@@ -1018,29 +1032,8 @@ export function buildArticleJsonLd(article: ArticleRow, canonical: string): obje
       stripHtml(article.contentAr, 280),
     image: article.coverImage ? new URL(article.coverImage, SEO_BASE_URL).toString() : `${SEO_BASE_URL}/og-image.png`,
     inLanguage: "ar",
-    author: {
-      "@type": "Person",
-      name: CANONICAL_PERSON_NAME,
-      alternateName: PERSON_AR_NAME,
-      jobTitle: SCHEMA_JOB_TITLE,
-      description: PERSON_DESCRIPTION_SHORT,
-      email: CONTACT_EMAIL,
-      url: `${SEO_BASE_URL}/`,
-      worksFor: PERSON_WORKS_FOR,
-      alumniOf: PERSON_ALUMNI_OF,
-      knowsAbout: PERSON_KNOWS_ABOUT,
-      // ✅ GEO (2026-12-23): replaced the retired @AhmedElbazEng + dead
-      // LinkedIn with the official profile set (seo-content.ts).
-      sameAs: OFFICIAL_LINK_LIST,
-    },
-    publisher: {
-      "@type": "Organization",
-      name: "أحمد إيتاب",
-      logo: {
-        "@type": "ImageObject",
-        url: `${SEO_BASE_URL}/logo-circle.png`,
-      },
-    },
+    author: { "@id": PERSON_NODE_ID },
+    publisher: { "@id": ORGANIZATION_NODE_ID },
     ...(article.publishedAt ? { datePublished: new Date(article.publishedAt).toISOString() } : {}),
     ...(article.updatedAt ? { dateModified: new Date(article.updatedAt).toISOString() } : {}),
     mainEntityOfPage: canonical,
@@ -1071,6 +1064,14 @@ const ARTICLE_META_OVERRIDES: Record<string, { title: string; description: strin
     title: "برنامج الإيتاب ETAP: الدليل الشامل | أحمد إيتاب — م. أحمد الباز",
     description:
       "دليل شامل لبرنامج الإيتاب ETAP: وحداته، سير العمل الهندسي، مقارنته بالبدائل، وخطة تعلّم من الصفر — بقلم أحمد إيتاب — م. أحمد الباز.",
+  },
+  // ✅ OWNER-COMMISSIONED ARTICLE #2 (2026-12-31): short-circuit study. Title
+  // stays within the display budget with the brand; the description carries the
+  // natural keywords (Short Circuit, ETAP, IEC 60909, IEEE C37) without stuffing.
+  "etap-short-circuit-iec-60909-vs-ieee-c37": {
+    title: "تيار القصر Short Circuit في ETAP: IEC 60909 وIEEE C37 | أحمد إيتاب",
+    description:
+      "دراسة تيار القصر Short Circuit في ETAP: الفرق العملي بين IEC 60909 وANSI/IEEE C37، معامل c، قراءة نتائج Peak وBreaking، وأشهر أخطاء النمذجة — بقلم أحمد إيتاب.",
   },
 };
 
@@ -1199,7 +1200,9 @@ async function articleSeoFor(path: string, canonical: string): Promise<RouteSeo 
   // character display budget. Long article titles no longer get the brand
   // suffix appended (which pushed every article title past 100 chars) — the
   // bare title stays the clean, fully-visible, answer-first heading.
-  const fullTitle = `${name}${BRAND_SUFFIX}`;
+  // Display budget: keep the branded title only when it fits ~60 characters.
+  let title = `${name}${BRAND_SUFFIX}`;
+  if (title.length > 60) title = name;
   // ✅ GEO (2026-12-24): articles MAY carry an FAQ section ("س:" / "ج:"
   // block convention after the "## الأسئلة الشائعة" heading). When the
   // published text contains one, a FAQPage JSON-LD built from the article's
@@ -1207,7 +1210,8 @@ async function articleSeoFor(path: string, canonical: string): Promise<RouteSeo 
   // (same platform invariant as the homepage FAQ block).
   const faqPairs = extractArticleFaq(article.contentAr);
   return {
-    title: override ? override.title : fullTitle.length <= 60 ? fullTitle : name,
+    // owner-pinned literal title wins when the slug has one
+    title: override?.title ?? title,
     description,
     keywords: `${name}, ${article.titleEn}, مقالات هندسية, م أحمد الباز`,
     ogType: "article",
@@ -1383,6 +1387,23 @@ function escapeHtmlAttr(value: string): string {
 }
 
 /**
+ * Replace — or, when the head has none, append — a REAL `<meta name="…">`
+ * tag with the per-route content.
+ *
+ * The matcher is anchored to the start of a line: a `<meta name="…"` that
+ * begins a line is a tag, whereas the same text inside an HTML comment is
+ * preceded by comment prose on that line. Callers attribute-escape the
+ * content first — this helper never builds anything from untrusted markup.
+ */
+function replaceRealMeta(html: string, name: string, content: string): string {
+  const realTag = new RegExp(String.raw`^[ \t]*<meta\s+name="${name}"[^>]*?>`, "im");
+  if (realTag.test(html)) {
+    return html.replace(realTag, `<meta name="${name}" content="${content}" />`);
+  }
+  return html.replace("</head>", `  <meta name="${name}" content="${content}" />\n  </head>`);
+}
+
+/**
  * Rewrite the served SPA HTML with per-route SEO data:
  * title, description, keywords, canonical, OG, Twitter, robots, JSON-LD.
  * Optionally injects search-engine verification meta tags when the
@@ -1419,34 +1440,20 @@ export function applySeoToHtml(
   // 2. description (single canonical tag — the duplicated
   //    <meta name="description" lang="ar"> was removed from index.html with
   //    the 2026-12-28 lang/SEO unification)
-  if (/<meta\s+name="description"/i.test(out)) {
-    out = out.replace(
-      /<meta\s+name="description"([^>]*)\/?>/i,
-      `<meta name="description" content="${description}" />`
-    );
-  } else {
-    out = out.replace("</head>", `  <meta name="description" content="${description}" />\n  </head>`);
-  }
+  // ✅ FIX (2026-12-31): the old "<meta name="description"…" pattern matched
+  // tag-shaped text inside the index.html COMMENT first, so the rewrite landed
+  // in the comment and the REAL tag kept the generic site default on every
+  // route in the raw HTML crawlers read. Real tags only — see replaceRealMeta.
+  out = replaceRealMeta(out, "description", description);
 
   // 3. keywords
   if (seo.keywords) {
     const kw = escapeHtmlAttr(seo.keywords);
-    if (/<meta\s+name="keywords"/i.test(out)) {
-      out = out.replace(/<meta\s+name="keywords"([^>]*)\/?>/i, `<meta name="keywords" content="${kw}" />`);
-    } else {
-      out = out.replace("</head>", `  <meta name="keywords" content="${kw}" />\n  </head>`);
-    }
+    out = replaceRealMeta(out, "keywords", kw);
   }
 
   // 4. robots
-  if (/<meta\s+name="robots"/i.test(out)) {
-    out = out.replace(
-      /<meta\s+name="robots"([^>]*)\/?>/i,
-      `<meta name="robots" content="${robots}" />`
-    );
-  } else {
-    out = out.replace("</head>", `  <meta name="robots" content="${robots}" />\n  </head>`);
-  }
+  out = replaceRealMeta(out, "robots", robots);
 
   // 5. canonical
   if (/<link\s+rel="canonical"/i.test(out)) {
@@ -1565,12 +1572,10 @@ export function jsonLdSafeStringify(obj: unknown): string {
 // entity-escaped — XSS-safe by construction.
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Text-node escaping — the same entity map as attribute escaping (S4144: one
+ *  implementation; attribute callers keep using escapeHtmlAttr). */
 function escapeHtmlText(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+  return escapeHtmlAttr(value);
 }
 
 const PR_BLOCK_STYLE = "padding:48px 24px;max-width:860px;margin:0 auto;color:#f0f4f8;";
@@ -1592,6 +1597,8 @@ function prerenderSection(title: string, bodyHtml: string): string {
  * renderContent): markdown-ish blocks → HTML. Supported markers:
  * "## heading", "- item" lists, "|" pipe-table blocks, blank-line paragraph
  * splits. All text is entity-escaped — XSS-safe by construction.
+ * Same-origin URLs inside paragraphs and list items render as real anchors
+ * (richtext-links.ts); every other URL stays plain text.
  */
 export function renderArticleContentHtml(content: string): string {
   if (!content) return "";
@@ -1628,14 +1635,29 @@ export function renderArticleContentHtml(content: string): string {
       const items = lines.map((l) => l.replace(/^-\s*/, "").trim()).filter(Boolean);
       out.push(
         `<ul style="padding-inline-start:24px;margin:12px 0;">` +
-        items.map((li) => `<li style="line-height:2;color:#cbd5e1;">${escapeHtmlText(li)}</li>`).join("") +
+        items.map((li) => `<li style="line-height:2;color:#cbd5e1;">${renderInlineArticleText(li)}</li>`).join("") +
         `</ul>`
       );
       continue;
     }
-    out.push(`<p style="${PR_P_STYLE}">${escapeHtmlText(block)}</p>`);
+    out.push(`<p style="${PR_P_STYLE}">${renderInlineArticleText(block)}</p>`);
   }
   return out.join("");
+}
+
+/**
+ * Inline text for the article prerender: plain text segments entity-escaped,
+ * same-origin URL segments as real anchors (href is a normalised same-site
+ * path from richtext-links.ts, attribute-escaped like any other DB text).
+ */
+function renderInlineArticleText(text: string): string {
+  return splitTextWithLinks(text)
+    .map((segment) =>
+      segment.type === "link"
+        ? `<a href="${escapeHtmlText(segment.href)}" style="${PR_LINK_STYLE}">${escapeHtmlText(segment.text)}</a>`
+        : escapeHtmlText(segment.text)
+    )
+    .join("");
 }
 
 async function coursesListStaticHtml(): Promise<string> {
@@ -1762,6 +1784,7 @@ async function courseStaticHtml(slug: string): Promise<string | null> {
   // signal (the DB loader itself caps at 600 rows).
   const lessons = (lessonsCache.byCourse.get(course.id) ?? []).slice(0, 200);
   const name = course.titleAr || course.titleEn;
+  const heading = `${name} مع أحمد إيتاب — م. أحمد الباز`;
   const desc = bestDescription(
     [course.shortDescAr, course.descriptionAr, course.shortDescEn, course.descriptionEn],
     300,
@@ -1781,7 +1804,7 @@ async function courseStaticHtml(slug: string): Promise<string | null> {
       : "";
   return (
     `<section dir="rtl" aria-label="${escapeHtmlText(name)}" style="${PR_BLOCK_STYLE}">` +
-    `<h1 style="font-size:24px;line-height:1.6;color:#f0f4f8;margin:0 0 12px;">${escapeHtmlText(`${name} مع أحمد إيتاب — م. أحمد الباز`)}</h1>` +
+    `<h1 style="font-size:24px;line-height:1.6;color:#f0f4f8;margin:0 0 12px;">${escapeHtmlText(heading)}</h1>` +
     // ✅ OWNER BRAND BRIEF (step 5): the trainer line is CONTIGUOUS text
     // inside one /about anchor so grep-able raw HTML matches the React line
     // «المدرّب: أحمد إيتاب — م. أحمد الباز» byte-for-byte.

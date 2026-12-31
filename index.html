@@ -27,10 +27,14 @@
          2026-12-28): the DEFAULT meta is the ENGLISH version that actually
          renders after JS (SEO.tsx + ROUTE_META["/"] carry the exact same
          strings). The Arabic brand name stays in the title tail and in
-         keywords; the duplicated <meta name="description" lang="ar"> was
-         removed — one canonical description, zero conflicts. When the user
-         explicitly switches to Arabic, React rewrites these tags to the
-         owner-pinned Arabic literals. -->
+         keywords; the duplicated Arabic description tag was removed — one
+         canonical description, zero conflicts. When the user explicitly
+         switches to Arabic, React rewrites these tags to the owner-pinned
+         Arabic literals.
+         ✅ SEO FIX (2026-12-31): never write a tag-shaped string inside this
+         comment — the per-route rewriter in api/lib/seo-meta.ts targets REAL
+         tags only (line-anchored), and tag-shaped comment text once hijacked
+         the description rewrite on every route. -->
     <title>Ahmed Etap — ETAP & Power Systems Courses | أحمد إيتاب — م. أحمد الباز</title>
     <meta name="title" content="Ahmed Etap — ETAP & Power Systems Courses | أحمد إيتاب — م. أحمد الباز" />
     <meta name="description" content="Master electrical engineering with professional courses in ETAP, SKM, PowerFactory, and PVSyst." />

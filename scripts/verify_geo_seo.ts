@@ -51,8 +51,12 @@ ok(types.includes("FAQPage"), "FAQPage present");
 // ✅ OWNER BRAND BRIEF (step 7): exactly the 5 LIVE official profiles — the
 // dead GitHub links were removed everywhere (sameAs must stay reachable).
 // ✅ OWNER DIRECTIVE (2026-12-27): the owner's live personal LinkedIn profile
-// joins the PERSON sameAs (6 links) — PERSONAL account, so the #organization
-// sameAs keeps exactly its own 5 links (owner rule).
+// joins the PERSON sameAs (6 links).
+// ✅ OWNER DIRECTIVE (2026-12-28, lang/SEO unification): LinkedIn also appears
+// in the #organization sameAs (index.html literal) so the
+// EducationalOrganization entity matches the Person entity — Person ↔
+// Organization parity, 6 links each. This script kept the pre-2026-12-28
+// "5 links, PERSON-only" expectation and was red ever since (fixed 2026-12-31).
 const officialSet = [
   "https://www.youtube.com/@AhmedEtap",
   "https://www.facebook.com/engahmedetap/",
@@ -75,7 +79,7 @@ ok(JSON.stringify(org["alternateName"]) === JSON.stringify(["أحمد إيتاب
 ok(JSON.stringify(org["founder"]) === JSON.stringify({ "@id": "https://ahmedelbaz.qzz.io/#person" }), "founder → {@id: #person} (step 4)");
 ok(org["logo"] === "https://ahmedelbaz.qzz.io/logo-circle.png", "Organization logo (step 4)");
 ok(org["email"] === "ahmedetap@ahmedelbaz.qzz.io", "Organization official inbox (step 4)");
-ok(JSON.stringify(org.sameAs) === JSON.stringify(officialSet), "Organization sameAs == the 5 LIVE official links exactly (step 7 — LinkedIn stays PERSON-only, owner rule 2026-12-27)");
+ok(JSON.stringify(org.sameAs) === JSON.stringify(personSet), "Organization sameAs == the 6 LIVE official links == Person sameAs (Person ↔ Organization parity, owner directive 2026-12-28)");
 const faqLd = parsed.find((o) => (o as Record<string, unknown>)["@type"] === "FAQPage") as Record<string, unknown>;
 const visibleFaqHtml = buildHomepageStaticContentHtml();
 const faqText = JSON.stringify(faqLd);
@@ -85,6 +89,23 @@ for (const m of faqText.matchAll(/"name":"([^"]+)"/g)) {
 }
 ok(faqParity, "every FAQPage question is visible in the raw HTML block");
 ok(!html.includes("SEO_STATIC_CONTENT"), "static marker consumed (never ships raw)");
+// ✅ SEO FIX (2026-12-31): the per-route description must land on the REAL
+// tag. A tag-shaped string inside an index.html comment once hijacked the
+// rewrite, so every route kept the generic site default in its raw HTML.
+// /faq is used because its description differs from the static default (the
+// home route's description is byte-identical to it by the owner's design).
+const faqSeo = await resolveRouteSeo("/faq");
+const faqHtml = applySeoToHtml(template, faqSeo, { noindex: false, verifications: {} });
+const realDescriptions = faqHtml.match(/^[ \t]*<meta\s+name="description"[^>]*>/gim) ?? [];
+const expectedDescription = faqSeo.description
+  .replaceAll("&", "&amp;")
+  .replaceAll("<", "&lt;")
+  .replaceAll(">", "&gt;")
+  .replaceAll('"', "&quot;");
+ok(realDescriptions.length === 1, `route /faq raw HTML carries exactly one real description tag (found ${realDescriptions.length})`);
+ok(realDescriptions.length === 1 && realDescriptions[0].includes(`content="${expectedDescription}"`), "real description tag carries the route description (regression: comment text once hijacked the rewrite)");
+ok(realDescriptions.length === 1 && !realDescriptions[0].includes("Master electrical engineering with professional courses"), "real description tag is not the generic site default");
+ok(!template.includes('<meta name="description" lang'), "index.html carries no tag-shaped text inside comments");
 ok(!html.includes("منصة م. أحمد الباز") && !html.includes("AhmedEtap - أحمد إيتاب") && !html.includes("Eng Ahmed Elbaz"), "no legacy identity strings in the rendered home HTML (owner brand brief)");
 ok(html.includes('id="about-ahmed-etap"'), "raw HTML contains the visible who-is intro + FAQ block");
 ok(html.includes("من هو أحمد إيتاب"), "raw HTML answers «من هو أحمد إيتاب؟»");

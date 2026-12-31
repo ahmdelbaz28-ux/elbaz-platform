@@ -292,8 +292,11 @@ describe("resolveRouteSeo — DB-backed routes", () => {
     // publisher), BreadcrumbList follows.
     const article = seo.jsonLd[0] as Record<string, unknown>;
     expect(article["@type"]).toBe("Article");
-    // ✅ OWNER BRAND BRIEF (step 6): canonical identity string (seo-content.ts).
-    expect((article.author as Record<string, unknown>)["name"]).toBe("أحمد إيتاب — م. أحمد الباز");
+    // ✅ ENTITY LINKING (2026-12-31): author/publisher are @id references to
+    // the site-wide #person / #organization nodes (index.html) — the same
+    // canonical entities the owner pinned, never an inline re-definition.
+    expect(article.author).toEqual({ "@id": "https://ahmedelbaz.qzz.io/#person" });
+    expect(article.publisher).toEqual({ "@id": "https://ahmedelbaz.qzz.io/#organization" });
     const breadcrumb = seo.jsonLd[1] as Record<string, unknown>;
     expect(breadcrumb["@type"]).toBe("BreadcrumbList");
   });
@@ -426,6 +429,24 @@ describe("applySeoToHtml — HTML rewriting", () => {
     expect(out).toContain(`<meta name="keywords" content="${escapeAttr(seo.keywords ?? "")}" />`);
     expect(out).toContain(`<link rel="canonical" href="${seo.canonical}" />`);
     expect(out).toContain('<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />');
+  });
+
+  it("rewrites the REAL description tag — never tag-shaped text inside an HTML comment", () => {
+    // Regression (2026-12-31): index.html once carried the literal text of a
+    // removed tag inside a comment. The unanchored pattern matched that
+    // comment first, so every route kept the generic description in the raw
+    // HTML that crawlers read.
+    const hijacked = `<!doctype html><html><head><title>Old Title</title>
+<!-- the duplicated <meta name="description" lang="ar"> was removed -->
+    <meta name="description" content="generic site default" />
+</head><body></body></html>`;
+    const out = applySeoToHtml(hijacked, seo, { noindex: false, verifications: {} });
+    expect(out).toContain(`<meta name="description" content="${escapeAttr(seo.description)}" />`);
+    expect(out).not.toContain('content="generic site default"');
+    // the comment survives untouched
+    expect(out).toContain('<meta name="description" lang="ar"> was removed');
+    const realTags = out.match(new RegExp(String.raw`^[ \t]*<meta\s+name="description"[^>]*?>`, "gim")) ?? [];
+    expect(realTags.length).toBe(1);
   });
 
   it("honours a per-route robots directive when noindex is requested", () => {

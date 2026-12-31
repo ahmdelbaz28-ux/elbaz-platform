@@ -59,3 +59,22 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      # ✅ ARTICLE + GEO/SEO CONTRACT (2026-12-31): the seeded technical
+      # articles must satisfy every publishing contract (FAQ extraction,
+      # table parse, meta budget, verified references, real internal links,
+      # sitemap/llms.txt) and the rendered raw HTML must keep its entity/SEO
+      # contract (one real description tag per route, @id-linked entities).
+      # Both validators are pure/local — no DB, no network. verify_geo_seo.ts
+      # reads the shell built by the Build step, so it runs AFTER it.
+      - name: Validate seeded articles + raw-HTML GEO/SEO contract
+        env:
+          NODE_ENV: test
+          APP_SECRET: test-secret-not-for-production-minimum-32-chars
+          OPENROUTER_API_KEY: sk-or-v1-test-key-for-ci-only
+          DATABASE_URL: mysql2://test:test@localhost:3306/test
+          GOOGLE_CLIENT_ID: test-google-client-id.apps.googleusercontent.com
+        run: |
+          npx tsx scripts/validate_article_seed.ts
+          npx tsx scripts/validate_short_circuit_article.ts
+          npx tsx scripts/verify_geo_seo.ts

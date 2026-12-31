@@ -30,6 +30,14 @@ import { env } from "./env.js";
 import { logger } from "./logger.js";
 import { hashPassword } from "./password.js";
 import { ETAP_LOAD_FLOW_CONVERGENCE_ARTICLE } from "../../db/seed-content/article-etap-load-flow-convergence.js";
+import { ETAP_SHORT_CIRCUIT_ARTICLE } from "../../db/seed-content/article-etap-short-circuit-iec-60909-vs-ieee-c37.js";
+
+/**
+ * Owner-commissioned technical articles carried in the repository (newest
+ * last). Each is seeded INSERT-if-missing by its unique slug at boot; see
+ * seedOwnerCommissionedArticle() below for the invariants.
+ */
+const SEEDED_ARTICLES = [ETAP_LOAD_FLOW_CONVERGENCE_ARTICLE, ETAP_SHORT_CIRCUIT_ARTICLE];
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -490,39 +498,42 @@ export async function ensureDatabase(): Promise<void> { // NOSONAR — sequentia
     const conn = await getRawConnection();
 
     /**
-     * ✅ OWNER-COMMISSIONED TECHNICAL ARTICLE SEED (2026-12-24):
-     * "حل مشكلة عدم تقارب Load Flow في برنامج ETAP" — versioned repository
-     * content (db/seed-content/) seeded insert-if-missing by the unique slug.
-     * Runs on EVERY boot path (fresh AND existing databases — the seed lives
-     * in the shared helper below precisely so existing deployments get it too).
+     * ✅ OWNER-COMMISSIONED TECHNICAL ARTICLE SEEDS (2026-12-24, extended
+     * 2026-12-31): versioned repository content (db/seed-content/) seeded
+     * insert-if-missing by the unique slug. Runs on EVERY boot path (fresh AND
+     * existing databases — the seeds live in the shared helper below precisely
+     * so existing deployments get them too).
      * INVARIANT: an existing row is NEVER updated — dashboard edits win after
      * the first seed (same admin-edits-win invariant as every other seed).
      * Parameterized query — the Arabic body never enters the SQL text.
+     * One failing seed never blocks boot or its sibling seeds.
      */
+    const SEED_ARTICLE_INSERT_SQL =
+      `INSERT INTO articles
+       (slug, titleAr, titleEn, excerptAr, excerptEn, contentAr, coverImage,
+        category, tags, authorName, isPublished, publishedAt, readMinutes, sortOrder)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NOW(), ?, 1)`;
     const seedOwnerCommissionedArticle = async (): Promise<void> => {
-    try {
-      const a = ETAP_LOAD_FLOW_CONVERGENCE_ARTICLE;
-      const [articleRows] = await conn.execute(
-        "SELECT id FROM articles WHERE slug = ? LIMIT 1",
-        [a.slug]
-      ) as unknown as [{ id: number }[]];
-      if (articleRows.length === 0) {
-        await conn.execute(
-          `INSERT INTO articles
-           (slug, titleAr, titleEn, excerptAr, excerptEn, contentAr, coverImage,
-            category, tags, authorName, isPublished, publishedAt, readMinutes, sortOrder)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NOW(), ?, 1)`,
-          [a.slug, a.titleAr, a.titleEn, a.excerptAr, a.excerptEn, a.contentAr,
-           a.coverImage, a.category, a.tags, a.authorName, a.readMinutes]
-        );
-        logger.info("[DB] Seeded owner-commissioned technical article", { slug: a.slug });
+      for (const a of SEEDED_ARTICLES) {
+        try {
+          const [articleRows] = await conn.execute(
+            "SELECT id FROM articles WHERE slug = ? LIMIT 1",
+            [a.slug]
+          ) as unknown as [{ id: number }[]];
+          if (articleRows.length === 0) {
+            await conn.execute(SEED_ARTICLE_INSERT_SQL, [
+              a.slug, a.titleAr, a.titleEn, a.excerptAr, a.excerptEn, a.contentAr,
+              a.coverImage, a.category, a.tags, a.authorName, a.readMinutes
+            ]);
+            logger.info("[DB] Seeded owner-commissioned technical article", { slug: a.slug });
+          }
+        } catch (err) {
+          // A seed failure must never block boot — the admin can still create the
+          // article from the dashboard; warn and continue with the next seed.
+          logger.warn("[DB] Technical article seed warning", { slug: a.slug, error: (err as Error).message });
+        }
       }
-    } catch (err) {
-      // A seed failure must never block boot — the admin can still create the
-      // article from the dashboard; warn and continue.
-      logger.warn("[DB] Technical article seed warning", { error: (err as Error).message });
-    }
-  };
+    };
 
     // 🔒 MIGRATION LOCK (Task ID 5): MySQL GET_LOCK prevents concurrent schema
     // initialization when multiple HPA pods boot simultaneously (or when the

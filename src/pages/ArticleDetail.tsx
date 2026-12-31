@@ -5,6 +5,7 @@ import Seo from "@/components/SEO";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/hooks/useTranslation";
 import { type ScreenDetails, useScreenDetails } from "@/lib/screen-context";
+import { splitTextWithLinks } from "@/lib/richtext-links";
 import { parsePipeTableBlock } from "@/lib/richtext-tables";
 import { trpc } from "@/providers/trpc";
 
@@ -24,9 +25,44 @@ const ARTICLE_META_OVERRIDES: Record<string, { title: string; description: strin
     description:
       "دليل شامل لبرنامج الإيتاب ETAP: وحداته، سير العمل الهندسي، مقارنته بالبدائل، وخطة تعلّم من الصفر — بقلم أحمد إيتاب — م. أحمد الباز.",
   },
+  "etap-short-circuit-iec-60909-vs-ieee-c37": {
+    title: "تيار القصر Short Circuit في ETAP: IEC 60909 وIEEE C37 | أحمد إيتاب",
+    description:
+      "دراسة تيار القصر Short Circuit في ETAP: الفرق العملي بين IEC 60909 وANSI/IEEE C37، معامل c، قراءة نتائج Peak وBreaking، وأشهر أخطاء النمذجة — بقلم أحمد إيتاب.",
+  },
 };
 
 /* ── Helpers ── */
+
+/**
+ * Inline article text: plain text segments stay text, and a same-origin URL
+ * written in the body becomes a real internal <Link> (richtext-links.ts
+ * only ever returns normalised same-site paths). Strings in a React children
+ * array need no key; each link gets a content-derived key with an occurrence
+ * counter so a repeated link inside one block stays unique (Sonar S6479).
+ */
+function renderInlineArticleText(text: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  const occurrences = new Map<string, number>();
+  for (const segment of splitTextWithLinks(text)) {
+    if (segment.type !== "link") {
+      nodes.push(segment.text);
+      continue;
+    }
+    const count = (occurrences.get(segment.href) ?? 0) + 1;
+    occurrences.set(segment.href, count);
+    nodes.push(
+      <Link
+        key={`${segment.href}#${count}`}
+        to={segment.href}
+        className="break-all font-semibold text-accent-secondary hover:underline"
+      >
+        {segment.text}
+      </Link>
+    );
+  }
+  return nodes;
+}
 
 /**
  * Safe text renderer — converts plain-text blocks into JSX (no raw HTML).
@@ -83,14 +119,14 @@ function renderContent(content: string, isRTL: boolean): ReactNode {
       return (
         <ul key={block} className={`mt-3 mb-4 space-y-2 ${isRTL ? "pr-5" : "pl-5"} list-disc text-text-muted`}>
           {items.map((li) => (
-            <li key={li} className="leading-relaxed">{li}</li>
+            <li key={li} className="leading-relaxed">{renderInlineArticleText(li)}</li>
           ))}
         </ul>
       );
     }
     return (
       <p key={block} className="mb-4 leading-loose text-text-muted">
-        {block}
+        {renderInlineArticleText(block)}
       </p>
     );
   });
