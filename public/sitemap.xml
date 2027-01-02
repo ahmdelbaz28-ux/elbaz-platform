@@ -48,6 +48,15 @@
     <changefreq>weekly</changefreq>
     <priority>0.6</priority>
   </url>
+  <!-- ✅ ARTICLE #3 (2027-01-03): Protective Device Coordination & TCC Curves
+       in ETAP Star. Fallback entry only — the DB-driven sitemap in api/boot.ts
+       stays authoritative. -->
+  <url>
+    <loc>https://ahmedelbaz.qzz.io/articles/etap-protective-device-coordination-tcc-guide</loc>
+    <lastmod>2027-01-03</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.6</priority>
+  </url>
   <url>
     <loc>https://ahmedelbaz.qzz.io/references</loc>
     <lastmod>2026-12-23</lastmod>

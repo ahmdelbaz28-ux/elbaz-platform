@@ -77,4 +77,5 @@ jobs:
         run: |
           npx tsx scripts/validate_article_seed.ts
           npx tsx scripts/validate_short_circuit_article.ts
+          npx tsx scripts/validate_coordination_article.ts
           npx tsx scripts/verify_geo_seo.ts

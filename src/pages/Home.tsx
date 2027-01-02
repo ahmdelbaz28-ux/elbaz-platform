@@ -161,11 +161,12 @@ function ArticleTeaserCard({ item, lang }: { readonly item: ArticleTeaser; reado
           </span>
         </div>
 
-        <h3 className="mb-1 line-clamp-2 text-base font-semibold text-foreground transition-colors group-hover:text-accent-secondary">
+        {/* dir="auto": an Arabic title/excerpt that falls back into the English UI is still read right-to-left (owner directive 2027-01-03) */}
+        <h3 dir="auto" className="mb-1 line-clamp-2 text-base font-semibold text-foreground transition-colors group-hover:text-accent-secondary">
           {title}
         </h3>
 
-        {excerpt && <p className="mb-3 line-clamp-2 text-xs leading-relaxed text-text-faint">{excerpt}</p>}
+        {excerpt && <p dir="auto" className="mb-3 line-clamp-2 text-xs leading-relaxed text-text-faint">{excerpt}</p>}
 
         <div className="mt-auto flex items-center justify-between pt-2 text-[11px] text-text-faint">
           <span className="flex items-center gap-1">

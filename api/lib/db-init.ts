@@ -30,6 +30,7 @@ import { env } from "./env.js";
 import { logger } from "./logger.js";
 import { hashPassword } from "./password.js";
 import { ETAP_LOAD_FLOW_CONVERGENCE_ARTICLE, type SeededArticle } from "../../db/seed-content/article-etap-load-flow-convergence.js";
+import { ETAP_PROTECTIVE_COORDINATION_ARTICLE } from "../../db/seed-content/article-etap-protective-device-coordination-tcc.js";
 import { ETAP_SHORT_CIRCUIT_ARTICLE } from "../../db/seed-content/article-etap-short-circuit-iec-60909-vs-ieee-c37.js";
 
 /**
@@ -37,7 +38,11 @@ import { ETAP_SHORT_CIRCUIT_ARTICLE } from "../../db/seed-content/article-etap-s
  * last). Each is seeded INSERT-if-missing by its unique slug at boot; see
  * seedOwnerCommissionedArticles() below for the invariants.
  */
-export const SEEDED_ARTICLES: readonly SeededArticle[] = [ETAP_LOAD_FLOW_CONVERGENCE_ARTICLE, ETAP_SHORT_CIRCUIT_ARTICLE];
+export const SEEDED_ARTICLES: readonly SeededArticle[] = [
+  ETAP_LOAD_FLOW_CONVERGENCE_ARTICLE,
+  ETAP_SHORT_CIRCUIT_ARTICLE,
+  ETAP_PROTECTIVE_COORDINATION_ARTICLE,
+];
 
 const SEED_ARTICLE_INSERT_SQL =
   `INSERT INTO articles

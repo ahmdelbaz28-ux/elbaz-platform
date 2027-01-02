@@ -72,12 +72,13 @@ function ArticleCard({ item, lang, cvClass }: { readonly item: ArticleListItem; 
         </span>
       </div>
 
-      <h3 className="mb-1 line-clamp-2 text-base font-semibold text-foreground group-hover:text-accent-secondary transition-colors">
+      {/* dir="auto": an Arabic title/excerpt that falls back into the English UI is still read right-to-left (owner directive 2027-01-03) */}
+      <h3 dir="auto" className="mb-1 line-clamp-2 text-base font-semibold text-foreground group-hover:text-accent-secondary transition-colors">
         {title}
       </h3>
 
       {excerpt && (
-        <p className="mb-3 line-clamp-3 text-xs leading-relaxed text-text-faint">{excerpt}</p>
+        <p dir="auto" className="mb-3 line-clamp-3 text-xs leading-relaxed text-text-faint">{excerpt}</p>
       )}
 
       <div className="mt-auto flex items-center justify-between pt-2 text-[11px] text-text-faint">
