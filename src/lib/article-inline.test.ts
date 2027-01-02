@@ -47,17 +47,42 @@ describe("renderInlineArticleNodes", () => {
     expect(html.match(/href="\/faq"/g)?.length).toBe(2);
   });
 
-  it("leaves other hosts, credentials and look-alike hosts as plain text", () => {
+  it("leaves other hosts, credentials and look-alike hosts as plain text (never an anchor)", () => {
     for (const plain of [
       "https://standards.ieee.org/ieee/3002.3/4774",
       "https://user:pw@ahmedelbaz.qzz.io/courses",
       "https://ahmedelbaz.qzz.io.evil.example/courses",
       "https://ahmedelbaz.qzz.io//evil.example/courses",
     ]) {
-      const nodes = renderInlineArticleNodes(plain);
-      expect(nodes).toEqual([plain]);
-      expect(renderNodes(nodes)).not.toContain("<a ");
+      const html = renderNodes(renderInlineArticleNodes(plain));
+      expect(html).not.toContain("<a ");
+      // the URL text itself is intact, isolated as one left-to-right run
+      const nowrap = plain.length <= 30 ? ' class="whitespace-nowrap"' : "";
+      expect(html).toBe(`<bdi dir="ltr"${nowrap}>${plain.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</bdi>`);
     }
+  });
+
+  it("isolates a letter-sign-digit expression inside Arabic text as one <bdi dir=\"ltr\"> run", () => {
+    const html = renderNodes(renderInlineArticleNodes("ومعادلة IEEE بالصورة t = TD × (A/(M^p - 1) + B) حيث M نسبة التيار"));
+    expect(html).toBe('ومعادلة <bdi dir="ltr" class="whitespace-nowrap">IEEE</bdi> بالصورة <bdi dir="ltr" class="whitespace-nowrap">t = TD × (A/(M^p - 1) + B)</bdi> حيث <bdi dir="ltr" class="whitespace-nowrap">M</bdi> نسبة التيار');
+  });
+
+  it("keeps sentence punctuation outside the isolated run (it belongs to the Arabic reading order)", () => {
+    const html = renderNodes(renderInlineArticleNodes("في برنامج ETAP: الفرق"));
+    expect(html).toBe('في برنامج <bdi dir="ltr" class="whitespace-nowrap">ETAP</bdi>: الفرق');
+  });
+
+  it("keeps a short run on one line and lets a long run wrap", () => {
+    const short = "حيث t = TD × (A/(M^p - 1) + B) تمامًا";
+    const long = "المرجع IEEE Std 242-2001 (IEEE Buff Book) — Recommended Practice for Protection and Coordination of Industrial and Commercial Power Systems كامل";
+    expect(renderNodes(renderInlineArticleNodes(short))).toContain('<bdi dir="ltr" class="whitespace-nowrap">t = TD × (A/(M^p - 1) + B)</bdi>');
+    expect(renderNodes(renderInlineArticleNodes(long))).toContain('<bdi dir="ltr">IEEE Std 242-2001');
+  });
+
+  it("gives a repeated isolated run a unique occurrence key (no React key collision)", () => {
+    const nodes = renderInlineArticleNodes("قيمة k ثم k مرة أخرى");
+    const keys = nodes.map((n) => (typeof n === "object" && n !== null && "key" in n ? String(n.key) : ""));
+    expect(new Set(keys.filter(Boolean)).size).toBe(2);
   });
 
   it("escapes markup written around a URL — no raw HTML can ship", () => {

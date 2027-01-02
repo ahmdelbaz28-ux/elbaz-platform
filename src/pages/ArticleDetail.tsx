@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/hooks/useTranslation";
 import { type ScreenDetails, useScreenDetails } from "@/lib/screen-context";
 import { renderInlineArticleNodes } from "@/lib/article-inline";
+import { langCodeFor, resolveArticleLocale } from "@/lib/article-locale";
 import { parsePipeTableBlock } from "@/lib/richtext-tables";
 import { trpc } from "@/providers/trpc";
 
@@ -30,6 +31,11 @@ const ARTICLE_META_OVERRIDES: Record<string, { title: string; description: strin
     description:
       "دراسة تيار القصر Short Circuit في ETAP: الفرق العملي بين IEC 60909 وANSI/IEEE C37، معامل c، قراءة نتائج Peak وBreaking، وأشهر أخطاء النمذجة — بقلم أحمد إيتاب.",
   },
+  "etap-protective-device-coordination-tcc-guide": {
+    title: "Protective Device Coordination في ETAP Star: TCC Curves | أحمد إيتاب",
+    description:
+      "دراسة تنسيق الحماية في ETAP Star خطوة بخطوة: منحنيات TCC، أرقام ANSI، CTI وZSI، Normalized TCC، Sequence-of-Operation، وأشهر أخطاء النمذجة — بقلم أحمد إيتاب.",
+  },
 };
 
 /* ── Helpers ── */
@@ -40,8 +46,13 @@ const ARTICLE_META_OVERRIDES: Record<string, { title: string; description: strin
  * blank-line paragraph splits. Table parsing lives in richtext-tables.ts
  * (pure + unit-tested) — cell text stays plain text, so this stays
  * XSS-safe by construction.
+ *
+ * ✅ OWNER DIRECTIVE (2027-01-03): the list marker padding uses the LOGICAL
+ * property `ps-5` (padding-inline-start), so bullets hug the reading edge of
+ * the body's own direction (right for an Arabic body, left for English) —
+ * never the UI language's edge.
  */
-function renderContent(content: string, isRTL: boolean): ReactNode {
+function renderContent(content: string): ReactNode {
   // Keys are derived from block/item CONTENT (deterministic, index-free) so
   // they stay stable across list edits — Sonar S6479.
   const blocks = content.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
@@ -50,7 +61,7 @@ function renderContent(content: string, isRTL: boolean): ReactNode {
       const heading = block.replace(/^#+\s*/, "");
       return (
         <h2 key={block} className="mt-8 mb-3 text-xl font-bold text-foreground md:text-2xl">
-          {heading}
+          {renderInlineArticleNodes(heading)}
         </h2>
       );
     }
@@ -62,7 +73,7 @@ function renderContent(content: string, isRTL: boolean): ReactNode {
             <thead>
               <tr className="border-b border-border bg-muted/50">
                 {table.header.map((cell) => (
-                  <th key={cell} className="px-3 py-2 text-start font-semibold text-foreground">{cell}</th>
+                  <th key={cell} className="px-3 py-2 text-start font-semibold text-foreground">{renderInlineArticleNodes(cell)}</th>
                 ))}
               </tr>
             </thead>
@@ -74,7 +85,7 @@ function renderContent(content: string, isRTL: boolean): ReactNode {
                       key={cell}
                       className={`px-3 py-2 align-top leading-relaxed text-text-muted ${ci === 0 ? "font-medium text-foreground" : ""}`}
                     >
-                      {cell}
+                      {renderInlineArticleNodes(cell)}
                     </td>
                   ))}
                 </tr>
@@ -87,7 +98,7 @@ function renderContent(content: string, isRTL: boolean): ReactNode {
     if (block.split("\n").every((line) => line.trim().startsWith("-"))) {
       const items = block.split("\n").map((l) => l.replace(/^-\s*/, "").trim()).filter(Boolean);
       return (
-        <ul key={block} className={`mt-3 mb-4 space-y-2 ${isRTL ? "pr-5" : "pl-5"} list-disc text-text-muted`}>
+        <ul key={block} className="mt-3 mb-4 space-y-2 ps-5 list-disc text-text-muted">
           {items.map((li) => (
             <li key={li} className="leading-relaxed">{renderInlineArticleNodes(li)}</li>
           ))}
@@ -200,9 +211,16 @@ export default function ArticleDetail() {
     publishedAt: Date | string | null;
   };
 
-  const title = isRTL ? a.titleAr : a.titleEn;
-  const excerpt = (isRTL ? a.excerptAr : a.excerptEn) || a.excerptAr || a.excerptEn || "";
-  const content = (isRTL ? a.contentAr : a.contentEn) || a.contentAr;
+  // ✅ OWNER DIRECTIVE (2027-01-03): title, excerpt and body each take the
+  // direction of the text ACTUALLY shown (article-locale.ts). The English
+  // default UI displays the Arabic body of Arabic-only articles — that body
+  // is laid out RIGHT-TO-LEFT with lang="ar", so Arabic and English terms on
+  // the same line read correctly from right to left. The page chrome
+  // (breadcrumb, meta row, buttons) keeps the UI language's direction.
+  const locale = resolveArticleLocale(lang, a);
+  const title = locale.title.text;
+  const excerpt = locale.excerpt.text;
+  const content = locale.content.text;
 
   return (
     <>
@@ -229,7 +247,11 @@ export default function ArticleDetail() {
               <span className="rounded-full bg-accent-secondary/10 px-2 py-0.5 font-medium text-accent-secondary">{a.category}</span>
             </div>
 
-            <h1 className="mb-4 text-3xl font-bold leading-snug text-foreground md:text-4xl">
+            <h1
+              className="mb-4 text-3xl font-bold leading-snug text-foreground md:text-4xl"
+              dir={locale.title.dir}
+              lang={langCodeFor(locale.title.dir)}
+            >
               {title}
             </h1>
 
@@ -269,13 +291,18 @@ export default function ArticleDetail() {
         {/* ─── Content ─── */}
         <article className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
           {excerpt && (
-            <div className="mb-8 rounded-xl border border-border bg-primary p-5 text-sm leading-relaxed text-text-muted">
+            <div
+              className="mb-8 rounded-xl border border-border bg-primary p-5 text-sm leading-relaxed text-text-muted"
+              dir={locale.excerpt.dir}
+              lang={langCodeFor(locale.excerpt.dir)}
+            >
               {excerpt}
             </div>
           )}
 
-          <div className="text-[15px]" dir={isRTL ? "rtl" : "ltr"}>
-            {renderContent(content, isRTL)}
+          {/* Arabic body → dir="rtl" lang="ar" even inside the English UI (owner directive 2027-01-03) */}
+          <div className="text-[15px]" dir={locale.content.dir} lang={langCodeFor(locale.content.dir)}>
+            {renderContent(content)}
           </div>
 
           {/* Tags */}

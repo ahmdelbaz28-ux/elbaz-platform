@@ -59,10 +59,11 @@ function fakeConn(existingSlugs: string[] = [], failingSlugs: string[] = []) {
 const inserts = (calls: { sql: string; params: unknown[] }[]) => calls.filter((c) => c.sql.includes("INSERT INTO articles"));
 
 describe("owner-commissioned article seeds", () => {
-  it("carries both published technical articles as repository content", () => {
+  it("carries the three published technical articles as repository content (newest last)", () => {
     expect(SEEDED_ARTICLES.map((a) => a.slug)).toEqual([
       "etap-load-flow-convergence",
       "etap-short-circuit-iec-60909-vs-ieee-c37",
+      "etap-protective-device-coordination-tcc-guide",
     ]);
   });
 
@@ -86,23 +87,21 @@ describe("owner-commissioned article seeds", () => {
   });
 
   it("never touches a row that already exists (dashboard edits win)", async () => {
-    const [first, second] = SEEDED_ARTICLES;
+    const [first, ...rest] = SEEDED_ARTICLES;
     const { conn, calls } = fakeConn([first.slug]);
     await seedOwnerCommissionedArticles(conn);
     const inserted = inserts(calls);
-    expect(inserted).toHaveLength(1);
-    expect(inserted[0].params[0]).toBe(second.slug);
-    // both slugs were probed — only the missing one was inserted
-    expect(calls.filter((c) => c.sql.includes("SELECT id FROM articles"))).toHaveLength(2);
+    expect(inserted.map((c) => c.params[0])).toEqual(rest.map((a) => a.slug));
+    // every slug was probed — only the missing ones were inserted
+    expect(calls.filter((c) => c.sql.includes("SELECT id FROM articles"))).toHaveLength(SEEDED_ARTICLES.length);
   });
 
   it("tolerates a failing seed and still lands its sibling (boot must not die)", async () => {
-    const [first, second] = SEEDED_ARTICLES;
+    const [first, ...rest] = SEEDED_ARTICLES;
     const { conn, calls } = fakeConn([], [first.slug]);
     await expect(seedOwnerCommissionedArticles(conn)).resolves.toBeUndefined();
     const inserted = inserts(calls);
-    expect(inserted).toHaveLength(1);
-    expect(inserted[0].params[0]).toBe(second.slug);
+    expect(inserted.map((c) => c.params[0])).toEqual(rest.map((a) => a.slug));
   });
 
   it("is wired into every boot path (fresh AND existing databases)", () => {

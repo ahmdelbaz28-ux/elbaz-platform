@@ -44,7 +44,7 @@ import {
 } from "./seo-content.js";
 import { buildYouTubeThumbnailUrl, extractYouTubeId } from "../../src/lib/youtube-url";
 import { parsePipeTableBlock } from "../../src/lib/richtext-tables";
-import { splitTextWithLinks } from "../../src/lib/richtext-links";
+import { keepLtrRunOnOneLine, splitInlineArticleText } from "../../src/lib/richtext-inline";
 
 export interface RouteSeo {
   /** <title> text (Arabic-first, bilingual) */
@@ -1073,6 +1073,15 @@ const ARTICLE_META_OVERRIDES: Record<string, { title: string; description: strin
     description:
       "دراسة تيار القصر Short Circuit في ETAP: الفرق العملي بين IEC 60909 وANSI/IEEE C37، معامل c، قراءة نتائج Peak وBreaking، وأشهر أخطاء النمذجة — بقلم أحمد إيتاب.",
   },
+  // ✅ OWNER-COMMISSIONED ARTICLE #3 (2027-01-03): protective device
+  // coordination in ETAP Star. The title carries the three target phrases
+  // (ETAP Star, Protective Device Coordination, TCC Curves) within the
+  // display budget; mirrored byte-for-byte in src/pages/ArticleDetail.tsx.
+  "etap-protective-device-coordination-tcc-guide": {
+    title: "Protective Device Coordination في ETAP Star: TCC Curves | أحمد إيتاب",
+    description:
+      "دراسة تنسيق الحماية في ETAP Star خطوة بخطوة: منحنيات TCC، أرقام ANSI، CTI وZSI، Normalized TCC، Sequence-of-Operation، وأشهر أخطاء النمذجة — بقلم أحمد إيتاب.",
+  },
 };
 
 /** ✅ OWNER BRAND BRIEF (step 3): owner-pinned literal description for the
@@ -1597,8 +1606,12 @@ function prerenderSection(title: string, bodyHtml: string): string {
  * renderContent): markdown-ish blocks → HTML. Supported markers:
  * "## heading", "- item" lists, "|" pipe-table blocks, blank-line paragraph
  * splits. All text is entity-escaped — XSS-safe by construction.
- * Same-origin URLs inside paragraphs and list items render as real anchors
- * (richtext-links.ts); every other URL stays plain text.
+ * Same-origin URLs inside headings, cells, paragraphs and list items render as
+ * real anchors (richtext-links.ts); every other URL stays plain text.
+ * ✅ OWNER DIRECTIVE (2027-01-03): Latin/numeric runs inside the Arabic text
+ * are isolated as <bdi dir="ltr"> (richtext-bidi.ts) so equations and
+ * references stay intact inside the right-to-left body — headings and table
+ * cells included, mirroring the React renderer (article-inline.tsx).
  */
 export function renderArticleContentHtml(content: string): string {
   if (!content) return "";
@@ -1606,19 +1619,19 @@ export function renderArticleContentHtml(content: string): string {
   const out: string[] = [];
   for (const block of blocks) {
     if (block.startsWith("##")) {
-      out.push(`<h2 style="${PR_H2_STYLE}">${escapeHtmlText(block.replace(/^#+\s*/, ""))}</h2>`);
+      out.push(`<h2 style="${PR_H2_STYLE}">${renderInlineArticleText(block.replace(/^#+\s*/, ""))}</h2>`);
       continue;
     }
     const table = parsePipeTableBlock(block);
     if (table) {
       const th = table.header
-        .map((c) => `<th style="padding:8px 12px;text-align:start;font-weight:600;">${escapeHtmlText(c)}</th>`)
+        .map((c) => `<th style="padding:8px 12px;text-align:start;font-weight:600;">${renderInlineArticleText(c)}</th>`)
         .join("");
       const trs = table.rows
         .map(
           (row) =>
             `<tr style="border-bottom:1px solid rgba(255,255,255,0.08);">` +
-            row.map((c) => `<td style="padding:8px 12px;line-height:1.9;">${escapeHtmlText(c)}</td>`).join("") +
+            row.map((c) => `<td style="padding:8px 12px;line-height:1.9;">${renderInlineArticleText(c)}</td>`).join("") +
             `</tr>`
         )
         .join("");
@@ -1648,15 +1661,22 @@ export function renderArticleContentHtml(content: string): string {
 /**
  * Inline text for the article prerender: plain text segments entity-escaped,
  * same-origin URL segments as real anchors (href is a normalised same-site
- * path from richtext-links.ts, attribute-escaped like any other DB text).
+ * path from richtext-links.ts, attribute-escaped like any other DB text),
+ * Latin/numeric runs as isolated <bdi dir="ltr"> (richtext-bidi.ts).
  */
 function renderInlineArticleText(text: string): string {
-  return splitTextWithLinks(text)
-    .map((segment) =>
-      segment.type === "link"
-        ? `<a href="${escapeHtmlText(segment.href)}" style="${PR_LINK_STYLE}">${escapeHtmlText(segment.text)}</a>`
-        : escapeHtmlText(segment.text)
-    )
+  return splitInlineArticleText(text)
+    .map((segment) => {
+      if (segment.type === "link") {
+        return `<a href="${escapeHtmlText(segment.href)}" style="${PR_LINK_STYLE}">${escapeHtmlText(segment.text)}</a>`;
+      }
+      if (segment.type === "ltr") {
+        // short runs stay on one line — same rule as the React renderer
+        const nowrap = keepLtrRunOnOneLine(segment.text) ? ' style="white-space:nowrap;"' : "";
+        return `<bdi dir="ltr"${nowrap}>${escapeHtmlText(segment.text)}</bdi>`;
+      }
+      return escapeHtmlText(segment.text);
+    })
     .join("");
 }
 
